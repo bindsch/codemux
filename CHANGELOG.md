@@ -13,6 +13,16 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.0.8] - 2026-11-30
+
+### Added
+
+- The call ledger stores a list-price cost estimate for calls whose harness reports token counts and no dollar cost, on Codex, Agy, Cursor, Droid, and Kimi, when the harness reported no cost and the call names a model in the price table and reports its input, cached-input, output, and total counts. The other harnesses are not estimated: they report their own cost, sum several models' tokens (Copilot), leave billed thinking tokens out of the output count (Gemini CLI), or never report a cached count (Qwen). A session is estimated from its turn records, not its closing record. Ledger lines written before 2.0.8 show no estimate. The new field `usage.cost_estimate_usd` sits beside a null `cost_usd`, which stays what the harness reported. A `--result-json` envelope carries the same figure as `codemux.usage.cost_estimate_usd`. `codemux calls` shows the estimate in the COST column with a leading `~`, and `calls --sum` prints `Totals list-price estimate ...` and one figure for all cost buckets together, `Totals all cost figures ...`. The prices are the providers' API list prices as of 2026-11-29 for the GPT-6, GPT-5.6, GPT-5.5, GPT-5.4, `gpt-5.3-codex`, Gemini 4, and Gemini 3.8 Flash models, plus the existing `codemux complete` table. The estimate is not a bill: it uses the short-context standard price and prices cache writes as cache reads. A call with no named model, a model outside the table, or a provider override has no estimate. See [estimated cost](https://github.com/bindsch/codemux/blob/main/docs/results-and-usage.md#estimated-cost).
+
+### Fixed
+
+- A failed call whose harness reported zero token counts was recorded as 0 tokens and $0. A Z.AI run that failed after minutes of requests then looked free. Such a call is now recorded with unknown usage for every harness, in the ledger and in the `codemux.usage` block of a `--result-json` envelope, a failed Claude or Z.AI session turn no longer adds its zeros to the session total, and a session's closing record of zero tokens is recorded as unknown. A positive cost beside the zeros is kept. A successful call's zeros stay zeros.
+
 ## [2.0.7] - 2026-11-24
 
 ### Fixed

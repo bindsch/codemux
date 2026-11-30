@@ -4,6 +4,7 @@ import { costSourceFor } from "./call-log.js";
 import { safeTokenSum } from "./result-envelope/common.js";
 import { escapeForTerminal } from "./usage-protocol.js";
 import type { ResultUsageBlock } from "./types.js";
+import { isEstimatedAgent, recordCostEstimate } from "./cost-estimate.js";
 
 const USAGE_FIELDS = [
   { label: "input", pick: (u: ResultUsageBlock) => u.input_tokens, field: "input_tokens" },
@@ -115,6 +116,10 @@ class GroupTotals {
   // bucket and line too: codemux priced the reported tokens itself.
   private costPriced: number | null = null;
   private costPricedOverflowed = false;
+  // codemux's list-price estimate for harness records that reported no
+  // cost (src/cost-estimate.ts): the sum, how many records it covers, and
+  // how many reported tokens but could not be priced.
+  private readonly listPrice: { sum: number | null; records: number; unpriced: number } = { sum: 0, records: 0, unpriced: 0 };
   private nonSessionRecords = 0;
   private keyedClosings = 0;
   private excludedSummaries = 0;
@@ -184,6 +189,22 @@ class GroupTotals {
     this.sums.cost_usd = next;
   }
 
+  /** One non-closing record's list-price estimate into the tally. */
+  private addListPrice(record: CallRecord, tally: { sum: number | null; records: number; unpriced: number }): void {
+    if (record.usage.cost_usd !== null) return;
+    const estimate = recordCostEstimate(record);
+    const { input_tokens: input, output_tokens: output, cached_input_tokens: cached, total_tokens: total } = record.usage;
+    if (estimate !== null) {
+      // The other buckets' sticky rule (nextCostSum): a sum that left the
+      // finite range is unknown and stays unknown.
+      tally.sum = tally.sum === null ? null : nextCostSum(tally.sum, estimate);
+      tally.records++;
+    } else if (record.kind !== "complete" && isEstimatedAgent(record.agent) &&
+      [input, output, cached, total].some((count) => (count ?? 0) > 0)) {
+      tally.unpriced++;
+    }
+  }
+
   add(record: CallRecord): void {
     const key = sessionKey(record);
     // Which fields this session's turns reported, remembered so the
@@ -197,6 +218,7 @@ class GroupTotals {
     }
     if (record.kind !== "session") {
       this.nonSessionRecords++;
+      this.addListPrice(record, this.listPrice);
       for (const { field, pick } of USAGE_FIELDS) {
         if (field === "cost_usd") {
           this.addCost(pick(record.usage), record.cost_source ?? null, record.agent);
@@ -260,6 +282,9 @@ class GroupTotals {
     // skip the addition that overflowed and show the partial sum where
     // the first print showed unknown (review round 133).
     const overflowed = new Set(this.overflowed);
+    // A session is estimated from its turn records alone (cost-estimate.ts):
+    // the fold below adds no closing record to the list-price tally.
+    const listPrice = this.listPrice;
     let foldedSummaries = 0;
     for (const [key, entry] of this.fold.newestClosing) {
       // Only the group whose closing is the session's newest folds it;
@@ -364,6 +389,27 @@ class GroupTotals {
         `${heading} price-table estimate ${figure} — ` +
           "codemux complete priced the reported tokens (src/complete/prices.ts)"
       );
+    }
+    if (listPrice.records > 0 || listPrice.unpriced > 0) {
+      const unpriced = listPrice.unpriced === 0 ? "" :
+        `; ${listPrice.unpriced} more reported tokens but carry no estimate ` +
+          "(docs/results-and-usage.md, Estimated cost, lists the reasons)";
+      const figure = listPrice.sum === null ? "unknown" : `$${listPrice.sum.toFixed(4)}`;
+      // No estimated record: no figure, never a $0.0000 that reads as one.
+      console.log(listPrice.records === 0
+        ? `${heading} list-price estimate: none${unpriced}`
+        : `${heading} list-price estimate ${figure} over ${listPrice.records} record(s) ` +
+          `whose harness reported no cost — codemux priced the tokens, not a bill${unpriced}`
+      );
+    }
+    // One figure for a mixed set of harnesses: every bucket above added
+    // up, printed only when the list-price estimate contributes to it.
+    const anyOverflow = costOverflowed || costEstimatedOverflowed || this.costPricedOverflowed;
+    if (listPrice.records > 0 && listPrice.sum !== null && !anyOverflow) {
+      const all = (sums.cost_usd ?? 0) + (costEstimated ?? 0) + (this.costPriced ?? 0) + listPrice.sum;
+      if (Number.isFinite(all)) {
+        console.log(`${heading} all cost figures $${all.toFixed(4)} — billed, harness estimates and codemux estimates together`);
+      }
     }
   }
 }

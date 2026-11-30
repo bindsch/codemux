@@ -7,6 +7,7 @@
  */
 
 import { normalizeClaudeUsage } from "../../result-envelope.js";
+import { settleUnmeasuredUsage } from "../../cost-estimate.js";
 import type { ResultUsageBlock } from "../../types.js";
 import { isAnswerableRequestId } from "../protocol.js";
 import { unusableFacts } from "../process.js";
@@ -266,7 +267,9 @@ export class ClaudeStreamParser {
             ...(loginAdvice === null ? {} : { loginAdvice }),
             ...(loginStoreAdvice === null ? {} : { loginStoreAdvice }),
             reason: typeof event.subtype === "string" ? event.subtype : null,
-            usage: normalizeClaudeUsage(event["usage"], event["total_cost_usd"]),
+            // An errored turn's zero token counts are placeholders: unknown,
+            // so they never enter the session's running total (cost-estimate.ts).
+            usage: settleUnmeasuredUsage(isError, normalizeClaudeUsage(event["usage"], event["total_cost_usd"])),
             // The round-211 record check (result-envelope/claude.ts): an
             // array is not a `modelUsage` object — its index "0" is a
             // position, never a model name — so no models are read from

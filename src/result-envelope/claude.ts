@@ -1,6 +1,7 @@
 import type { AgentId, CodemuxResultBlock, ResultUsageBlock, RunRequest, RunResult } from "../types.js";
 import type { AnswerBlockFields } from "../answer-complete.js";
 import { appendDiagnostic, boundResultEnvelope, normalizeClaudeUsage } from "./common.js";
+import { settleUnmeasuredUsage } from "../cost-estimate.js";
 
 export interface ClaudeEnvelopeInfo {
   envelope: Record<string, unknown>;
@@ -86,7 +87,9 @@ export function parseClaudeResultEnvelope(
     return null;
   }
 
-  const usage = normalizeClaudeUsage(envelope.usage, envelope.total_cost_usd);
+  // An error result's zero token counts are placeholders, not a
+  // measurement (cost-estimate.ts, settleUnmeasuredUsage).
+  const usage = settleUnmeasuredUsage(isError, normalizeClaudeUsage(envelope.usage, envelope.total_cost_usd));
 
   let servedModel: string | null = null;
   let multipleModels = false;
@@ -216,8 +219,8 @@ export function claudeFamilyResult(
         ),
         exitCode: result.exitCode === 0 ? 1 : result.exitCode,
         success: false,
-        // The envelope's numbers are still the harness's own record: the
-        // ledger writes what was reported, even on a failed run.
+        // The usage as parsed: what the harness reported, or unknown for
+        // an error result of zero placeholders (see the parse above).
         usage: parsed.usage,
         servedModel,
       },

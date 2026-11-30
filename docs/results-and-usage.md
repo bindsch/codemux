@@ -32,7 +32,8 @@ The codemux-owned block contains:
     "output_tokens": 50,
     "cached_input_tokens": 800,
     "total_tokens": 1050,
-    "cost_usd": null
+    "cost_usd": null,
+    "cost_estimate_usd": 0.00119
   },
   "session_id": null,
   "recording": null,
@@ -221,8 +222,11 @@ and empty plain replies fail on every agent.
 
 ## Usage fields
 
-Every usage object has five nullable numeric fields. Null means unreported,
-never zero. Reported zero remains zero. Token counts are whole non-negative
+Every usage object has five nullable numeric fields, and a sixth,
+`cost_estimate_usd`, on a call that codemux priced itself. Null means unreported,
+never zero. Reported zero remains zero, with one exception: a failed call
+whose usage is all zeros is recorded as unknown (see
+[failed calls](#failed-calls-that-report-zeros)). Token counts are whole non-negative
 safe integers everywhere — run envelopes, session usage events, and the
 ledger: a count past the safe-integer range is null, and so is any sum that
 would leave the range, never the rounded number a float addition produces.
@@ -237,6 +241,7 @@ the `calls` totals alike.
 | `output_tokens` | Reported output tokens |
 | `total_tokens` | Sum only when all components are known, or an explicitly reported total |
 | `cost_usd` | Reported dollar cost; never estimated from token prices. Claude and Z.AI figures are session-lifetime amounts the harness folded, not per-call bills; the ledger marks them `harness-estimate` |
+| `cost_estimate_usd` | Only beside a null `cost_usd`: codemux's list-price estimate for the call. The field is absent when the call cannot be priced. See [estimated cost](#estimated-cost) |
 
 A snapshot whose cached count exceeds its input count is inconsistent, not a
 zero-uncached-input turn: the cache figures are a breakdown of the input, so
@@ -294,7 +299,7 @@ Each record contains:
 | `exit_code` | Number or null (turns use finish instead) |
 | `finish` | End/turn reason string or null; a run the provider refused for quota after the spawn ends `provider-quota-refused`; an empty-answer run ends `empty-answer` |
 | `duration_ms` | Nonnegative elapsed time from the record's start |
-| `usage` | The five-field object above |
+| `usage` | The usage object above |
 | `cost_source` | `billed`, `harness-estimate`, `subscription-zero`, `price-table`, or null; written by the ledger from the agent and the figure, never taken from the caller, except on a `complete` row, where codemux's own broker states `billed` for a provider-reported charge, any other cost is `price-table`, and a row without a cost has null |
 
 A `complete` record carries `agent` null, `provider` set to the upstream host, `autonomy` null, `hermetic` and `sandboxed` false, and a cost that is
@@ -351,6 +356,141 @@ stderr note, so no written line is ever skipped by the reader; the two bounds
 are one constant.
 `CODEMUX_TEST_LEDGER` is the
 test preload's explicit redirect; NODE_ENV does not redirect operator records.
+
+### Estimated cost
+
+Several harnesses report token counts and, on most or all runs, no dollar
+cost (Agy, for example), so a set of calls across harnesses had no cost
+total. For a call whose harness reported no cost, the ledger stores
+`usage.cost_estimate_usd`: the reported tokens priced with a dated table of
+list prices (`src/cost-estimate.ts`, which adds models to the table in
+`src/complete/prices.ts`). `cost_usd` is unchanged: it stays what the
+harness reported, and `cost_source` stays null on such a record.
+
+Example: a Codex run on `gpt-6-astra` with 1,000,000 uncached input tokens,
+1,000,000 cached input tokens, and 1,000,000 output tokens is estimated at
+$61.00 ($10 + $1 + $50 per million).
+
+The estimate is not a bill. A subscription pays for most of these calls, and
+the figure says what the tokens would cost at the provider's API list price.
+Its limits:
+
+- It prices the standard tier at the short-context price. A record sums
+  every request of a run, and the long-context price depends on the size of
+  each single request, which the record does not keep.
+- `cached_input_tokens` holds cache reads and cache writes together. The
+  whole count is priced as cache reads, so a run that wrote a large cache is
+  underestimated.
+- A price that the provider's page dates (for example, one that rises on
+  December 1, 2026) applies by the call's start time, compared as an
+  instant at midnight UTC. A promotional price whose page states an end date
+  and no later price (`gpt-5.6-sol`, until November 30, 2026) gives no
+  estimate after that date.
+- The served model prices the call when the harness named one. When the
+  served model has no price and is a dated snapshot of the requested alias
+  (`gpt-4o` served as `gpt-4o-2024-08-06`), the alias's price applies.
+
+Only Codex, Agy, Cursor, Droid, and Kimi calls are estimated: these
+harnesses report all four token counts for one model and, on most runs, no
+dollar cost. Codex can report a native cost (see the table above); such a
+call keeps that cost and has no estimate. The others are left out for a
+reason each:
+
+- Claude and Z.AI report their own figure, on the run or on the session's
+  closing record.
+- OpenCode, Pi, Cline, Goose, and Aider report a cost when they have one,
+  and a missing cost there can mean several models served the run.
+- Copilot sums the tokens of every model a run used, subagents included.
+- Gemini CLI's output count leaves out thinking tokens that Google bills as
+  output. Agy's output count includes them.
+- Qwen's wire omits the cache-write count, so its cached and total counts
+  are always unknown.
+
+For the five estimated harnesses there is still no estimate, and no field,
+when:
+
+- the record is a session's closing record: a session is estimated turn by
+  turn, because its turns can be served by different models and the closing
+  record names none;
+- the call went to a provider override, whose endpoint sets its own prices
+  (an override whose host is literally `default` is recorded as `default.`,
+  so it cannot be taken for the provider's own endpoint);
+- no model is known, because the harness ran its default and named none;
+- the model has no entry in the table, or its dated price has ended;
+- the input, cached-input, output, or total count is unreported. An
+  unreported cached count is not priced as zero, and a null total marks a
+  sum with a part missing.
+
+When the harness names no served model, the requested model prices the
+call.
+
+A harness that reported a cost, even zero, carries no estimate field.
+
+A `--result-json` run carries the same figure in its envelope, as
+`codemux.usage.cost_estimate_usd`. The field is present only when there is
+an estimate. The launch adds it after the adapter built the envelope, and
+only when the envelope's bytes survive a parse and serialize unchanged and
+the result still fits the capture bound; otherwise the envelope is left as
+built and the ledger alone holds the estimate. Session events do not carry
+it. In the ledger, a session's turn records carry it; its closing record
+never does.
+
+`codemux calls` shows a stored estimate in the COST column with a leading
+`~` (`~$0.1234`); a reported cost has none. `calls` never calculates an
+estimate itself: a ledger line written before version 2.0.8 has no field
+and shows no estimate, so the stored JSON and the table always agree.
+`--json` prints the stored lines unchanged.
+
+`calls --sum` adds up to two lines:
+
+```text
+Totals list-price estimate $10.0000 over 1 record(s) whose harness reported no cost — codemux priced the tokens, not a bill; 1 more reported tokens but carry no estimate (docs/results-and-usage.md, Estimated cost, lists the reasons)
+Totals all cost figures $11.5200 — billed, harness estimates and codemux estimates together
+```
+
+The first line sums the estimates and counts the records that reported
+tokens but carry no estimate, for any of the reasons above or because the
+line was written before 2.0.8. Only records of the five estimated harnesses
+enter either count. When no record was estimated and some could not be
+priced, the line reads `Totals list-price estimate: none; N more ...`. The second adds the billed total, the
+harness estimate, the `complete` price-table estimate, and the list-price
+estimate into one figure. It prints only when at least one record was
+estimated. A session is estimated turn by turn: each turn record is priced
+by the rules above, and a turn that cannot be priced counts once as not
+priced. The session's closing record adds nothing to either count, so
+`calls --kind session --sum` prints no estimate. An estimate total that leaves the finite range prints `unknown`,
+and the combined line is then omitted.
+
+### Failed calls that report zeros
+
+A call that fails (nonzero exit, or a session turn that ends `failed`) and
+whose reported token counts are all zero is recorded with unknown token
+counts. The zeros are placeholders in the harness's error result, not a
+measurement. A zero cost beside them is unknown too. A positive cost is
+kept: Claude and Z.AI report a session-lifetime figure, which a failed turn
+after a paid one still carries. Example: a Z.AI run that failed after three
+minutes of requests reported 0 tokens and $0, and is recorded with every
+field null. The rule applies to every harness, in three places: the
+ledger record; the `codemux.usage` block of a `--result-json` envelope
+(and a top-level `usage` that is a copy of that block, as Cursor and Qwen
+emit),
+judged by the run's final exit code (so a run that failed for an empty
+answer is covered); and a Claude or Z.AI session, where the token counts
+of a turn that ended in an error result (failed or interrupted; the wire
+does not tell them apart) are unknown in the turn event and never enter the
+session's running total. Such a turn keeps its cost figure, which is the
+session-lifetime amount. The
+harness's own `usage` and `total_cost_usd` envelope fields are re-emitted as
+received. An envelope whose bytes do not survive a parse and serialize is
+left as built; the ledger still records unknown usage. A failed
+`--experiment-mcp` run's envelope follows the same rules. A failed call that reported any nonzero token count keeps its usage, and
+a successful call's zeros stay zeros.
+
+A session's closing record follows the rule whatever the session's exit
+code: a session total of exactly zero tokens measured nothing, because no
+turn ran or only failed turns' placeholders were summed. `session_ended`
+events of harnesses other than Claude and Z.AI still carry the summed
+zeros; their ledger records do not.
 
 ## Ledger selection and totals
 

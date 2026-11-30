@@ -238,7 +238,9 @@ native file changes, or streaming usage. The remaining values are listed in
 
 `Usage` always has five fields, each `number | null`: `input_tokens`,
 `output_tokens`, `cached_input_tokens`, `total_tokens`, and `cost_usd`.
-Null means unreported, never zero. Input excludes cache-served tokens;
+Null means unreported, never zero, with one exception: a Claude or Z.AI
+turn that ends in an error result with zero token counts reports those
+counts as null ([failed calls](results-and-usage.md#failed-calls-that-report-zeros)). Input excludes cache-served tokens;
 cached input includes cache reads and writes. A derived total requires all
 token parts; a known native total can remain available when the input/cache
 split is unknown (for example, Gemini ACP).

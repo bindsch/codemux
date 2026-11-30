@@ -56,6 +56,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { AgentId, AutonomyLevel, ResultUsageBlock } from "./types.js";
 import { MAX_CALL_LOG_LINE_BYTES } from "./call-log-reader.js";
 import { tightenDirectory, tightenFile } from "./call-log-tighten.js";
+import { settledLedgerUsage } from "./cost-estimate.js";
 export {
   readCallLog,
   streamCallLog,
@@ -151,7 +152,7 @@ export interface CallRecord {
 export function providerHost(baseUrl: string | null): string {
   if (baseUrl === null) return "default";
   try {
-    return new URL(baseUrl).host;
+    return new URL(baseUrl).host.replace(/^default$/, "default."); // never the no-override word
   } catch {
     return "default";
   }
@@ -285,9 +286,8 @@ export function appendCallRecord(
     // model names, the provider host, and finish reasons arrive from an
     // endpoint codemux did not choose (a provider override serves any
     // model string it likes), and what is stored is what every later
-    // reader gets (review ul6). cost_source is computed here for the same
-    // reason — one classifier, not a claim each call site remembers to
-    // make (audit round 2, B5); completeCostSource handles `complete` rows.
+    // reader gets (review ul6). cost_source and the settled usage (cost-estimate.ts)
+    // are computed here for the same reason (audit round 2, B5).
     record = {
       ...record,
       model: sanitizeReportedString(record.model),
@@ -296,8 +296,9 @@ export function appendCallRecord(
       provider: sanitizeReportedString(record.provider) || "default",
       finish: sanitizeReportedString(record.finish),
       labels: record.labels ?? null,
-      cost_source: completeCostSource(record) ?? costSourceFor(record.agent, record.usage.cost_usd),
     };
+    record.usage = settledLedgerUsage(record); // after the strip: the stored model is the one priced
+    record.cost_source = completeCostSource(record) ?? costSourceFor(record.agent, record.usage.cost_usd);
     const dir = dirname(path);
     // Whether mkdirSync is about to create the directory decides if
     // codemux may tighten it: an existing path — a symlink included —
@@ -391,8 +392,7 @@ export function appendCallRecord(
   }
 }
 
-/** A `complete` record's cost claim: "billed" only when src/complete/
- * stated the provider reported the charge, else the price-table estimate. */
+/** A `complete` record's cost claim: "billed" only when src/complete/ stated the provider reported the charge. */
 function completeCostSource(record: CallRecord): CostSource | null | undefined {
   if (record.kind !== "complete") return undefined;
   if (record.usage.cost_usd === null) return null;

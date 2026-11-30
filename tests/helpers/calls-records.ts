@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CALL_LOG_ENV } from "../../src/call-log.js";
+import { settledLedgerUsage } from "../../src/cost-estimate.js";
 import { runCli } from "./cli.js";
 
 // `codemux calls` reads the ledger the rest of the suite writes through
@@ -63,6 +64,14 @@ function record(spec: RecordSpec): string {
   });
 }
 
+/** A record as the ledger writer stores it today: zero placeholders
+ * settled and the list-price estimate attached (src/cost-estimate.ts). */
+function storedRecord(spec: RecordSpec): string {
+  const line = JSON.parse(record(spec));
+  line.usage = settledLedgerUsage(line);
+  return JSON.stringify(line);
+}
+
 async function callsWith(
   lines: string[],
   args: string[]
@@ -80,5 +89,5 @@ async function callsWith(
 const MINUTE = 60_000;
 const iso = (msAgo: number): string => new Date(Date.now() - msAgo).toISOString();
 
-export { callsWith, iso, ledgerDir, MINUTE, record };
+export { callsWith, iso, ledgerDir, MINUTE, record, storedRecord };
 export type { RecordSpec };

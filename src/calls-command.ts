@@ -32,6 +32,7 @@
  * empty view (review ul7).
  */
 
+import { recordCostEstimate } from "./cost-estimate.js";
 import type { Command } from "commander";
 import { statEntryPresent } from "./file-io.js";
 import {
@@ -142,7 +143,12 @@ const COLUMNS: readonly Column[] = [
   {
     header: "COST",
     align: "right",
-    value: (r) => (r.usage.cost_usd === null ? "-" : `$${r.usage.cost_usd.toFixed(4)}`),
+    // A reported cost as is; codemux's list-price estimate with a `~`.
+    value: (r) => {
+      if (r.usage.cost_usd !== null) return `$${r.usage.cost_usd.toFixed(4)}`;
+      const estimate = recordCostEstimate(r);
+      return estimate === null ? "-" : `~$${estimate.toFixed(4)}`;
+    },
   },
   {
     header: "EXIT",

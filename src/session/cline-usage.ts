@@ -37,7 +37,7 @@ export function clineTurnUsage(before: ResultUsageBlock | null, after: ResultUsa
   if (before === null || after === null) return usage;
   for (const field of Object.keys(usage) as (keyof ResultUsageBlock)[]) {
     const prior = before[field], current = after[field];
-    if (prior !== null && current !== null && current >= prior) usage[field] = current - prior;
+    if (prior != null && current != null && current >= prior) usage[field] = current - prior;
   }
   return usage;
 }

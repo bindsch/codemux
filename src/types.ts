@@ -183,6 +183,9 @@ export interface ResultUsageBlock {
   cached_input_tokens: number | null;
   total_tokens: number | null;
   cost_usd: number | null;
+  /** codemux's list-price estimate for a call whose harness reported no
+   * cost (src/cost-estimate.ts); never set beside a reported cost_usd. */
+  cost_estimate_usd?: number | null;
 }
 
 // The one codemux-owned field on every --result-json envelope, carrying what

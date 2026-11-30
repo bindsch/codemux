@@ -1,3 +1,4 @@
+import { withEnvelopeCostEstimate } from "./cost-estimate.js";
 import type { BaseAdapter, RunContext } from "./adapters/base.js";
 import type { CopilotAdapter } from "./adapters/copilot.js";
 import { sandboxLoginUnavailable } from "./sandbox-login-policy.js";
@@ -257,6 +258,7 @@ export async function launchRunRequest(
       processed = adapter.processRunResult(raw, effective, context);
       processed = enforceNonEmptyResult(processed, effective, raw.exitCode);
       await cleanup();
+      processed = withEnvelopeCostEstimate(processed, provider, effective, startedAt);
       recordCompletedLaunch(provider, effective, options, processed, startedAt);
       return processed;
     }
@@ -458,6 +460,7 @@ export async function launchRunRequest(
     processed = enforceNonEmptyResult(processed, request, raw.exitCode);
     recordExperimentEmptyAnswer(context, request, processed);
     await cleanup();
+    processed = withEnvelopeCostEstimate(processed, provider, request, startedAt);
     recordCompletedLaunch(provider, request, options, processed, startedAt);
     return processed;
   } catch (error) {
@@ -480,8 +483,9 @@ export async function launchRunRequest(
       const diagnostic = cleanupFailure && cleanupFailure !== primary && cleanupFailure !== error
         ? new ExperimentFailure(primary.code, `${primary.message}; cleanup failed: ${cleanupFailure instanceof Error ? cleanupFailure.message : String(cleanupFailure)}`)
         : primary;
-      const result = experimentFailedResult(processed ?? capturedResult, receiptRequest,
-        context?.experimentRecording ?? null, diagnostic, foldedSinkUsage(context?.stdoutSink), adapter.resultModel(receiptRequest));
+      const result = withEnvelopeCostEstimate(experimentFailedResult(processed ?? capturedResult, receiptRequest,
+        context?.experimentRecording ?? null, diagnostic, foldedSinkUsage(context?.stdoutSink), adapter.resultModel(receiptRequest)),
+        provider, receiptRequest, startedAt);
       if (context) appendFailedLaunchReceipt(provider, receiptRequest, options, context, startedAt, failure,
         captured || error instanceof CapturedRunFailure, result, result.exitCode);
       return result;

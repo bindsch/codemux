@@ -173,7 +173,7 @@ function isCallRecord(parsed: unknown): parsed is StoredCallRecord {
     isCount(counts["output_tokens"]) &&
     isCount(counts["cached_input_tokens"]) &&
     isCount(counts["total_tokens"]) &&
-    isCost(counts["cost_usd"])
+    isCost(counts["cost_usd"]) && isCost(counts["cost_estimate_usd"] ?? null)
   );
 }
 
