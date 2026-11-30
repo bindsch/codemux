@@ -91,6 +91,10 @@ describe("recordCostEstimate", () => {
     expect(recordCostEstimate(call({ usage: { ...usage(1_000_000, 0, 0), cost_estimate_usd: null } }))).toBeNull();
   });
 
+  test("an agent that is no longer estimated shows no stored estimate", () => {
+    expect(recordCostEstimate(call({ agent: "droid", usage: { ...usage(1_000_000, 0, 0), cost_estimate_usd: 3 } }))).toBeNull();
+  });
+
   test("a reported cost has no estimate, whatever is stored", () => {
     expect(recordCostEstimate(call({ usage: { ...usage(10, 0, 10, 0.5), cost_estimate_usd: 3 } }))).toBeNull();
   });

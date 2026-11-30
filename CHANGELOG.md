@@ -13,6 +13,17 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-11-30
+
+### Changed
+
+- Droid calls no longer get a list-price cost estimate. Droid reports thinking tokens beside its output count, and no recorded sample shows whether the output count includes them, so an estimate could be too low. An estimate that 2.0.8 stored on a Droid ledger line is no longer shown by `codemux calls` or added by `--sum`; `--json` still prints the stored line unchanged. Codex, Agy, Cursor, and Kimi are estimated as before.
+
+### Fixed
+
+- `codemux calls --sum` did not count a successful call that measured zero tokens and had no price among the records that carry no estimate, so the list-price line could be missing. It is counted now.
+- A failed call whose cost had overflowed kept its zero token counts as a measurement. The counts are recorded as unknown, as for every other failed call that reports zeros.
+
 ## [2.0.8] - 2026-11-30
 
 ### Added

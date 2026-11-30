@@ -39,6 +39,20 @@ describe("round five", () => {
     expect(overflowedFields(settled)).toEqual(["cached_input_tokens"]);
   });
 
+  test("an overflowed cost does not stop the rule: the token zeros are unknown and the cost keeps its mark", () => {
+    const marked = markOverflowed(
+      { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, total_tokens: 0, cost_usd: null },
+      ["cost_usd"]
+    );
+    const settled = settleUnmeasuredUsage(true, marked);
+    expect(settled).toEqual(UNKNOWN);
+    expect(overflowedFields(settled)).toEqual(["cost_usd"]);
+  });
+
+  test("droid is not estimated: no sample shows its output count includes thinking tokens", () => {
+    expect(estimateCallCost(call({ agent: "droid", model: "gpt-5.5" }))).toBeNull();
+  });
+
   test("an override host named default is never the no-override provider", () => {
     expect(providerHost(null)).toBe("default");
     expect(providerHost("https://default/v1")).toBe("default.");
@@ -216,11 +230,30 @@ describe("codemux calls --sum, the list-price estimate line", () => {
     expect(sum.stdout).not.toContain("carry no estimate");
   });
 
+  test("a successful call that measured zero tokens and has no price counts as carrying no estimate", async () => {
+    const zero = { ts: iso(MINUTE), agent: "codex", input: 0, cached: 0, output: 0, total: 0 };
+    const unpriced = await callsWith([storedRecord({ ...zero, model: "no-such-model" })], ["--sum"]);
+    expect(unpriced.stdout).toContain("Totals list-price estimate: none; 1 more reported tokens but carry no estimate");
+    // The same usage with a price is an estimate of $0.0000 over one record.
+    const priced = await callsWith([storedRecord({ ...zero, model: "gpt-6-astra" })], ["--sum"]);
+    expect(priced.stdout).toContain("list-price estimate $0.0000 over 1 record(s)");
+  });
+
   test("records that could not be priced and none that could: no figure, never $0.0000", async () => {
     const { stdout } = await callsWith([storedRecord({ ts: iso(MINUTE), agent: "cursor", input: 10, cached: 0, output: 10, total: 20 })], ["--sum"]);
     expect(stdout).toContain("Totals list-price estimate: none; 1 more reported tokens but carry no estimate");
     expect(stdout).not.toContain("$0.0000 over 0 record(s)");
     expect(stdout).not.toContain("all cost figures");
+  });
+
+  test("a droid estimate stored by 2.0.8 is neither shown nor summed", async () => {
+    const line = JSON.parse(record({ ts: iso(MINUTE), agent: "droid", model: "gpt-5.5", input: 1_000_000, cached: 0, output: 0, total: 1_000_000 }));
+    line.usage.cost_estimate_usd = 5;
+    const table = await callsWith([JSON.stringify(line)], []);
+    expect(table.stdout).not.toContain("~$");
+    const sum = await callsWith([JSON.stringify(line)], ["--sum"]);
+    expect(sum.stdout).not.toContain("list-price estimate");
+    expect(sum.stdout).not.toContain("5.0000");
   });
 
   test("a line written before the field existed shows no estimate", async () => {

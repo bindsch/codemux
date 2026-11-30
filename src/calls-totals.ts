@@ -4,7 +4,7 @@ import { costSourceFor } from "./call-log.js";
 import { safeTokenSum } from "./result-envelope/common.js";
 import { escapeForTerminal } from "./usage-protocol.js";
 import type { ResultUsageBlock } from "./types.js";
-import { isEstimatedAgent, recordCostEstimate } from "./cost-estimate.js";
+import { isEstimatedAgent, recordCostEstimate, reportedTokens } from "./cost-estimate.js";
 
 const USAGE_FIELDS = [
   { label: "input", pick: (u: ResultUsageBlock) => u.input_tokens, field: "input_tokens" },
@@ -193,14 +193,12 @@ class GroupTotals {
   private addListPrice(record: CallRecord, tally: { sum: number | null; records: number; unpriced: number }): void {
     if (record.usage.cost_usd !== null) return;
     const estimate = recordCostEstimate(record);
-    const { input_tokens: input, output_tokens: output, cached_input_tokens: cached, total_tokens: total } = record.usage;
     if (estimate !== null) {
       // The other buckets' sticky rule (nextCostSum): a sum that left the
       // finite range is unknown and stays unknown.
       tally.sum = tally.sum === null ? null : nextCostSum(tally.sum, estimate);
       tally.records++;
-    } else if (record.kind !== "complete" && isEstimatedAgent(record.agent) &&
-      [input, output, cached, total].some((count) => (count ?? 0) > 0)) {
+    } else if (record.kind !== "complete" && isEstimatedAgent(record.agent) && reportedTokens(record)) {
       tally.unpriced++;
     }
   }

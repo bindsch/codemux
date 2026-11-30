@@ -1,7 +1,7 @@
 /**
  * The list-price estimate for a harness call whose harness reported no
  * dollar cost (docs/results-and-usage.md, "Estimated cost"). Agy, Cursor,
- * Droid, Kimi, and most Codex runs report token counts only, so a mixed
+ * Kimi, and most Codex runs report token counts only, so a mixed
  * panel had no total. The estimate prices those counts with the dated
  * table below and is stored apart from `cost_usd`, which stays what the
  * harness reported and is never filled from a price.
@@ -25,7 +25,7 @@
 import { baseModelId, estimateCost, isSnapshotOf, priceFor, type ModelPrice } from "./complete/prices.js";
 import { emptyUsage, envelopePastCaptureBound } from "./result-envelope/common.js";
 import type { AgentId, ResultUsageBlock, RunRequest, RunResult } from "./types.js";
-import { overflowedFields } from "./usage-overflow.js";
+import { markOverflowed, overflowedFields } from "./usage-overflow.js";
 import { sanitizeReportedString } from "./call-log.js";
 
 /** The day the estimate-only prices below were read from the providers'
@@ -86,10 +86,13 @@ const ESTIMATE_ONLY: Readonly<Record<string, ModelPrice | DatedPrice>> = Object.
  * report a cost when they have one, and a null there can mean several
  * models. Copilot sums the tokens of every model a run used. Gemini CLI's
  * output count leaves out thinking tokens, which Google bills as output.
+ * Droid reports `thinking_tokens` beside `output_tokens`, and no recorded
+ * sample shows whether the output count includes them, so it is left out
+ * until one does.
  * Agy is estimated: its `output_tokens` already includes `thinking_tokens`
  * (the documented sample in tests/helpers/result-envelope.ts reports 657
  * output tokens, 616 of them thinking, for a reply of about 41 tokens). */
-const ESTIMATED_AGENTS: ReadonlySet<AgentId> = new Set<AgentId>(["codex", "agy", "cursor", "droid", "kimi"]);
+const ESTIMATED_AGENTS: ReadonlySet<AgentId> = new Set<AgentId>(["codex", "agy", "cursor", "kimi"]);
 
 /** Whether a record of this agent can carry an estimate at all. */
 export function isEstimatedAgent(agent: AgentId | null): boolean {
@@ -171,9 +174,12 @@ export function estimateCallCost(call: EstimableCall): number | null {
  * stored, never a new calculation. A line written before the field existed
  * shows none: an old line cannot say whether its provider `default` was an
  * override host of that name, and a stored figure and a displayed one must
- * not differ. A record with a reported cost has none. */
-export function recordCostEstimate(record: { usage: ResultUsageBlock }): number | null {
-  if (record.usage.cost_usd !== null) return null;
+ * not differ. A record with a reported cost has none. Neither has a record
+ * of an agent outside ESTIMATED_AGENTS: an estimate an earlier version
+ * stored for an agent since removed (Droid, in 2.0.8) is not shown or
+ * summed. */
+export function recordCostEstimate(record: { agent: AgentId | null; usage: ResultUsageBlock }): number | null {
+  if (record.usage.cost_usd !== null || !isEstimatedAgent(record.agent)) return null;
   const stored = record.usage.cost_estimate_usd;
   return typeof stored === "number" ? stored : null;
 }
@@ -190,13 +196,26 @@ export function recordCostEstimate(record: { usage: ResultUsageBlock }): number 
  * object when nothing changes.
  */
 export function settleUnmeasuredUsage(unmeasurable: boolean, usage: ResultUsageBlock): ResultUsageBlock {
-  // A count past the safe range is null and marked (usage-overflow.ts):
-  // that null is an overflow, not a placeholder, and the mark lives on
-  // this object, so the block passes through untouched.
-  if (!unmeasurable || overflowedFields(usage).length > 0) return usage;
+  if (!unmeasurable) return usage;
+  // A token count past the safe range is null and marked
+  // (usage-overflow.ts): that null is an overflow, not a placeholder, and
+  // the mark lives on this object, so the block passes through untouched.
+  // An overflowed cost says nothing about the token counts: the rule
+  // applies, and the new block carries the cost's mark.
+  const marks = overflowedFields(usage);
+  if (marks.some((field) => field !== "cost_usd")) return usage;
   const counts = [usage.input_tokens, usage.output_tokens, usage.cached_input_tokens, usage.total_tokens];
   if (!counts.some((count) => count === 0) || counts.some((count) => count !== null && count !== 0)) return usage;
-  return { ...emptyUsage(), cost_usd: usage.cost_usd === 0 ? null : usage.cost_usd };
+  return markOverflowed({ ...emptyUsage(), cost_usd: usage.cost_usd === 0 ? null : usage.cost_usd }, marks);
+}
+
+/** Whether a record reported any token count that is a measurement: a
+ * count that is not null once zero placeholders are settled. A measured
+ * zero counts. */
+export function reportedTokens(call: EstimableCall): boolean {
+  const usage = settleUnmeasuredUsage(callUnmeasurable(call), call.usage);
+  return [usage.input_tokens, usage.output_tokens, usage.cached_input_tokens, usage.total_tokens]
+    .some((count) => count !== null);
 }
 
 /** Whether a call's zero token counts are placeholders: the call failed

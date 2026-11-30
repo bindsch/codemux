@@ -390,7 +390,7 @@ Its limits:
   served model has no price and is a dated snapshot of the requested alias
   (`gpt-4o` served as `gpt-4o-2024-08-06`), the alias's price applies.
 
-Only Codex, Agy, Cursor, Droid, and Kimi calls are estimated: these
+Only Codex, Agy, Cursor, and Kimi calls are estimated: these
 harnesses report all four token counts for one model and, on most runs, no
 dollar cost. Codex can report a native cost (see the table above); such a
 call keeps that cost and has no estimate. The others are left out for a
@@ -405,8 +405,10 @@ reason each:
   output. Agy's output count includes them.
 - Qwen's wire omits the cache-write count, so its cached and total counts
   are always unknown.
+- Droid reports thinking tokens beside its output count, and no recorded
+  sample shows whether the output count includes them.
 
-For the five estimated harnesses there is still no estimate, and no field,
+For the four estimated harnesses there is still no estimate, and no field,
 when:
 
 - the record is a session's closing record: a session is estimated turn by
@@ -438,8 +440,10 @@ never does.
 `codemux calls` shows a stored estimate in the COST column with a leading
 `~` (`~$0.1234`); a reported cost has none. `calls` never calculates an
 estimate itself: a ledger line written before version 2.0.8 has no field
-and shows no estimate, so the stored JSON and the table always agree.
-`--json` prints the stored lines unchanged.
+and shows no estimate. A Droid line that version 2.0.8 stored with an
+estimate shows none and is left out of the `--sum` estimate, because Droid
+is no longer estimated. `--json` prints the stored lines unchanged, so such
+a line still carries its `cost_estimate_usd` there.
 
 `calls --sum` adds up to two lines:
 
@@ -450,8 +454,9 @@ Totals all cost figures $11.5200 — billed, harness estimates and codemux estim
 
 The first line sums the estimates and counts the records that reported
 tokens but carry no estimate, for any of the reasons above or because the
-line was written before 2.0.8. Only records of the five estimated harnesses
-enter either count. When no record was estimated and some could not be
+line was written before 2.0.8. Only records of the four estimated harnesses
+enter either count. A successful call that measured zero tokens counts as
+reporting tokens. When no record was estimated and some could not be
 priced, the line reads `Totals list-price estimate: none; N more ...`. The second adds the billed total, the
 harness estimate, the `complete` price-table estimate, and the list-price
 estimate into one figure. It prints only when at least one record was
@@ -466,7 +471,8 @@ and the combined line is then omitted.
 A call that fails (nonzero exit, or a session turn that ends `failed`) and
 whose reported token counts are all zero is recorded with unknown token
 counts. The zeros are placeholders in the harness's error result, not a
-measurement. A zero cost beside them is unknown too. A positive cost is
+measurement. A zero cost beside them is unknown too. An overflowed cost
+does not stop the rule. A positive cost is
 kept: Claude and Z.AI report a session-lifetime figure, which a failed turn
 after a paid one still carries. Example: a Z.AI run that failed after three
 minutes of requests reported 0 tokens and $0, and is recorded with every
