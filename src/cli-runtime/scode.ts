@@ -24,7 +24,7 @@ export const SCODE_NO_LOGIN_STORE_MINIMUM_VERSION = "0.6.8";
  * is refused too: it also denied com.apple.SecurityServer, and Codex could
  * not load the root certificates (every HTTPS request failed). */
 export const SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION = "0.6.11";
-const SCODE_VERSION_TIMEOUT_MS = 5_000;
+export const SCODE_VERSION_TIMEOUT_MS = 30_000; // as a harness version probe: 5 s refused launches on a loaded machine
 
 /** The one comparison every scode capability gate uses. Build metadata
  * (`+build.1`) does not order versions (semver §10), so it is dropped
@@ -161,15 +161,15 @@ export async function assertCompatibleScode(
   workdir: string,
   extraEnv?: Record<string, string>,
   callerMinimum = SCODE_MINIMUM_VERSION,
-  platform: NodeJS.Platform = scodeGatePlatform.value
+  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutMs = SCODE_VERSION_TIMEOUT_MS
 ): Promise<string> {
   const minimumVersion = scodeLaunchFloor(callerMinimum, platform);
   const result = await runOutputProbe([scode, "--version"], {
     cwd: workdir,
     env: buildSandboxEnv(extraEnv),
-    timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
+    timeoutMs, scodeProbe: true,
   }, versionAnswer(SCODE_VERSION_TOKEN));
-  const output = `${result.stdout}\n${result.stderr}`.trim();
+  const output = `${result.stdout}\n${result.stderr}`.trim().replace("Error: agent timed out after", "`scode --version` did not answer within");
   if (!result.success) {
     throw new Error(`could not verify scode version (requires ${minimumVersion} or newer)${output ? `: ${output}` : ""}`);
   }

@@ -20,7 +20,7 @@ import {
   runSandboxedWithStdin,
   SCODE_MINIMUM_VERSION,
 } from "../src/cli-runtime.js";
-import { SCODE_DARWIN_FLOOR_REASON } from "../src/cli-runtime/scode.js";
+import { SCODE_DARWIN_FLOOR_REASON, SCODE_VERSION_TIMEOUT_MS } from "../src/cli-runtime/scode.js";
 
 describe("CLI runtime scode resolution and gating", () => {
   test("executes sandboxed captured and inherited-stdio commands", async () => {
@@ -201,6 +201,29 @@ describe("CLI runtime scode resolution and gating", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("a scode that answers after 6 s passes; a timeout names scode, not an agent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codemux-runtime-slow-scode-"));
+    const scode = join(dir, "scode");
+    writeFileSync(scode, "#!/bin/sh\nsleep 6\necho 'scode 0.6.11'\n");
+    chmodSync(scode, 0o755);
+    try {
+      // 5 s was the limit through 2.0.9: a loaded machine refused every sandboxed launch.
+      await expect(assertCompatibleScode(scode, dir, {}, "0.6.0", "linux")).resolves.toBe("0.6.11");
+      const refused = assertCompatibleScode(scode, dir, {}, "0.6.0", "linux", 200);
+      await expect(refused).rejects.toThrow("could not verify scode version (requires 0.6.0 or newer): `scode --version` did not answer within 200ms");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("doctor waits for scode --version as long as a launch does", () => {
+    const doctor = readFileSync(join(import.meta.dir, "..", "src", "doctor-environment.ts"), "utf8");
+    const probes = doctor.split("\n").filter((line) => line.includes("scodeProbe: true"));
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toContain("timeoutMs: SCODE_VERSION_TIMEOUT_MS,");
+    expect(SCODE_VERSION_TIMEOUT_MS).toBe(30_000);
   });
 
   test("rejects repository-local scode executables and project policy files", async () => {

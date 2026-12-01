@@ -13,6 +13,12 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.0.10] - 2026-12-01
+
+### Fixed
+
+- A sandboxed run refused to start on a heavily loaded machine: the check of the installed `scode` version gave up after 5 seconds. The limit is 30 seconds, the same as a harness version check, and a timeout now reads "`scode --version` did not answer within 30000ms" instead of "agent timed out". `codemux doctor` waits the same 30 seconds for `scode --version` (it gave up after 10), so it does not report as broken a `scode` that a launch accepts.
+
 ## [2.0.9] - 2026-11-30
 
 ### Changed
