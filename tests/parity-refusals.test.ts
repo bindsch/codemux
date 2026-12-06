@@ -276,7 +276,7 @@ const sessionOptions: Partial<Record<ParityFeature, SessionCommandOptions>> = {
   "session.tools": { tools: "none" }, "session.hermetic": { hermetic: true },
   "session.final": { hermetic: true, final: true }, "session.private-home": { hermetic: true },
   "session.permission-policy-deny": { permissionPolicy: "deny", hermetic: true },
-  "session.print-sandbox": { printSandbox: true },
+  "session.print-sandbox": { printSandbox: true }, "session.rebind-cwd": { resume: "parity", rebindCwd: true },
   "session.playwright-mcp": { enablePlaywrightMcp: true, auto: "low" },
   "session.experiment-project-settings": { experimentProjectSettings: true, hermetic: true, auto: "low" },
 };

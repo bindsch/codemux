@@ -10,6 +10,7 @@
  */
 
 import { buildEvent } from "./protocol.js";
+import { CWD_REBIND } from "./rebind-state.js";
 import {
   busyRecordExhaustedNotice,
   probeRegistryForStart,
@@ -55,6 +56,7 @@ export abstract class TurnDriverRecord extends TurnDriverCore {
           ...this.modelFields(null),
           autonomy: this.options.autonomy,
           cwd: this.options.cwd,
+          cwd_rebound_from: CWD_REBIND.from,
           sandboxed: this.options.sandboxed,
           sandbox_trust: this.options.sandboxTrust,
           capabilities: this.capabilities,

@@ -29,6 +29,7 @@ import { parseQuotaCeilingOption } from "../quota-gate.js";
 import { SESSION_AGENTS } from "./cli-agents.js";
 import { assertHarnessHomePassEnv, validateHarnessHome } from "./harness-home.js";
 import { harnessHomeBlockedPaths } from "../launch/harness-home-sandbox.js";
+import { assertRebindCwd } from "./rebind-cwd.js";
 import { asUsage, assertResumeIdShape, parseOptionalTimeout, usageError } from "./cli-usage.js";
 
 /** The commander options `codemux session` delivers to its action. */
@@ -36,6 +37,7 @@ export interface SessionCommandOptions {
   agent?: string;
   model?: string;
   resume?: string;
+  rebindCwd?: boolean;
   harnessHome?: string;
   auto?: string;
   effort?: string;
@@ -397,6 +399,7 @@ export function resolveSessionRequest(
     hermetic,
     experimentProjectSettings,
   };
+  assertRebindCwd(agentId, options);
   adapter.validateRunRequest(runLike);
 
   // The last two option values the later phases judge (review round

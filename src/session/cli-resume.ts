@@ -32,14 +32,26 @@ import {
 import { isTurnAgent } from "./turn-driver-launch.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { sessionKeyedHomePath } from "./private-home-key.js";
+import { CWD_REBIND } from "./rebind-state.js";
 import { assertResumeIdShape, exitOnResumeRefusal, exitWithCode, usageError } from "./cli-usage.js";
 import {
   lookupForResume,
   registryInside,
   resumedLoginStoreGrant,
   sessionRegistryPath,
+  type ResumeLookup,
   type ResumeProbe,
 } from "./registry.js";
+
+/** The verdict of the locked resume claim: exit on a refusal, else note a
+ * working-directory move. The move is read from the entry the claim judged
+ * under the writer lock, never from the earlier unlocked lookup, whose
+ * entry another process may have moved since. Only a typed `--rebind-cwd`
+ * passes the guard with another directory. */
+export function settleResumeClaim(id: string, registryPath: string, claimed: ResumeLookup, cwd: string): void {
+  exitOnResumeRefusal(id, registryPath, claimed);
+  if (claimed.outcome === "ok" && claimed.entry.cwd !== cwd) Object.assign(CWD_REBIND, { from: claimed.entry.cwd, to: cwd });
+}
 
 export function resolveSessionContext({
   options,
@@ -234,6 +246,7 @@ export function resolveSessionContext({
     sandboxScrubEnv,
     sandboxBlock,
     cwd: workdir,
+    rebindCwd: options.rebindCwd === true,
     passEnv: passthroughEnv,
     playwrightMcp: enablePlaywrightMcp,
     providerBaseUrl,

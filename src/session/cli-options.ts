@@ -16,6 +16,7 @@ export function registerSessionOptions(command: Command, defaultAgent: string, s
     .option("-a, --agent <agent>", `Session agent: ${AGENT_IDS.filter((id) => SESSION_AGENTS[id] !== undefined).join(", ")}`, defaultAgent)
     .option("-m, --model <model>", "Model to use (supports aliases)")
     .option("--resume <id>", "Resume a recorded session id")
+    .option("--rebind-cwd", `With --resume: move the session to this command's working directory when it differs from the recorded one (${agents("session.rebind-cwd")})`)
     .option("--harness-home <dir>", "Persistent caller-owned private harness home; absolute path, incompatible with --hermetic")
     .option("--auto <level>", "Autonomy level: read-only, low, medium, high", "read-only")
     .option("--effort <level>", "Reasoning effort: none, minimal, low, medium, high, xhigh, max, ultra")

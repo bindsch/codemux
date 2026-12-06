@@ -117,6 +117,9 @@ export interface TurnCommandInput {
   /** Persistent caller root; does not disable native customization. */
   callerHome?: string;
   autonomy: AutonomyLevel;
+  /** The session's working directory, which is also the child's; absent
+   * on a preview command built outside a session. */
+  cwd?: string;
   model?: string;
   effort?: ReasoningEffort;
   /** The per-turn provider artifacts (TurnProviderExtras), flattened. */

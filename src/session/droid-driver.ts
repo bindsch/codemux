@@ -25,6 +25,7 @@ export const DROID_DRIVER_PROFILE: TurnAgentProfile = {
   buildTurnCommand: (input) =>
     buildDroidSessionCommand({
       resumeSessionId: input.sessionId ?? undefined,
+      resumeCwd: input.cwd,
       // The raw spelling feeds the effort mapping; the BYOK entry's id
       // (the run path's rule) feeds -m — never one field for both.
       model: input.model,

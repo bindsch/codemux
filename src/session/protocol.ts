@@ -14,7 +14,7 @@
  */
 
 import type { AutonomyLevel } from "../types.js";
-
+import { CWD_REBIND } from "./rebind-state.js";
 /** `text` bound (§4.1). This is not the deliverability bound: the harness
  * frame adds a JSON wrapper, an author prefix, and JSON-escaping of the
  * text (quotes double), so a text at this cap can serialize past the
@@ -404,14 +404,14 @@ export function buildEvent(
  * driver, so the payload set stays uniform (design P5, the parity
  * rule). `raw` mirrors the harness line that proved the identity when
  * one exists, null on codemux-made ones; extra keys pass through (agy's
- * `hermetic`). */
+ * `hermetic`). `cwd_rebound_from`: the directory `--rebind-cwd` moved from. */
 export function buildSessionStarted(
   seq: number,
   sessionId: string,
   raw: string | null,
   fields: SessionStartedFields & Record<string, unknown>
 ): string {
-  return buildEvent(seq, sessionId, "session_started", raw, { ...fields });
+  return buildEvent(seq, sessionId, "session_started", raw, { ...fields, cwd_rebound_from: CWD_REBIND.from });
 }
 
 /** The `input_accepted`/`input_rejected` ack for one input line. The

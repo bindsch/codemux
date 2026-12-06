@@ -63,6 +63,7 @@ export const REFUSAL_FEATURE: readonly RefusalFeature[] = [
   { file: session, message: "low has no caller approval bridge", feature: "session.playwright-mcp" },
   { file: session, message: "--enable-playwright-mcp cannot be combined with --hermetic --experiment-project-settings", feature: "session.playwright-mcp" },
   { file: session, message: "--harness-home is not implemented for", feature: "session.harness-home" },
+  { file: "src/session/rebind-cwd.ts", message: "--rebind-cwd cannot move a", feature: "session.rebind-cwd" },
   { file: session, message: "has no verified hermetic mode for sessions", feature: "session.hermetic" },
   { file: session, message: "has no verified hermetic mode for sessions", feature: "session.private-home" },
   { file: session, message: "has no verified hermetic mode for sessions", feature: "session.final" },

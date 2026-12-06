@@ -57,7 +57,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
             ? this.options.privateHome.dir
             : null,
         autonomy: this.options.autonomy,
-        model: this.options.model,
+        model: this.options.model, cwd: this.options.cwd,
         effort: this.options.effort,
         tools: this.options.tools,
         sessionDir: extras.sessionDir,

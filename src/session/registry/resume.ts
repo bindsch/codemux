@@ -3,7 +3,7 @@
 // src/session/registry.ts owns the module surface.
 import type { AutonomyLevel } from "../../types.js";
 import { currentProcessIdentity, processIdentityAlive, resolveRegistryPath } from "../registry-io.js";
-import { readRegistry, AUTONOMY_REACH_BY_AGENT, STRICT_AUTONOMY_REACH, TRUST_RANK, type RegistryFile, type SandboxTrust, type SessionRecord } from "./format.js";
+import { canonicalSandboxBlockPath, readRegistry, AUTONOMY_REACH_BY_AGENT, STRICT_AUTONOMY_REACH, TRUST_RANK, type RegistryFile, type SandboxTrust, type SessionRecord } from "./format.js";
 import { updateRegistry } from "./mutations.js";
 
 /** What a resume attempt is running as, for the guard bundle. */
@@ -12,8 +12,13 @@ export interface ResumeProbe {
   harnessHome: string;
   callerOwnedHome?: boolean;
   /** The resume's validated (canonical) working directory: it must be
-   * the recorded one — a resumed transcript gets no other tree. */
+   * the recorded one — a resumed transcript gets no other tree — unless
+   * the caller typed `--rebind-cwd`. */
   cwd: string;
+  /** `--rebind-cwd` was typed: the caller hands this transcript the new
+   * tree. Never a configured default, so the widening is always a choice
+   * made on this command. */
+  rebindCwd?: boolean;
   /** The resume's `--pass-env` names and Playwright flag: neither may
    * add what creation lacked (review live16). */
   passEnv: readonly string[];
@@ -182,6 +187,16 @@ export function claimForResume(path: string, id: string, probe: ResumeProbe): Re
       verdict = judgeResumeEntry(path, file, id, probe);
       if (verdict.outcome !== "ok") return verdict.outcome;
       const entry = verdict.entry;
+      // A --rebind-cwd move is recorded here, under the lock, with the
+      // block paths the guard just required: a start record that never
+      // lands (a busy lock) must not leave the old directory resumable
+      // without the flag. The caller gets the entry as judged, which still
+      // names the recorded directory.
+      if (probe.rebindCwd === true && entry.cwd !== probe.cwd) {
+        verdict = { outcome: "ok", entry: { ...entry } };
+        entry.sandbox_block = [...new Set([...movedBlockPaths(entry, probe), ...probe.sandboxBlock])].sort();
+        entry.cwd = probe.cwd;
+      }
       entry.owner_pid = identity.pid;
       entry.owner_start = identity.start;
       entry.ended = null;
@@ -205,6 +220,21 @@ export function claimForResume(path: string, id: string, probe: ResumeProbe): Re
  * endpoint, or the operator's own login (review D3). */
 function providerSurface(baseUrl: string | null): string {
   return baseUrl === null ? "the operator's own login" : `the provider override at ${baseUrl}`;
+}
+
+/** The `--sandbox-block` paths a resume must name: every recorded path,
+ * and on a `--rebind-cwd` move also the same path under the new directory
+ * for each recorded path at or inside the recorded one. Both are required:
+ * the file may have moved with the workspace, and the old path may still
+ * exist (a copy, a move to a parent or child directory). */
+export function movedBlockPaths(entry: Pick<SessionRecord, "cwd" | "sandbox_block">, probe: Pick<ResumeProbe, "cwd" | "rebindCwd">): string[] {
+  if (probe.rebindCwd !== true || entry.cwd === probe.cwd) return entry.sandbox_block;
+  const prefix = entry.cwd === "/" ? "/" : `${entry.cwd}/`;
+  const base = probe.cwd === "/" ? "" : probe.cwd;
+  const moved = entry.sandbox_block
+    .filter((blocked) => blocked === entry.cwd || blocked.startsWith(prefix))
+    .map((blocked) => canonicalSandboxBlockPath(blocked === entry.cwd ? probe.cwd : `${base}/${blocked.slice(prefix.length)}`));
+  return [...new Set([...entry.sandbox_block, ...moved])].sort();
 }
 
 function judgeResumeEntry(
@@ -301,7 +331,11 @@ function judgeResumeEntry(
   // the resume's set (both sides canonical, so a symlinked spelling
   // cannot hide a dropped block or invent one), while adding a block
   // only tightens. The first missing path names the refusal.
-  const droppedBlock = entry.sandbox_block.find(
+  // A session moved by --rebind-cwd: a recorded block inside the recorded
+  // directory may name a file that moved with the workspace, so the resume
+  // must also block the same path under the new directory. The recorded
+  // path stays required: the old tree may still exist.
+  const droppedBlock = movedBlockPaths(entry, probe).find(
     (blocked) => !probe.sandboxBlock.includes(blocked)
   );
   if (droppedBlock !== undefined) {
@@ -314,10 +348,14 @@ function judgeResumeEntry(
   // live16): another tree, a secret, or a browser handed to a transcript
   // that may already carry injected content. Both cwds are canonical
   // (validateWorkingDirectory realpaths them), so equality is exact.
-  if (entry.cwd !== probe.cwd) {
+  // `--rebind-cwd` is the one typed exception: the caller moved the
+  // workspace and names the new tree on this command. Every other rule
+  // of this bundle still applies to the rebound resume.
+  if (entry.cwd !== probe.cwd && probe.rebindCwd !== true) {
     return {
       outcome: "refused",
-      reason: `session ${id} was created in ${entry.cwd} and cannot resume in ${probe.cwd}`,
+      reason: `session ${id} was created in ${entry.cwd} and cannot resume in ${probe.cwd} (session_cwd_mismatch); ` +
+        "pass --rebind-cwd to move the session to the new directory",
     };
   }
   const added = probe.passEnv.filter((name) => !entry.pass_env.includes(name));

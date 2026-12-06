@@ -17,12 +17,11 @@ import { prepareCodexSessionCatalog, type CodexSessionCatalog } from "./codex-ca
 import type { CodemuxConfig } from "../types.js";
 import { finalizePlaywrightSocketDir } from "../playwright-sandbox.js";
 import { sandboxLoginUnavailable } from "../sandbox-login-policy.js";
-import { exitOnResumeRefusal } from "./cli-usage.js";
 import { registerSessionOptions } from "./cli-options.js";
 import { cleanupAfterSpawnThrow, exitPrintedSandbox, handleSessionAbort, removeFinalProjectDir } from "./cli-exit.js";
 import { recordSessionBeforeSpawn } from "./cli-record.js";
 import { resolveSessionRequest } from "./cli-request.js";
-import { resolveSessionContext } from "./cli-resume.js";
+import { resolveSessionContext, settleResumeClaim } from "./cli-resume.js";
 import { prepareSessionLaunch } from "./cli-launch.js";
 import { prepareSessionChild } from "./cli-spawn-prep.js";
 import { createSessionDriver } from "./cli-drivers.js";
@@ -173,7 +172,7 @@ export function registerSessionCommand(
           // gate, the harness floor) throws to the catch below, which
           // releases this claim on the way out.
           const claimed = claimForResume(registryPath, resumeId, resumeProbe);
-          exitOnResumeRefusal(resumeId, registryPath, claimed);
+          settleResumeClaim(resumeId, registryPath, claimed, resumeProbe.cwd);
           owned = { registryPath, id: resumeId, fresh: false };
         }
         const launch = await prepareSessionLaunch({

@@ -8,11 +8,13 @@ import {
 } from "./reasons-session.js";
 import { W2_RUN_LIMITATIONS } from "./reasons-run-w2.js";
 import * as W2_SESSION from "./reasons-session-w2.js";
+import { REBIND_CWD } from "./reasons-rebind.js";
 
 // Every cell is independent of SESSION_AGENTS. Tests compare the declarations
 // with the implementation, including OPEN cells for unfinished wrapper work.
 export const SESSION_DECLARATIONS = {
   claude: {
+    "session.rebind-cwd": REBIND_CWD.claude,
     "session.sandbox-strict": STRICT_LIMITATIONS.claude,
     "session.harness-home": sessionHarnessHome("claude"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -31,6 +33,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-cli-project-settings.test.ts"),
   },
   codex: {
+    "session.rebind-cwd": REBIND_CWD.codex,
     "session.sandbox-strict": STRICT_LIMITATIONS.codex,
     "session.harness-home": sessionHarnessHome("codex"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -49,6 +52,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-codex-e2e-hermetic.test.ts"),
   },
   zai: {
+    "session.rebind-cwd": REBIND_CWD.zai,
     "session.sandbox-strict": STRICT_LIMITATIONS.zai,
     "session.harness-home": sessionHarnessHome("zai"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -67,6 +71,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-cli-project-settings.test.ts"),
   },
   agy: {
+    "session.rebind-cwd": REBIND_CWD.agy,
     "session.sandbox-strict": STRICT_LIMITATIONS.agy,
     "session.harness-home": sessionHarnessHome("agy"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -85,6 +90,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-agy-private-home-e2e.test.ts"),
   },
   aider: {
+    "session.rebind-cwd": REBIND_CWD.aider,
     "session.sandbox-strict": STRICT_LIMITATIONS.aider,
     "session.harness-home": sessionHarnessHome("aider"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -103,6 +109,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-aider-hermetic.test.ts"),
   },
   kimi: {
+    "session.rebind-cwd": REBIND_CWD.kimi,
     "session.sandbox-strict": STRICT_LIMITATIONS.kimi,
     "session.harness-home": sessionHarnessHome("kimi"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -121,6 +128,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-kimi-e2e-hermetic.test.ts"),
   },
   opencode: {
+    "session.rebind-cwd": REBIND_CWD.opencode,
     "session.sandbox-strict": STRICT_LIMITATIONS.opencode,
     "session.harness-home": sessionHarnessHome("opencode"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -139,6 +147,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-cli-opencode-parity.test.ts"),
   },
   cline: {
+    "session.rebind-cwd": REBIND_CWD.cline,
     "session.sandbox-strict": STRICT_LIMITATIONS.cline,
     "session.harness-home": sessionHarnessHome("cline"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts", "Shared session event validation applies independently of session-driver availability."),
@@ -157,6 +166,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/cline-session-settings.test.ts"),
   },
   copilot: {
+    "session.rebind-cwd": REBIND_CWD.copilot,
     "session.sandbox-strict": STRICT_LIMITATIONS.copilot,
     "session.harness-home": sessionHarnessHome("copilot"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -175,6 +185,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/pi-gemini-copilot-session-lifecycle.test.ts", "S1 reports the private session home and resumes it."),
   },
   cursor: {
+    "session.rebind-cwd": REBIND_CWD.cursor,
     "session.sandbox-strict": STRICT_LIMITATIONS.cursor,
     "session.harness-home": sessionHarnessHome("cursor"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -193,6 +204,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": RUN_CARRIERS.cursorW4SessionHermetic,
   },
   droid: {
+    "session.rebind-cwd": REBIND_CWD.droid,
     "session.sandbox-strict": STRICT_LIMITATIONS.droid,
     "session.harness-home": sessionHarnessHome("droid"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -211,6 +223,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-cli-turn-launch.test.ts"),
   },
   gemini: {
+    "session.rebind-cwd": REBIND_CWD.gemini,
     "session.sandbox-strict": STRICT_LIMITATIONS.gemini,
     "session.harness-home": sessionHarnessHome("gemini"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -229,6 +242,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/pi-gemini-copilot-session-lifecycle.test.ts", "S1 records and resumes the settled session private home and reports its path."),
   },
   goose: {
+    "session.rebind-cwd": REBIND_CWD.goose,
     "session.sandbox-strict": STRICT_LIMITATIONS.goose,
     "session.harness-home": sessionHarnessHome("goose"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -247,6 +261,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-cli-turn-launch.test.ts"),
   },
   openhands: {
+    "session.rebind-cwd": REBIND_CWD.openhands,
     "session.sandbox-strict": STRICT_LIMITATIONS.openhands,
     "session.harness-home": sessionHarnessHome("openhands"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts", "Shared session event validation applies independently of session-driver availability."),
@@ -265,6 +280,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/session-openhands-hermetic-cli.test.ts"),
   },
   pi: {
+    "session.rebind-cwd": REBIND_CWD.pi,
     "session.sandbox-strict": STRICT_LIMITATIONS.pi,
     "session.harness-home": sessionHarnessHome("pi"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
@@ -283,6 +299,7 @@ export const SESSION_DECLARATIONS = {
     "session.private-home": supported("tests/pi-gemini-copilot-session-lifecycle.test.ts"),
   },
   qwen: {
+    "session.rebind-cwd": REBIND_CWD.qwen,
     "session.sandbox-strict": STRICT_LIMITATIONS.qwen,
     "session.harness-home": sessionHarnessHome("qwen"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),

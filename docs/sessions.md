@@ -144,6 +144,66 @@ than a high session's fixed grants. Other agents use
 cannot resume at low. Trust can tighten from trusted to standard, but cannot
 loosen from standard to trusted.
 
+### Moving a session to another directory
+
+A resume in a directory other than the recorded one is refused with exit 78
+and the token `session_cwd_mismatch`: a resumed transcript can carry
+injected content, so it gets no tree the caller did not name. When the
+workspace itself moved (a restore at another path, another machine), pass
+`--rebind-cwd` with `--resume` and the new `--cwd`:
+
+```sh
+codemux session -a codex --resume "$SESSION_ID" --cwd /new/workspace --rebind-cwd
+```
+
+- The flag is typed on the command; no configuration turns it on.
+- It lifts the directory rule only. Every other resume rule above still
+  applies, and the sandbox root is the new directory.
+- Every recorded `--sandbox-block` path is still required. For a recorded
+  path at or inside the recorded directory the resume must also name the
+  same path under the new directory (`/old/.env` and `/new/.env`), since
+  the file may have moved with the workspace and the old tree may still
+  exist. The refusal names the missing path.
+- It cannot be combined with `--experiment-project-settings` (exit 64): a
+  project-settings session's private config trusts the creation directory
+  only.
+- The recorded directory need not exist.
+- `session_started` reports the new directory as `cwd` and the recorded one
+  as `cwd_rebound_from` (null on every session that was not moved).
+- The move is recorded when the resume claims the session, before the
+  harness starts. Later resumes in the new directory need no flag; going
+  back needs the flag again. A rebound resume that fails at startup has
+  therefore already moved the record: the retry needs no flag and reports
+  `cwd_rebound_from: null`.
+- The transcript is not rewritten: earlier tool calls and results still
+  name the old paths.
+- Without `--resume` the flag is a usage error (exit 64). When the two
+  directories are equal it does nothing.
+
+Codemux never rewrites a harness's own session store to make a move work.
+Claude, Z.AI, Codex, Copilot, Aider, OpenHands, OpenCode, Antigravity,
+Droid, and Cline find a session by its id from any directory, so their
+sessions can move. Every resumed Droid turn names the session directory
+with `--cwd`, because Droid otherwise restores the directory its session
+file recorded. Cursor, Gemini, Qwen, Pi, Kimi, and Goose bind a
+session to the directory it was created in: for them `--rebind-cwd` is
+refused before anything starts, with exit 64, the token
+`session_path_bound`, and the reason. [Harness
+limitations](harnesses.md#harness-limitations) quotes the code of each
+harness that shows the binding.
+
+A moved Cline session keeps its creation directory in Cline's history
+row. The resume that moves it reads usage from that row; later resumes
+report unknown usage, because a Cline id is not unique across directories
+and a row from another directory may be another session.
+
+Checked with live sessions on this release (2026-12-03): on Claude
+2.1.325 and on Z.AI, a session moved to a new directory ran its tools
+there and kept its conversation. On Codex 0.172.0 the thread resumed from
+the new directory under the same id; a model turn after the move was not
+run. The other seven are supported from a reading of the harness's own
+code and have not been run after a move.
+
 The registry prevents accidental replay under different settings. It is not
 an authorization boundary against other processes running as the same user.
 Launch flags always come from the current command, never from registry data.
@@ -161,6 +221,7 @@ are warned about and ignored.
 | Flag | Default | Behavior |
 |---|---|---|
 | `--resume <id>` | fresh session | Resume a registry-backed harness session |
+| `--rebind-cwd` | Off | With `--resume`: move the session to this command's `--cwd` when it differs from the recorded directory. See [Moving a session to another directory](#moving-a-session-to-another-directory) |
 | `--harness-home <dir>` | Off | Persistent caller-owned config and runtime home; every session agent (Cline, Copilot, Goose, and OpenHands require a provider override); absolute canonical path, no symlinks, incompatible with `--hermetic` |
 | `--timeout <seconds>` | none | Whole-session deadline; expiry ends with a nonzero exit |
 | `--turn-timeout <seconds>` | none | Claude/ZAI/Codex/Aider/OpenCode/Copilot/Gemini/Pi/Cline; first expiry interrupts, second expiry on that same turn ends the session. Kimi stops its turn child through the shutdown grace |

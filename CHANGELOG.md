@@ -13,6 +13,17 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-03
+
+### Added
+
+- `codemux session --resume <id> --rebind-cwd` resumes a session in a directory other than the one it was created in, for a workspace that moved. The flag must be typed and lifts the directory rule only; every other resume rule still applies, a recorded `--sandbox-block` path inside the old directory must also be named under the new one, and the flag is refused with `--experiment-project-settings`. `session_started` carries the new field `cwd_rebound_from` (the recorded directory, null when the session was not moved), and the registry record then holds the new directory. Claude, Z.AI, Codex, Copilot, Aider, OpenHands, OpenCode, Antigravity, Droid, and Cline sessions can move. Cursor, Gemini, Qwen, Pi, Kimi, and Goose bind a session to its creation directory: the flag is refused for them with exit 64 and the token `session_path_bound`. Codemux does not rewrite a harness's session store. A moved Cline session reports unknown usage on resumes after the one that moved it.
+
+### Changed
+
+- Every resumed Droid session turn now passes `--cwd` with the session's working directory. Droid otherwise restores the directory its session file recorded.
+- The refusal of a resume from another directory now carries the token `session_cwd_mismatch` and names `--rebind-cwd`. The exit code is still 78.
+
 ## [2.0.10] - 2026-12-01
 
 ### Fixed

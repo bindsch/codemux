@@ -133,6 +133,8 @@ export function droidSessionEffortValue(level: ReasoningEffort, model?: string):
 }
 
 export interface DroidSessionCommand {
+  /** The session's working directory, named on every resumed turn. */
+  resumeCwd?: string | undefined;
   /** The droid-minted session id to resume (`-s`), or undefined to
    * start fresh (droid mints the id; the driver adopts it from the
    * first turn's completion event). */
@@ -207,6 +209,12 @@ export function buildDroidSessionCommand(command: DroidSessionCommand): string[]
   if (command.resumeSessionId !== undefined) {
     argv.push("-s", command.resumeSessionId);
   }
+  // Without --cwd a resumed droid restores the directory its session file
+  // recorded (`lastCwd ?? cwd`); with it droid changes to the named one and
+  // records it as `lastCwd`. Every resumed turn names the session's
+  // directory, so a session moved by --rebind-cwd never runs in the old
+  // tree, in this process or in a later resume that needs no flag.
+  if (command.resumeSessionId !== undefined && command.resumeCwd !== undefined) argv.push("--cwd", command.resumeCwd);
   return argv;
 }
 

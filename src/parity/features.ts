@@ -15,7 +15,7 @@ export const PARITY_FEATURES = [
   "run.prompt-stdin", "run.usage", "run.cost",
   "check.experiment-mcp", "check.hermetic", "check.provider-override.served-model",
   "tui.model", "tui.effort", "tui.provider-override",
-  "session.driver", "session.interrupt", "session.resume", "session.tools",
+  "session.driver", "session.interrupt", "session.resume", "session.rebind-cwd", "session.tools",
   "session.provider-override", "session.experiment-project-settings",
   "session.permission-policy-deny", "session.print-sandbox", "session.playwright-mcp",
   "session.usage", "session.hermetic", "session.final", "session.private-home", "session.harness-home",

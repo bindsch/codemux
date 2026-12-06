@@ -401,7 +401,7 @@ export async function prepareSessionChild({
         // no file write, through the turn's own helper.
         const turnInput = {
           text: "<session prompt>", sessionId: nativeSessionId(agentId, id), firstTurn: resumeId === undefined,
-          hermeticHome: privateDir, autonomy, model, effort,
+          hermeticHome: privateDir, autonomy, model, effort, cwd: workdir,
           callerHome: callerHome?.dir,
           tools: runLike.tools, playwrightMcp: runLike.enablePlaywrightMcp === true,
           ...turnArgvExtras(agentId, runLike, prepared, adapter),

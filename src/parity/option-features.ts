@@ -21,7 +21,7 @@ export const RUN_OPTION_FEATURE = {
 } satisfies Record<keyof RunRequest, OptionFeature>;
 
 export const SESSION_OPTION_FEATURE = {
-  agent: "session.driver", model: "run.model", resume: "session.resume", auto: "run.autonomy.all-four",
+  agent: "session.driver", model: "run.model", resume: "session.resume", rebindCwd: "session.rebind-cwd", auto: "run.autonomy.all-four",
   effort: "run.effort", cwd: "every-agent", timeout: "every-agent", turnTimeout: "session.interrupt",
   permissionTimeout: "every-agent", shutdownGrace: "every-agent", authorPrefix: "every-agent",
   tools: "session.tools", enablePlaywrightMcp: "session.playwright-mcp", passEnv: "every-agent",
