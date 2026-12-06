@@ -1,3 +1,4 @@
+import { attachProviderNet, previewProviderNet } from "./provider-net.js";
 import { isAbsolute } from "node:path";
 import { guardedWait, runCapturedCommand, type StdoutSink } from "./process-runner.js";
 import { withKimiPrivateState } from "./kimi-auth-state.js";
@@ -265,7 +266,7 @@ export async function runSandboxed(
     scode,
     workdir,
     extraEnv,
-    sandboxOptions
+    printSandbox ? previewProviderNet(sandboxOptions, scodeVersion) : await attachProviderNet(sandboxOptions, scodeVersion)
   );
   const resolvedCommand = resolveTrustedCommand(
     command,
@@ -394,7 +395,7 @@ export async function runSandboxedWithStdin(
     scode,
     workdir,
     extraEnv,
-    sandboxOptions
+    printSandbox ? previewProviderNet(sandboxOptions, scodeVersion) : await attachProviderNet(sandboxOptions, scodeVersion)
   );
   const resolvedCommand = resolveTrustedCommand(
     command,

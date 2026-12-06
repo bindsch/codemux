@@ -1,5 +1,5 @@
 import { validateProjectSettingsRequest } from "./claude-project-settings.js";
-import { loginStoreCliOptions } from "./cli-runtime/options.js";
+import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import {
   handleUnexpectedError,
   isScodeAvailable,
@@ -160,7 +160,7 @@ export function registerRunCommand(
       "--sandbox-trust <level>",
       "scode trust override: trusted, standard, untrusted"
     )
-    .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed")
+    .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed").option("--sandbox-provider-net", PROVIDER_NET_HELP)
     .option("--sandbox-no-login-store", "Omit native login-store grants; Keychain login cannot be used", config.sandboxNoLoginStore)
     .option("--sandbox-login-store", "Opt in to native login-store access for sandboxed processes", config.sandboxLoginStore)
     .option("--sandbox-strict", "Pass --strict to scode (deny-default); requires --sandbox")
@@ -227,7 +227,7 @@ export function registerRunCommand(
         const sandboxPolicyOverrides = parseSandboxPolicyOverrides({
           sandbox: Boolean(options.sandbox),
           sandboxTrust: options.sandboxTrust, sandboxStrict: options.sandboxStrict,
-          sandboxNoNet: Boolean(options.sandboxNoNet),
+          sandboxNoNet: Boolean(options.sandboxNoNet), sandboxProviderNet: Boolean(options.sandboxProviderNet),
           ...loginStoreCliOptions(options, command),
           sandboxScrubEnv: Boolean(options.sandboxScrubEnv),
           sandboxAccount: options.sandboxAccount,
@@ -236,7 +236,7 @@ export function registerRunCommand(
         });
         validateExperimentRequest({ agent: agentId, prompt: PREFLIGHT_PROMPT, experimentMcp: options.experimentMcp,
           hermetic, tools, autonomy: requestedAutonomy, sandboxed: Boolean(options.sandbox),
-          sandboxNoNet: Boolean(options.sandboxNoNet), sandboxTrust: sandboxPolicyOverrides?.trust, enablePlaywrightMcp });
+          sandboxNoNet: Boolean(options.sandboxNoNet || options.sandboxProviderNet), sandboxTrust: sandboxPolicyOverrides?.trust, enablePlaywrightMcp });
         if ((hermetic || tools === "none") && enablePlaywrightMcp) {
           throw new UsageRefusalError("--hermetic and --tools none cannot be combined with --enable-playwright-mcp");
         }
@@ -369,7 +369,7 @@ export function registerRunCommand(
           // flags were already warned about and dropped (round 341), and a
           // request claiming a restriction its launch cannot apply is
           // refused by the launcher.
-          sandboxNoNet: Boolean(options.sandbox && options.sandboxNoNet),
+          sandboxNoNet: Boolean(options.sandbox && (options.sandboxNoNet || options.sandboxProviderNet)),
           sandboxTrust: sandboxPolicyOverrides?.trust,
           timeoutMs,
           passthroughEnv,

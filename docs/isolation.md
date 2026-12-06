@@ -155,7 +155,7 @@ Goose hermetic homes redirect all three XDG roots inside the sandbox command, ne
 `codemux check --hermetic -a <agent>` spends model quota. It plants a code word through that harness's instruction channel in managed scratch space. The hermetic probe must answer `OK` without revealing the code word, and the control must reveal it. A clean control is inconclusive and fails. The two requests keep the same working directory, prompt, model, tools, and sandbox policy. A model's tool inventory claim is not a capability test.
 Kimi's marker scan includes both stdout and stderr on every run, including
 reasoning printed to stderr. A final `OK` does not hide a marker in reasoning.
-Codex and Kimi experiments refuse both `--sandbox-no-net` and
+Codex and Kimi experiments refuse `--sandbox-no-net`, `--sandbox-provider-net`, and
 `--sandbox-trust untrusted` before launch because their relay needs loopback.
 
 For most harnesses, adding `--tools none` keeps the same tool selection in both runs. OpenCode's combined check is refused: its non-hermetic control cannot legally use tools-none. Check OpenCode hermetic isolation alone; its tool restriction has separate capability evidence.

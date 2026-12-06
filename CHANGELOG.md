@@ -13,6 +13,17 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-06
+
+### Added
+
+- `--sandbox-provider-net` on `run`, `session`, `tui`, and `check`: the sandbox runs with the network off and one way out, a filtering proxy in the codemux process that reaches the harness's model provider and nothing else. The agent's own commands (`curl`, `pip`, `git`) get the proxy's 403 for every other host, and there is no name resolution inside the sandbox. For an HTTPS tunnel the proxy also requires the server name of the TLS handshake to be the host the tunnel was asked for, so an allowed host on a shared front end does not lead to another site. Requires `--sandbox` and scode 0.7.0 or newer, and cannot be combined with `--sandbox-no-net`. Claude, Z.AI, and Codex were run live on macOS; the other harnesses' host lists come from their code. Gemini, Copilot, OpenCode, Pi, Goose, Aider, OpenHands, and Cline need a provider override under the mode, and the mode is not available for Antigravity, which takes none: Antigravity and Gemini reach their provider through Google's shared front end, where a request for an allowed host was shown to reach another Google service; Copilot's provider host also serves public repository content; the rest serve several providers. A provider override's endpoint replaces the list. Codemux prints the refused targets on stderr at the end of the process. The call ledger marks such a run with `sandbox_provider_net: true` beside `sandbox_no_net: true`. Codex's native cost is not read under the mode.
+- Sessions record the mode: a session created with `--sandbox-provider-net` resumes with it or with `--sandbox-no-net`, and a session created with `--sandbox-no-net` cannot resume with `--sandbox-provider-net`.
+
+### Changed
+
+- The refusal of a resume that turns the network on for a session created without it now reads "cannot resume with the network on" and names the flag the session was created with.
+
 ## [2.1.0] - 2026-12-03
 
 ### Added

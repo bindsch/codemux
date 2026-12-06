@@ -7,6 +7,7 @@ import { agentsSupporting } from "../parity/index.js";
 import type { SessionFeature } from "../parity/features.js";
 import { SESSION_AGENTS } from "./cli-agents.js";
 import { AGENT_IDS } from "../types.js";
+import { PROVIDER_NET_HELP } from "../provider-net-env.js";
 
 /** Help lists come from the declarations, so the text cannot drift from them. */
 const agents = (feature: SessionFeature): string => agentsSupporting(feature).join(", ");
@@ -49,6 +50,7 @@ export function registerSessionOptions(command: Command, defaultAgent: string, s
     .option("--no-sandbox", "Run without the scode boundary (autonomy below high is unavailable)")
     .option("--sandbox-trust <level>", "scode trust override: trusted or standard (untrusted refused for sandboxed sessions)")
     .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed")
+    .option("--sandbox-provider-net", `${PROVIDER_NET_HELP}; a session created with --sandbox-no-net cannot resume with it`)
     .option("--sandbox-no-login-store", "Omit native login-store grants; Keychain login cannot be used", sandboxNoLoginStore)
     .option("--sandbox-login-store", "Opt in to native login-store access for sandboxed processes", sandboxLoginStore)
     .option("--sandbox-strict", "Pass --strict to scode (deny-default); requires --sandbox and must match on resume")

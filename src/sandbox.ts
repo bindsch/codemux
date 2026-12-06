@@ -12,6 +12,7 @@ import { UsageRefusalError } from "./validation.js";
 import { assertStrictExecutables, containsPath, needsWrappedExecutableGrant, strictCommandPaths, StrictSandboxRefusalError } from "./sandbox-command.js";
 import { strictRuntimeGrants } from "./sandbox-runtime-grants.js";
 import { playwrightSandboxGrants } from "./playwright-sandbox.js";
+import { providerNetEnvironment } from "./provider-net-env.js";
 // From the format module, which owns the rule, rather than the registry
 // barrel: sandbox.ts sits below the session layer and imports only this
 // one helper from it.
@@ -29,6 +30,16 @@ export interface SandboxOptions {
   trust?: ScodeTrustLevel;
   fsMode?: ScodeFsMode;
   noNet?: boolean;
+  /** `--sandbox-provider-net`: network off, with one way out through a
+   * proxy that reaches the provider hosts only (src/provider-net.ts). The
+   * request; `netProxy` is its resolution at spawn time. */
+  providerNet?: boolean;
+  /** The targets a `providerNet` launch may reach, resolved where the
+   * adapter's provider override is known (withProviderNetTargets). */
+  providerNetTargets?: readonly { host: string; port: number; plain?: boolean }[];
+  /** The running proxy of a `providerNet` launch: the loopback port the
+   * child uses, and on Linux the Unix socket scode relays it to. */
+  netProxy?: { port: number; socketPath?: string };
   loginStore?: boolean;
   noLoginStore?: boolean;
   scrubEnv?: boolean;
@@ -91,9 +102,9 @@ export function mapAutonomyToScodeTrust(_autonomy?: AutonomyLevel): ScodeTrustLe
  * explicit flag, or scode's untrusted preset, which implies --no-net
  * (withKeepEnvExemption's note below; review round 102). */
 export function sandboxRestrictsNetwork(
-  options?: { trust?: ScodeTrustLevel; noNet?: boolean }
+  options?: { trust?: ScodeTrustLevel; noNet?: boolean; providerNet?: boolean }
 ): boolean {
-  return options?.noNet === true || options?.trust === "untrusted";
+  return options?.noNet === true || options?.providerNet === true || options?.trust === "untrusted";
 }
 
 /** scode blocks the account home wholesale when HOME names a different
@@ -148,8 +159,18 @@ export function buildScodeCommand(
     ? "ro"
     : options?.fsMode ?? mapAutonomyToScodeFsMode(autonomy);
   scodeCmd.push(fsMode === "ro" ? "--ro" : "--rw");
-  if (options?.noNet) {
+  if (options?.noNet || options?.providerNet || options?.netProxy) {
     scodeCmd.push("--no-net");
+  }
+  if (options?.netProxy) {
+    scodeCmd.push("--net-proxy-port", String(options.netProxy.port));
+    if (options.netProxy.socketPath !== undefined) scodeCmd.push("--net-proxy-socket", options.netProxy.socketPath);
+  } else if (options?.providerNet) {
+    // A preview (--print-sandbox, verify --show-scode) starts no proxy: it
+    // shows the shape. A real spawn always attaches one first; if it ever
+    // did not, scode refuses the placeholder port and nothing launches.
+    scodeCmd.push("--net-proxy-port", "<proxy-port>");
+    if (platform === "linux") scodeCmd.push("--net-proxy-socket", "<proxy-socket>");
   }
   if (options?.scrubEnv) {
     scodeCmd.push("--scrub-env");
@@ -442,5 +463,7 @@ export function buildSandboxEnv(
   if (sandboxOptions?.accountId) {
     sanitized.SCODE_ACCOUNT_ID = sandboxOptions.accountId;
   }
+  // --sandbox-provider-net: the child's only route out is the proxy.
+  if (sandboxOptions?.netProxy) Object.assign(sanitized, providerNetEnvironment(sandboxOptions.netProxy.port));
   return sanitized;
 }

@@ -1,3 +1,4 @@
+import { withProviderNetTargets } from "./provider-net.js";
 import {
   handleUnexpectedError,
   isScodeAvailable,
@@ -10,7 +11,7 @@ import {
   assertHarnessSupported,
   launchRedirectCheck,
 } from "./cli-runtime.js";
-import { loginStoreCliOptions } from "./cli-runtime/options.js";
+import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import { getAdapter, AGENT_IDS } from "./adapters/index.js";
 import { resolveModel } from "./config.js";
 import type { Command } from "commander";
@@ -49,7 +50,7 @@ export function registerTuiCommand(
       "--sandbox-trust <level>",
       "scode trust override: trusted, standard, untrusted"
     )
-    .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed")
+    .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed").option("--sandbox-provider-net", PROVIDER_NET_HELP)
     .option("--sandbox-no-login-store", "Omit native login-store grants; Keychain login cannot be used", config.sandboxNoLoginStore)
     .option("--sandbox-login-store", "Opt in to native login-store access for sandboxed processes", config.sandboxLoginStore)
     .option("--sandbox-strict", "Pass --strict to scode (deny-default); requires --sandbox")
@@ -123,7 +124,7 @@ export function registerTuiCommand(
           sandbox: Boolean(options.sandbox),
           sandboxTrust: options.sandboxTrust,
           sandboxStrict: options.sandboxStrict,
-          sandboxNoNet: Boolean(options.sandboxNoNet),
+          sandboxNoNet: Boolean(options.sandboxNoNet), sandboxProviderNet: Boolean(options.sandboxProviderNet),
           ...loginStoreCliOptions(options, command),
           sandboxScrubEnv: Boolean(options.sandboxScrubEnv),
           sandboxAccount: options.sandboxAccount,
@@ -180,7 +181,7 @@ export function registerTuiCommand(
             ? undefined
             : resolvedEffort;
         const sandboxOptions = options.sandbox
-          ? resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, sandboxPolicyOverrides)
+          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, sandboxPolicyOverrides), adapter.providerOverride()?.baseUrl)
           : undefined;
 
         // The whole request validates before any availability check, the

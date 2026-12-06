@@ -46,6 +46,8 @@ export interface SessionRecord {
    * may not grant reach creation never did); adding a restriction on resume
    * raises containment and is allowed. */
   sandbox_no_net: boolean;
+  /** `--sandbox-provider-net`: no network except the provider (also sets sandbox_no_net). */
+  sandbox_provider_net?: boolean;
   sandbox_scrub_env: boolean;
   /** The `--sandbox-block` paths, canonical, sorted, deduplicated
    * (canonicalSandboxBlockPaths): the same one-directional rule the
@@ -164,14 +166,13 @@ function validRecord(value: unknown): value is SessionRecord {
   const expected = [
     "id", "agent", "created_at", "last_activity", "cwd", "hermetic",
     "harness_home", "caller_owned_home", "model", "model_alias", "autonomy", "sandboxed",
-    "sandbox_trust", "sandbox_no_net", "sandbox_scrub_env", "sandbox_block", "sandbox_strict", "sandbox_no_login_store", "sandbox_login_store",
+    "sandbox_trust", "sandbox_no_net", "sandbox_scrub_env", "sandbox_block", "sandbox_strict", "sandbox_no_login_store", "sandbox_login_store", "sandbox_provider_net",
     "pass_env", "playwright_mcp", "provider_base_url", "project_settings",
     "final", "owner_pid", "owner_start", "ended",
   ];
   if (keys.some((key) => !expected.includes(key))) return false;
-  // Only `provider_base_url`, `project_settings`, `sandbox_block`, `final`,
-  // `model_alias`, and `caller_owned_home`
-  // may be the missing keys: records an older codemux wrote before the
+  // Only the keys of LEGACY_OPTIONAL_KEYS below may be the missing keys:
+  // records an older codemux wrote before the
   // field existed. Sessions refused every provider override before 0.10.0
   // and the project-settings mode before 2.0.0, accepted no
   // `--sandbox-block` before 2.0.0, and had no `--final` before 2.0.0, so
@@ -188,7 +189,7 @@ function validRecord(value: unknown): value is SessionRecord {
   // is documented in the release notes (CHANGELOG) as the
   // downgrade/co-install cost; widening this validator cannot fix
   // the old binary.
-  const LEGACY_OPTIONAL_KEYS = new Set(["provider_base_url", "project_settings", "sandbox_block", "final", "model_alias", "caller_owned_home", "sandbox_strict", "sandbox_no_login_store", "sandbox_login_store"]);
+  const LEGACY_OPTIONAL_KEYS = new Set(["provider_base_url", "project_settings", "sandbox_block", "final", "model_alias", "caller_owned_home", "sandbox_strict", "sandbox_no_login_store", "sandbox_login_store", "sandbox_provider_net"]);
   const missing = expected.filter((key) => !keys.includes(key) && !LEGACY_OPTIONAL_KEYS.has(key));
   if (missing.length > 0) {
     return false;
@@ -213,7 +214,8 @@ function validRecord(value: unknown): value is SessionRecord {
   if (typeof record["autonomy"] !== "string" || !Object.hasOwn(AUTONOMY_REACH, record["autonomy"])) return false;
   if (typeof record["sandboxed"] !== "boolean") return false;
   if (typeof record["sandbox_trust"] !== "string" || !Object.hasOwn(TRUST_RANK, record["sandbox_trust"])) return false;
-  if (typeof record["sandbox_no_net"] !== "boolean") return false;
+  if (typeof record["sandbox_no_net"] !== "boolean" || !["undefined", "boolean"].includes(typeof record["sandbox_provider_net"]) ||
+      (record["sandbox_provider_net"] === true && record["sandbox_no_net"] !== true)) return false;
   if (typeof record["sandbox_scrub_env"] !== "boolean") return false;
   if (record["sandbox_strict"] !== undefined && typeof record["sandbox_strict"] !== "boolean") return false;
   if (record["sandbox_no_login_store"] !== undefined && typeof record["sandbox_no_login_store"] !== "boolean") return false;

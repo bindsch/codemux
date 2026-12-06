@@ -131,7 +131,7 @@ export interface CallRecord {
    * round 100). Null on a direct run; absent on lines older ledgers
    * wrote before the fields existed and on session records, which the
    * session drivers own. */
-  sandbox_no_net?: boolean | null;
+  sandbox_no_net?: boolean | null; sandbox_provider_net?: boolean;
   sandbox_trust?: string | null;
   exit_code: number | null;
   /** How a turn or session ended ("end", "interrupted", "failed", or a

@@ -140,8 +140,8 @@ function isCallRecord(parsed: unknown): parsed is StoredCallRecord {
   if (typeof record["sandboxed"] !== "boolean") return false;
   // Absent on older lines and session records; present means it must hold
   // the writer's shape (review round 100).
-  if (record["sandbox_no_net"] !== undefined && record["sandbox_no_net"] !== null &&
-      typeof record["sandbox_no_net"] !== "boolean") {
+  if ((record["sandbox_no_net"] !== undefined && record["sandbox_no_net"] !== null &&
+      typeof record["sandbox_no_net"] !== "boolean") || (record["sandbox_provider_net"] !== undefined && (record["sandbox_provider_net"] !== true || record["sandbox_no_net"] !== true))) {
     return false;
   }
   if (record["sandbox_trust"] !== undefined && record["sandbox_trust"] !== null &&

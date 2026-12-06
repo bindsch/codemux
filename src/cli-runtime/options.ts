@@ -103,6 +103,7 @@ export interface SandboxCliOptions {
   sandboxStrict?: boolean;
   sandboxTrust?: string;
   sandboxNoNet?: boolean;
+  sandboxProviderNet?: boolean;
   sandboxNoLoginStore?: boolean;
   sandboxLoginStore?: boolean;
   /** False when both login-store values came from the configuration file,
@@ -137,11 +138,19 @@ export function parseSandboxPolicyOverrides(
   if (options.sandboxStrict && !options.sandbox) {
     throw new UsageRefusalError("--sandbox-strict requires --sandbox");
   }
+  if (options.sandboxProviderNet && !options.sandbox) {
+    throw new UsageRefusalError("--sandbox-provider-net requires --sandbox");
+  }
+  if (options.sandboxProviderNet && options.sandboxNoNet) {
+    throw new UsageRefusalError("--sandbox-provider-net and --sandbox-no-net cannot be combined: " +
+      "the first leaves the provider reachable, the second nothing");
+  }
   const trust = parseSandboxTrustOption(options.sandboxTrust);
   const overrides: SandboxPolicyOverrides = {
     trust,
     ...(options.sandboxStrict ? { strict: true } : {}),
     noNet: Boolean(options.sandboxNoNet),
+    ...(options.sandboxProviderNet ? { providerNet: true } : {}),
     ...(options.sandboxNoLoginStore ? { noLoginStore: true } : {}),
     ...(options.sandboxLoginStore && !options.sandboxNoLoginStore ? { loginStore: true } : {}),
     scrubEnv: Boolean(options.sandboxScrubEnv),
@@ -264,3 +273,4 @@ export function resolveEffortForAdapter(
   return requested;
 }
 
+export { PROVIDER_NET_HELP } from "../provider-net-env.js";

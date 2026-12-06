@@ -1,3 +1,4 @@
+import { withProviderNetTargets } from "./provider-net.js";
 import { withEnvelopeCostEstimate } from "./cost-estimate.js";
 import type { BaseAdapter, RunContext } from "./adapters/base.js";
 import type { CopilotAdapter } from "./adapters/copilot.js";
@@ -150,7 +151,7 @@ export async function launchRunRequest(
       // hand-written three.
       assertExperimentLoopbackPolicy({
         agent: request.agent,
-        sandboxNoNet: request.sandboxNoNet || options.sandboxPolicyOverrides?.noNet === true,
+        sandboxNoNet: request.sandboxNoNet || options.sandboxPolicyOverrides?.noNet === true || options.sandboxPolicyOverrides?.providerNet === true,
         sandboxTrust: options.sandboxPolicyOverrides?.trust === "untrusted" ? "untrusted" : request.sandboxTrust,
       });
     }
@@ -262,11 +263,8 @@ export async function launchRunRequest(
       recordCompletedLaunch(provider, effective, options, processed, startedAt);
       return processed;
     }
-    let sandboxOptions = resolveSandboxOptionsForAgent(
-      request.agent,
-      options.requestedAutonomy,
-      options.sandboxPolicyOverrides
-    );
+    let sandboxOptions = withProviderNetTargets(resolveSandboxOptionsForAgent(
+      request.agent, options.requestedAutonomy, options.sandboxPolicyOverrides), adapter.providerOverride()?.baseUrl);
     adapter.validateRunRequest(request, { printOnly: options.printSandbox === true });
     if (!options.printSandbox) adapter.beforeLaunch();
     // The resolved trust rides into prepareRun so per-run scratch can be

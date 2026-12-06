@@ -11,6 +11,7 @@
  * environment this builds match `run`'s for the same request.
  */
 
+import { attachProviderNet, previewProviderNet } from "../provider-net.js";
 import { guardChildKeychainHomes } from "../darwin-keychain-home.js";
 import {
   assertCompatibleScode,
@@ -89,7 +90,10 @@ export async function resolveSessionSandboxSpawn(
   command: string[],
   env: Record<string, string>,
   options: SessionSpawnOptions,
-  workdir: string
+  workdir: string,
+  /** True for the real spawn only: a preview starts no provider-net proxy
+   * and prints placeholders (buildScodeCommand). */
+  spawning = false
 ): Promise<{
   scodeCmd: string[];
   programIndex: number;
@@ -126,7 +130,7 @@ export async function resolveSessionSandboxSpawn(
     scode,
     workdir,
     env,
-    options.sandboxOptions
+    spawning ? await attachProviderNet(options.sandboxOptions, scodeVersion) : previewProviderNet(options.sandboxOptions, scodeVersion)
   );
   const resolved = resolveTrustedCommand(
     command,
@@ -209,7 +213,8 @@ export async function spawnSessionChild(
       command,
       env,
       options,
-      workdir
+      workdir,
+      true
     );
     refuseAbandonedSpawn(options);
     if (!sandboxLoginUnavailable(options.sandboxOptions, env)) {

@@ -172,6 +172,7 @@ export function appendFailedLaunchReceipt(
  * least as constrained as the validated request (review round 100). */
 function sandboxFieldsFor(options: LaunchOptions): {
   sandbox_no_net: boolean | null;
+  sandbox_provider_net?: true;
   sandbox_trust: string | null;
 } {
   if (!options.sandbox) return { sandbox_no_net: null, sandbox_trust: null };
@@ -179,6 +180,9 @@ function sandboxFieldsFor(options: LaunchOptions): {
     // The effective restriction: the untrusted preset implies it without
     // the explicit flag (review round 102).
     sandbox_no_net: sandboxRestrictsNetwork(options.sandboxPolicyOverrides),
+    // Network off except the provider: present and true only then, so a
+    // reader can tell it from no network at all.
+    ...(options.sandboxPolicyOverrides?.providerNet === true ? { sandbox_provider_net: true as const } : {}),
     sandbox_trust: options.sandboxPolicyOverrides?.trust ?? "standard",
   };
 }

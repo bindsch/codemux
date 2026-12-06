@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { loginStoreCliOptions } from "./cli-runtime/options.js";
+import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import { existsSync } from "node:fs";
 import { assertAgyProbeMode, runAgyCanaryChecks, runAgyIsolationProbe } from "./agy-isolation-probe.js";
 import { assertExperimentMcpUnavailable, validateExperimentRequest } from "./experiment-mcp.js";
@@ -77,7 +77,7 @@ export function registerCheckCommand(
       "--sandbox-trust <level>",
       "scode trust override: trusted, standard, untrusted"
     )
-    .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed")
+    .option("--sandbox-no-net", "Pass --no-net to scode when sandboxed").option("--sandbox-provider-net", PROVIDER_NET_HELP)
     .option("--sandbox-no-login-store", "Omit native login-store grants; Keychain login cannot be used", config.sandboxNoLoginStore)
     .option("--sandbox-login-store", "Opt in to native login-store access for sandboxed processes", config.sandboxLoginStore)
     .option("--sandbox-strict", "Pass --strict to scode (deny-default); requires --sandbox")
@@ -126,11 +126,12 @@ export function registerCheckCommand(
         const tools = parseToolsOption(options.tools);
         assertExperimentMcpUnavailable(agentId, options.experimentMcp);
         const hermetic = Boolean(options.hermetic);
+        if (options.session && options.sandboxProviderNet) throw new UsageRefusalError("--sandbox-provider-net cannot be combined with check --session: the session canary runs with its own sandbox options");
         const sandboxPolicyOverrides = parseSandboxPolicyOverrides({
           sandbox: Boolean(options.sandbox),
           sandboxTrust: options.sandboxTrust,
           sandboxStrict: options.sandboxStrict,
-          sandboxNoNet: Boolean(options.sandboxNoNet),
+          sandboxNoNet: Boolean(options.sandboxNoNet), sandboxProviderNet: Boolean(options.sandboxProviderNet),
           ...loginStoreCliOptions(options, command),
           sandboxScrubEnv: Boolean(options.sandboxScrubEnv),
           sandboxBlock: options.sandboxBlock,
@@ -153,7 +154,7 @@ export function registerCheckCommand(
         }
         validateExperimentRequest({ agent: agentId, prompt: "probe", experimentMcp: options.experimentMcp,
           hermetic, tools, autonomy: requestedAutonomy, sandboxed: Boolean(options.sandbox),
-          sandboxNoNet: Boolean(options.sandbox && options.sandboxNoNet), sandboxTrust: sandboxPolicyOverrides?.trust });
+          sandboxNoNet: Boolean(options.sandbox && (options.sandboxNoNet || options.sandboxProviderNet)), sandboxTrust: sandboxPolicyOverrides?.trust });
         if (hermetic && options.cwd !== undefined) {
           throw new UsageRefusalError("--hermetic plants its own working directory; drop --cwd");
         }
@@ -173,13 +174,13 @@ export function registerCheckCommand(
           assertAgyProbeMode(options.agyIsolationProbe);
           if (agentId !== "agy" || hermetic || tools === "none" || options.experimentMcp ||
               !options.sandbox || requestedAutonomy !== "read-only" || options.cwd !== undefined || passthroughEnv.length ||
-              options.sandboxTrust || options.sandboxStrict || options.sandboxNoNet || options.sandboxScrubEnv || requestedEffort) {
+              options.sandboxTrust || options.sandboxStrict || options.sandboxNoNet || options.sandboxProviderNet || options.sandboxScrubEnv || requestedEffort) {
             throw new UsageRefusalError("--agy-isolation-probe requires -a agy --auto read-only with default scode and no other isolation flags");
           }
         }
         if (agentId === "agy" && (hermetic || tools === "none")) {
           if (!options.sandbox || requestedAutonomy !== "read-only" || options.cwd !== undefined || passthroughEnv.length ||
-              options.sandboxTrust || options.sandboxStrict || options.sandboxNoNet || options.sandboxScrubEnv || requestedEffort) {
+              options.sandboxTrust || options.sandboxStrict || options.sandboxNoNet || options.sandboxProviderNet || options.sandboxScrubEnv || requestedEffort) {
             throw new UsageRefusalError("agy canary checks require default read-only scode and manage their own scratch cwd and HOME");
           }
         }
@@ -249,7 +250,7 @@ export function registerCheckCommand(
           // (parseSandboxPolicyOverrides), and the launcher refuses a
           // request claiming a restriction a direct run cannot apply
           // (review round 341, item 12).
-          sandboxNoNet: Boolean(options.sandbox && options.sandboxNoNet),
+          sandboxNoNet: Boolean(options.sandbox && (options.sandboxNoNet || options.sandboxProviderNet)),
           sandboxTrust: sandboxPolicyOverrides?.trust,
           passthroughEnv,
           timeoutMs,

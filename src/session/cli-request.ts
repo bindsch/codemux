@@ -4,6 +4,7 @@
 // options, timeouts, working directory, and the run-like request every
 // adapter gate re-checks. src/session/cli.ts owns the command and
 // calls this phase first.
+import { withProviderNetTargets } from "../provider-net.js";
 import { AGENT_IDS, getAdapter } from "../adapters/index.js";
 import { loginStoreCliOptions } from "../cli-runtime/options.js";
 import { assertAbsoluteClaudeConfigDir } from "../claude-family.js";
@@ -58,6 +59,7 @@ export interface SessionCommandOptions {
   sandboxTrust?: string;
   sandboxStrict?: boolean;
   sandboxNoNet?: boolean;
+  sandboxProviderNet?: boolean;
   sandboxNoLoginStore?: boolean;
   sandboxLoginStore?: boolean;
   sandboxScrubEnv?: boolean;
@@ -224,14 +226,14 @@ export function resolveSessionRequest(
       sandbox: Boolean(options.sandbox),
       sandboxTrust: options.sandboxTrust,
       sandboxStrict: options.sandboxStrict,
-      sandboxNoNet: Boolean(options.sandboxNoNet),
+      sandboxNoNet: Boolean(options.sandboxNoNet), sandboxProviderNet: Boolean(options.sandboxProviderNet),
       ...loginStoreCliOptions(options, command),
       sandboxScrubEnv: Boolean(options.sandboxScrubEnv),
       sandboxBlock: options.sandboxBlock,
     })
   );
   const sandboxOptions = options.sandbox
-    ? resolveSandboxOptionsForAgent(agentId, requestedAutonomy, sandboxPolicyOverrides)
+    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, sandboxPolicyOverrides), override?.baseUrl))
     : undefined;
   const sandboxTrust = sandboxOptions?.trust ?? "standard";
   // The containment flags the registry records and the resume guard

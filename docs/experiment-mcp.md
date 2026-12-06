@@ -122,7 +122,7 @@ conversation frames or tool calls are accepted.
 Codemux starts the stdio server outside scode and exposes a per-run
 `http://127.0.0.1:<port>/mcp` endpoint. The operating system chooses the port.
 A random 32-byte bearer token authenticates requests. The private harness MCP
-configuration names only this endpoint. Both `--sandbox-no-net` and `--sandbox-trust untrusted` are refused before launch because they block networking needed by the loopback relay.
+configuration names only this endpoint. `--sandbox-no-net`, `--sandbox-provider-net`, and `--sandbox-trust untrusted` are each refused before launch because they block networking needed by the loopback relay.
 Codex experiments also refuse a nonempty system MCP configuration, including
 MCP tables inside profiles, because system tables merge into the private
 config. Unreadable or malformed system config is refused. Windows experiments

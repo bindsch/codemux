@@ -295,7 +295,8 @@ Each record contains:
 | `autonomy` | Autonomy string or null |
 | `labels` | String-keyed object of string values, or null |
 | `hermetic`, `sandboxed` | Booleans |
-| `sandbox_no_net`, `sandbox_trust` | The sandbox the launch ran: a network-restriction boolean (true under the `untrusted` trust level, which implies it) and a trust level, null on a direct run; absent on session records and older ledgers |
+| `sandbox_no_net`, `sandbox_trust` | The sandbox the launch ran: a network-restriction boolean (true under the `untrusted` trust level, which implies it, and under `--sandbox-provider-net`) and a trust level, null on a direct run; absent on session records and older ledgers |
+| `sandbox_provider_net` | `true` when the run had no network except the model provider (`--sandbox-provider-net`); absent otherwise |
 | `exit_code` | Number or null (turns use finish instead) |
 | `finish` | End/turn reason string or null; a run the provider refused for quota after the spawn ends `provider-quota-refused`; an empty-answer run ends `empty-answer` |
 | `duration_ms` | Nonnegative elapsed time from the record's start |

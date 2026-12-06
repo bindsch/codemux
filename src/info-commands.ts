@@ -146,6 +146,7 @@ export function registerInfoCommands(
       "scode trust override for --show-scode: trusted, standard, untrusted"
     )
     .option("--sandbox-no-net", "Add --no-net in --show-scode preview")
+    .option("--sandbox-provider-net", "Add the provider-only network mode in --show-scode preview")
     .option("--sandbox-scrub-env", "Add --scrub-env in --show-scode preview")
     .action(async (options) => {
       let selectedAgents: readonly AgentId[] = AGENT_IDS;
@@ -168,7 +169,7 @@ export function registerInfoCommands(
           sandbox: true,
           sandboxStrict: Boolean(options.sandboxStrict),
           sandboxTrust: options.sandboxTrust,
-          sandboxNoNet: Boolean(options.sandboxNoNet),
+          sandboxNoNet: Boolean(options.sandboxNoNet), sandboxProviderNet: Boolean(options.sandboxProviderNet),
           sandboxScrubEnv: Boolean(options.sandboxScrubEnv),
         },
         true
@@ -201,7 +202,7 @@ export function registerInfoCommands(
 
       const hasSandboxPreviewFlags = Boolean(
         options.sandboxStrict || options.sandboxTrust ||
-          options.sandboxNoNet ||
+          options.sandboxNoNet || options.sandboxProviderNet ||
           options.sandboxScrubEnv
       );
       if (options.showScode) {

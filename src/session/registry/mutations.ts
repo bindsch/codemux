@@ -1,6 +1,7 @@
 // Registry mutations: the locked atomic read-modify-write, the prune
 // to the reader's caps, and the start/touch/end/release/discard
 // operations on it. src/session/registry.ts owns the module surface.
+import { PROVIDER_NET_SESSION } from "../../provider-net-env.js";
 import { chmodSync, lstatSync, linkSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readProcessTable } from "../../process-table.js";
@@ -284,6 +285,15 @@ export function recordSessionStart(
       }
       const full: SessionRecord = {
         ...record,
+        // The session's one network mode (src/provider-net-env.ts): set by
+        // the session command, recorded here for every driver.
+        // A provider-only session resumed with no network at all keeps the
+        // mark: it may go back to provider-only, which it was created with.
+        // Only on a resume, which this process claimed before (the record
+        // carries its pid): a new session that replaces an ended record of
+        // the same id starts without the old one's mark.
+        ...(record.sandbox_no_net && (PROVIDER_NET_SESSION.on ||
+          (existing?.sandbox_provider_net === true && existing.owner_pid === identity.pid)) ? { sandbox_provider_net: true } : {}),
         pass_env: [...record.pass_env].sort(),
         // Canonicalized upstream (canonicalSandboxBlockPaths); sorted
         // and deduplicated here so a repeated flag writes one entry.

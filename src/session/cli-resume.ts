@@ -33,6 +33,7 @@ import { isTurnAgent } from "./turn-driver-launch.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { sessionKeyedHomePath } from "./private-home-key.js";
 import { CWD_REBIND } from "./rebind-state.js";
+import { PROVIDER_NET_SESSION } from "../provider-net-env.js";
 import { assertResumeIdShape, exitOnResumeRefusal, exitWithCode, usageError } from "./cli-usage.js";
 import {
   lookupForResume,
@@ -231,6 +232,7 @@ export function resolveSessionContext({
     override?.baseUrl !== undefined
       ? providerIdentityBaseUrl(override.baseUrl)
       : null;
+  PROVIDER_NET_SESSION.on = Boolean(options.sandbox && options.sandboxProviderNet);
   const resumeProbe: ResumeProbe = {
     agent: agentId,
     harnessHome,
@@ -247,6 +249,7 @@ export function resolveSessionContext({
     sandboxBlock,
     cwd: workdir,
     rebindCwd: options.rebindCwd === true,
+    sandboxProviderNet: Boolean(options.sandbox && options.sandboxProviderNet),
     passEnv: passthroughEnv,
     playwrightMcp: enablePlaywrightMcp,
     providerBaseUrl,

@@ -128,6 +128,11 @@ may be a symlink. System symlink ancestors are resolved. It contains at most
 1000 entries and 4 MiB. Resume claims ownership before spawning; an entry
 with a live owner cannot be resumed concurrently.
 
+A session created with `--sandbox-provider-net` (see [provider-only
+network](autonomy-and-sandboxing.md#provider-only-network)) resumes with it
+or with `--sandbox-no-net`; a session created with `--sandbox-no-net` cannot
+resume with `--sandbox-provider-net`.
+
 Resume checks the agent, canonical working directory, resolved harness home,
 provider identity, hermetic provenance, project-settings mode, autonomy,
 sandbox trust, network and environment containment, blocked paths, passed

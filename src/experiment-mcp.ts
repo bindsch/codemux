@@ -194,7 +194,7 @@ export function assertExperimentLoopbackPolicy(
   const needsLoopback = request.agent in EXPERIMENT_MCP_HARNESSES &&
     request.agent !== "claude" && request.agent !== "zai";
   if (needsLoopback && request.sandboxNoNet) {
-    throw new UsageRefusalError(`--experiment-mcp on ${request.agent} uses a loopback HTTP relay and refuses --sandbox-no-net`);
+    throw new UsageRefusalError(`--experiment-mcp on ${request.agent} uses a loopback HTTP relay and refuses --sandbox-no-net and --sandbox-provider-net`);
   }
   if (needsLoopback && request.sandboxTrust === "untrusted") {
     throw new UsageRefusalError(`--experiment-mcp on ${request.agent} uses a loopback HTTP relay and refuses --sandbox-trust untrusted`);

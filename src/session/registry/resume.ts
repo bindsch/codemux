@@ -35,6 +35,10 @@ export interface ResumeProbe {
   /** The flags the resuming command actually runs with — a resume may
    * not clear one the entry was created under. */
   sandboxNoNet: boolean;
+  /** `--sandbox-provider-net` on the resuming command (it also sets
+   * sandboxNoNet): a session created with no network at all may not gain
+   * the provider route. */
+  sandboxProviderNet?: boolean;
   sandboxScrubEnv: boolean;
   /** The resume's `--sandbox-block` paths, canonicalized like the
    * record's (canonicalSandboxBlockPaths): every recorded path must be
@@ -305,8 +309,13 @@ function judgeResumeEntry(
   if (entry.sandbox_no_net && !probe.sandboxNoNet) {
     return {
       outcome: "refused",
-      reason: `session ${id} was created with --sandbox-no-net and cannot resume without it`,
+      reason: `session ${id} was created with ${entry.sandbox_provider_net === true ? "--sandbox-provider-net" : "--sandbox-no-net"} and cannot resume with the network on`,
     };
+  }
+  // The same direction one step finer: no network at all is tighter than
+  // provider-only, so a resume may go from provider-only to none, never back.
+  if (entry.sandbox_no_net && entry.sandbox_provider_net !== true && probe.sandboxProviderNet === true) {
+    return { outcome: "refused", reason: `session ${id} was created with --sandbox-no-net and cannot resume with --sandbox-provider-net` };
   }
   // The restriction withholds grants only Claude and agy have. For every
   // other agent the scode command is the same with or without it, so

@@ -70,6 +70,7 @@ Codemux maps read-only to scode `--ro` and other levels to `--rw`. Standard trus
 | `--sandbox-trust trusted` | Broader trust under scode's policy; independent of autonomy. |
 | `--sandbox-trust untrusted` | Scode's strict, no-network, scrubbed, read-only preset. Harness state is denied; persistent sessions refuse it. |
 | `--sandbox-no-net` | Add network denial. Remote providers will generally be unreachable. |
+| `--sandbox-provider-net` | Network denial with one way out: the model provider, through codemux's filtering proxy. See [provider-only network](#provider-only-network). |
 | `--sandbox-login-store` | Opt in to eligible Claude/agy native login grants; off by default. User/global `sandboxLoginStore: true` also opts in. Every harness accepts it; others receive no native grant. |
 | `--sandbox-no-login-store` | Deny native login grants regardless of opt-in; `sandboxNoLoginStore: true` has the same precedence. Untrusted, provider overrides, and Z.AI never receive the grant. |
 | `--sandbox-scrub-env` | Scrub ambient environment. Codemux's deliberately injected variables use the conditional exemption below. |
@@ -101,3 +102,164 @@ Codemux removes ambient `SCODE_*` variables, except the accounting values it set
 [Isolation](isolation.md) covers customization loading and tool restrictions. [Authentication](authentication.md) covers writable harness credentials.
 
 Sources: [autonomy mappings](../src/autonomy.ts), [sandbox flags](../src/sandbox.ts), [enforced policy](../src/sandbox-policy.ts), [runtime compatibility](../src/cli-runtime.ts), [headless launch](../src/launch.ts).
+
+## Provider-only network
+
+`--sandbox-no-net` removes all network, which also cuts a harness off from
+its model provider. `--sandbox-provider-net` is the mode for an agent run
+whose own commands must have no network: the sandbox runs with the network
+off, and the one way out reaches the harness's model provider and nothing
+else.
+
+```sh
+codemux run -a claude -s --sandbox-provider-net --auto medium -p "..."
+```
+
+How it works:
+
+- scode 0.7.0 or newer runs the sandbox with the network off and one
+  loopback port open (`--net-proxy-port`; on Linux the port is relayed to a
+  Unix socket by a helper inside the sandbox). An older scode is refused.
+- Codemux runs a filtering proxy in its own process, outside the sandbox,
+  behind that port. The proxy forwards a connection only when its target is
+  on the run's provider list. Every other target gets `403`.
+- For an HTTPS tunnel the proxy also reads the server name in the client's
+  TLS handshake, which travels in the clear, and passes the tunnel only
+  when that name is the host the tunnel was asked for. A handshake that
+  names another host, names none (except to an IP address), or hides its
+  name with Encrypted Client Hello is reset. Providers sit behind shared
+  front ends that pick the site by that name: without this check a request
+  for `api.openai.com` whose handshake named `example.com` reached
+  `example.com` (shown on 2026-12-06). Nothing after the handshake is read
+  or decrypted.
+- The child gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (and the lowercase
+  forms) set to `http://127.0.0.1:<port>`, and `NO_PROXY` emptied. Under
+  `--sandbox-scrub-env` these names ride scode's `--keep-env`.
+- There is no name resolution inside the sandbox. Clients ask the proxy by
+  host name.
+- When the proxy refused anything, codemux prints one line on stderr at the
+  end of the process with the count and the targets, for example
+  `codemux: --sandbox-provider-net refused 2 connection(s) outside the provider list: example.com:443, pypi.org:443`.
+  A tunnel to a listed host whose handshake named another one appears as
+  `api.openai.com:443: the TLS handshake names example.com`.
+
+The provider list:
+
+| Harness | Reachable hosts (port 443) |
+|---|---|
+| Claude | `api.anthropic.com`, `platform.claude.com` |
+| Z.AI | `api.z.ai` |
+| Codex | `chatgpt.com`, `auth.openai.com`, `api.openai.com` |
+| Cursor | `api2.cursor.sh`, `api2direct.cursor.sh` |
+| Droid | `api.factory.ai`, `api.workos.com` |
+| Qwen | `dashscope.aliyuncs.com`, `coding.dashscope.aliyuncs.com`, `chat.qwen.ai` |
+| Kimi | `api.kimi.com`, `auth.kimi.com` |
+
+Nine harnesses have no list of their own. For them the mode needs a
+[provider override](provider-overrides.md) and is refused without one
+(exit 64, with the reason):
+
+- Antigravity and Gemini reach their provider through `googleapis.com`
+  hosts. Those share Google's front end with other Google services, and
+  that front end answers for another service even when the TLS handshake
+  names the allowed host: on 2026-12-06 a request to
+  `oauth2.googleapis.com` with the HTTP header `Host: www.google.com` was
+  answered by `www.google.com`. The header is inside TLS, where the proxy
+  cannot read it, so the proxy cannot keep such a run to the provider.
+  Antigravity takes no provider override, so the mode is not available for
+  it at all.
+- Copilot reaches its provider through `api.github.com`, which also serves
+  the content of public repositories.
+- OpenCode, Pi, Goose, Aider, OpenHands, and Cline serve several providers,
+  and codemux cannot tell which host a run will use.
+
+With a provider override, the list is the override's endpoint alone (its
+host and port, `http` or `https`) for every harness. The list is fixed
+before the launch, from the override the adapter resolved.
+
+`--print-sandbox` and `verify --show-scode` start no proxy. They print
+`--net-proxy-port <proxy-port>` (and on Linux `--net-proxy-socket
+<proxy-socket>`) in place of the values a real launch gets. `verify`
+previews every harness without a provider override, as it does for its
+other rows, so a harness that needs one under the mode shows as
+unavailable there even when the environment carries one.
+
+What was run and what was not (2026-12-06, macOS, scode 0.7.0):
+
+- Claude 2.1.325, Z.AI, and Codex 0.172.0 completed a model call under the
+  mode. In the same runs `curl https://example.com` failed with the proxy's
+  403, `pip download` failed, and name resolution failed. A Z.AI session
+  was created and resumed under the mode. In the Codex run a `curl` that
+  asked for `api.openai.com` and named `example.com` in its handshake was
+  reset.
+- The lists of the other harnesses come from a reading of each harness's
+  own code and were not run. A harness that needs a host missing from its
+  list fails to reach it; the refusal line names the host.
+- On Linux the scode side passed its runtime tests in CI. No harness was
+  run under the mode on Linux.
+
+Limits:
+
+- The agent's own commands inherit the proxy variables, so they can reach
+  the same provider hosts. A host on the list is reachable for every use of
+  it, including sending data to it.
+- A harness's telemetry and update hosts are not on the list. Their
+  requests are refused and show up in the refusal line (Claude's telemetry
+  host, for example). The runs above completed regardless.
+- A client that ignores the proxy variables has no network at all.
+- The loopback interface of the host is not reachable either, so the
+  experiment MCP relay and `--enable-playwright-mcp` setups that need a
+  local server are refused or fail as they do under `--sandbox-no-net`.
+- On macOS any local process can connect to the proxy's loopback port while
+  the run lasts. It reaches only the hosts on the list.
+- The proxy checks the host of the request and the server name of the TLS
+  handshake. It cannot read the HTTP `Host` header inside TLS. A front end
+  that serves another site for a foreign `Host` header under the allowed
+  server name would let a client through. Measured on 2026-12-06 with
+  `Host: example.com`: the front ends of `api.anthropic.com`,
+  `platform.claude.com`, `api.openai.com`, `auth.openai.com`,
+  `chatgpt.com` and `api.kimi.com` answered 403, `api.z.ai` 421, and
+  `api2.cursor.sh`, `api.factory.ai` and `dashscope.aliyuncs.com` 404.
+  Google's answered 200, which is why Antigravity and Gemini have no list.
+  An override's endpoint was not measured; that is the operator's host.
+- The provider itself is reachable, with everything it offers. A provider
+  whose model can search or fetch the web on its own servers still can;
+  turn that off where the harness allows it (`--no-web`, `--tools`).
+- The proxy connects to the provider hosts directly. A proxy named in
+  codemux's own environment (`HTTPS_PROXY` and the like) is not used;
+  codemux says so once on stderr. On a network that allows no direct
+  connection the mode cannot reach the provider.
+- Codex's native cost is not read under the mode, as under
+  `--sandbox-no-net`: `cost_usd` stays null and the list-price estimate
+  applies.
+- An `http://` provider override: the proxy forwards the request with its
+  path in the request line, a `Host` header rebuilt from the checked URL,
+  `Connection: close`, and exactly the body its `Content-Length` states,
+  so the endpoint gets one request per connection and a client can
+  neither name another virtual host of that server nor append a second
+  request. A request with a chunked body is refused (`411`), and so is
+  one whose header lines are not strictly framed (`400`). An `http://` endpoint is reached by plain HTTP only and an
+  `https://` endpoint by a tunnel only.
+- Copilot's `--result-json` is refused under the mode, as under
+  `--sandbox-no-net`.
+- On Linux another sandbox of the same user that can see the proxy's
+  socket could use the proxy while the run lasts. Codemux puts the socket
+  in `XDG_RUNTIME_DIR` when that is set, which scode does not bind into a
+  sandbox without network, and in the temporary directory otherwise.
+- An `http://` provider override on Linux: a reply cut by an upstream
+  error reaches the harness as the end of the stream, because the Linux
+  path runs over a Unix socket, which has no reset. A reply with a length
+  or chunked encoding shows the cut; TLS always does.
+- `check --session` refuses the flag: the session canary runs with its own
+  sandbox options.
+
+The call ledger records a run under the mode with `sandbox_no_net: true`
+and `sandbox_provider_net: true`; the second field is absent on every
+other record.
+
+Sessions record the mode. A session created with `--sandbox-provider-net`
+resumes with it or with `--sandbox-no-net`, never with the network on, and
+after a resume with `--sandbox-no-net` it may still resume with
+`--sandbox-provider-net`. A
+session created with `--sandbox-no-net` cannot resume with
+`--sandbox-provider-net`: that would add a route it never had.
