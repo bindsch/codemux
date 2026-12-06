@@ -46,8 +46,7 @@ export interface SessionRecord {
    * may not grant reach creation never did); adding a restriction on resume
    * raises containment and is allowed. */
   sandbox_no_net: boolean;
-  /** `--sandbox-provider-net`: no network except the provider (also sets sandbox_no_net). */
-  sandbox_provider_net?: boolean;
+  sandbox_provider_net?: boolean; // --sandbox-provider-net: provider only; also sets sandbox_no_net
   sandbox_scrub_env: boolean;
   /** The `--sandbox-block` paths, canonical, sorted, deduplicated
    * (canonicalSandboxBlockPaths): the same one-directional rule the
@@ -171,7 +170,8 @@ function validRecord(value: unknown): value is SessionRecord {
     "final", "owner_pid", "owner_start", "ended",
   ];
   if (keys.some((key) => !expected.includes(key))) return false;
-  // Only the keys of LEGACY_OPTIONAL_KEYS below may be the missing keys:
+  // Only `provider_base_url`, `project_settings`, `sandbox_block`, `final`, `model_alias`,
+  // `caller_owned_home`, and the later LEGACY_OPTIONAL_KEYS may be the missing keys:
   // records an older codemux wrote before the
   // field existed. Sessions refused every provider override before 0.10.0
   // and the project-settings mode before 2.0.0, accepted no
