@@ -4,7 +4,6 @@ import { readUtf8FileBounded } from "./file-io.js";
 import { UsageRefusalError } from "./validation.js";
 import { MAX_EXPERIMENT_MESSAGE_BYTES } from "./experiment-server.js";
 import type { AgentId, RunRequest } from "./types.js";
-import { refuseAgyExperiment } from "./agy-experiment-run.js";
 import { refuseOpenhandsExperiment } from "./openhands-experiment-run.js";
 
 /** Measure the serialized user frame, including its envelope and newline.
@@ -35,6 +34,7 @@ export const EXPERIMENT_MCP_HARNESSES: Readonly<Partial<Record<AgentId, readonly
   goose: [],
   qwen: [],
   cline: [],
+  agy: ["agy-error-header"],
 };
 
 /** The tool-schema changes a harness makes that an experiment spec must
@@ -43,10 +43,12 @@ export const EXPERIMENT_MCP_HARNESSES: Readonly<Partial<Record<AgentId, readonly
  * the validator refuses. */
 export const EXPERIMENT_MCP_HARNESS_SCHEMAS: Readonly<Partial<Record<AgentId, readonly string[]>>> = {
   gemini: ["gemini-wait-for-previous"],
+  agy: ["agy-tool-summary"],
 };
 
 const HARNESS_SCHEMA_CHANGES: Readonly<Record<string, string>> = {
   "gemini-wait-for-previous": "Gemini adds the optional boolean wait_for_previous scheduling property to object tool schemas",
+  "agy-tool-summary": 'agy adds the required string property toolSummary to each tool schema, closes a schema that leaves additionalProperties unset, and puts the line "This is a tool from the <server> MCP server." before each description',
 };
 
 /** The header each harness prefix stands for, in the refusal's own words:
@@ -55,6 +57,7 @@ const HARNESS_PREFIX_HEADERS: Readonly<Record<string, string>> = {
   "gemini-untrusted-context": 'Gemini wraps each text block in "<untrusted_context>\\n" and "\\n</untrusted_context>" and joins blocks with newlines',
   "codex-wall-time": 'Codex prepends "Wall time: {secs:.4} seconds\\nOutput:" to model-bound MCP results',
   "kimi-wall-time": 'Kimi prepends "Wall time: {secs:.3} seconds\\n" to model-bound MCP results',
+  "agy-error-header": 'agy prepends "Encountered error in tool execution: " to a model-bound MCP result the server marked isError',
 };
 
 /** Refuse unsupported harnesses before reading the spec or starting its command.
@@ -67,7 +70,6 @@ export function assertExperimentMcpUnavailable(agent: AgentId, spec: unknown): v
     throw new UsageRefusalError("--experiment-mcp requires a nonempty specification path without NUL bytes");
   }
   const prefixes = EXPERIMENT_MCP_HARNESSES[agent];
-  if (agent === "agy") refuseAgyExperiment();
   if (agent === "openhands") refuseOpenhandsExperiment();
   if (prefixes === undefined) {
     throw new UsageRefusalError(`--experiment-mcp is unavailable: ${agent} has no verified experiment MCP mechanism. See docs/archive/experiment-mcp-report.md`);
@@ -148,15 +150,15 @@ export function readExperimentSpec(path: string): ExperimentSpec {
   }
   if (value !== null && typeof value === "object" && !Array.isArray(value) && value.accept_harness_prefix !== undefined &&
       (!Array.isArray(value.accept_harness_prefix) ||
-       value.accept_harness_prefix.some((prefix: unknown) => prefix !== "codex-wall-time" && prefix !== "kimi-wall-time" && prefix !== "gemini-untrusted-context") ||
+       value.accept_harness_prefix.some((prefix: unknown) => prefix !== "codex-wall-time" && prefix !== "kimi-wall-time" && prefix !== "gemini-untrusted-context" && prefix !== "agy-error-header") ||
        new Set(value.accept_harness_prefix).size !== value.accept_harness_prefix.length)) {
-    throw new UsageRefusalError("experiment MCP spec accept_harness_prefix must be an array of unique supported prefixes: codex-wall-time, kimi-wall-time, gemini-untrusted-context");
+    throw new UsageRefusalError("experiment MCP spec accept_harness_prefix must be an array of unique supported prefixes: codex-wall-time, kimi-wall-time, gemini-untrusted-context, agy-error-header");
   }
   if (value !== null && typeof value === "object" && !Array.isArray(value) && value.accept_harness_schema !== undefined &&
       (!Array.isArray(value.accept_harness_schema) ||
-       value.accept_harness_schema.some((schema: unknown) => schema !== "gemini-wait-for-previous") ||
+       value.accept_harness_schema.some((schema: unknown) => schema !== "gemini-wait-for-previous" && schema !== "agy-tool-summary") ||
        new Set(value.accept_harness_schema).size !== value.accept_harness_schema.length)) {
-    throw new UsageRefusalError("experiment MCP spec accept_harness_schema must be an array of unique supported schemas: gemini-wait-for-previous");
+    throw new UsageRefusalError("experiment MCP spec accept_harness_schema must be an array of unique supported schemas: gemini-wait-for-previous, agy-tool-summary");
   }
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.keys(value).some((key) => !["name", "command", "args", "env", "recording", "accept_harness_prefix", "accept_harness_schema", "tool_timeout_seconds"].includes(key)) ||

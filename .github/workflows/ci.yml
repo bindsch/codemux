@@ -15,6 +15,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The parity rule (docs/RELEASE-GATE.md#parity-gate), as its own job: it
+  # fails while any harness lacks a feature and the owner has not approved
+  # that gap, and it keeps the workflow red without hiding the test jobs.
+  parity-gate:
+    name: parity gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Resolve bun version from packageManager
+        id: bun
+        run: |
+          version="$(sed -n 's/.*\"packageManager\": \"bun@\([0-9A-Za-z.+-]*\)\".*/\1/p' package.json)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Parity gate
+        # On a pull request an approval counts only if the base branch has
+        # it too: the change under review cannot approve its own gaps.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            # A base branch that cannot be fetched, or has no approvals
+            # file yet, approves nothing.
+            echo '{"approvals":[]}' > "$RUNNER_TEMP/parity-approvals.json"
+            if git fetch --depth=1 origin "$BASE_REF" && git show "FETCH_HEAD:PARITY-APPROVALS.json" > "$RUNNER_TEMP/base-approvals.json" 2>/dev/null; then
+              cp "$RUNNER_TEMP/base-approvals.json" "$RUNNER_TEMP/parity-approvals.json"
+            fi
+            export PARITY_APPROVALS_BASE_FILE="$RUNNER_TEMP/parity-approvals.json"
+          fi
+          make parity-gate
+
   release-gate:
     name: release gate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -84,7 +124,7 @@ jobs:
           set -o pipefail
           start=$(date +%s)
           status=0
-          make release-gate 2>&1 | tee gate.log || status=$?
+          make release-checks 2>&1 | tee gate.log || status=$?
           end=$(date +%s)
           # Printed and appended: visible in the step output even when no
           # artifact is kept (review round 54).

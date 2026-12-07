@@ -4,6 +4,7 @@ import { finished } from "node:stream/promises";
 import { isDeepStrictEqual } from "node:util";
 import { experimentToolTimeoutSeconds, type ExperimentSpec } from "./experiment-mcp.js";
 import { ExperimentInventory } from "./experiment-inventory.js";
+import { preloadRelayInventory } from "./experiment-relay-preload.js";
 import { CatalogDelivery } from "./experiment-relay-catalog.js";
 import { ExperimentFailure, ExperimentFailureCode, experimentFailure, ExperimentRecording, resultContentSha256, type ExperimentRecord } from "./experiment-records.js";
 import { ExperimentServer, MAX_EXPERIMENT_MESSAGE_BYTES, type JsonObject } from "./experiment-server.js";
@@ -50,6 +51,7 @@ export class ExperimentHttpRelay {
   private modelToolErrors = 0;
   private callsDelivered = 0;
   private initializeReply?: JsonObject;
+  private preloaded = false;
   private failure?: ExperimentFailure;
   private mappingFailure = false;
   private closed = false;
@@ -129,6 +131,13 @@ export class ExperimentHttpRelay {
       if (!address || typeof address === "string") throw new Error("experiment HTTP relay lacks a loopback address");
       this.endpoint = `http://127.0.0.1:${address.port}/mcp`;
     } catch (error) { this.fail(asError(error)); throw error; }
+  }
+
+  /** The inventory before any client connects (experiment-relay-preload.ts). */
+  async preloadInventory(protocolVersion: string): Promise<readonly JsonObject[]> {
+    this.initializeReply = await preloadRelayInventory(this.server, this.inventory, this.record, protocolVersion);
+    this.preloaded = true;
+    return this.inventory.definitions ?? [];
   }
 
   private tokenMatches(value: string | undefined): boolean {
@@ -273,6 +282,15 @@ export class ExperimentHttpRelay {
         ...(read ? { error: { code: -32002, message: "no resources" } } : {
           result: message.method === "resources/list" ? { resources: [] } : { resourceTemplates: [] },
         }) } };
+    }
+    if (this.preloaded && message.method === "notifications/initialized" && message.id === undefined) {
+      this.record("relay_initialized", {}); return { dispatched_t: Date.now() / 1000 }; // the relay's handshake sent it
+    }
+    if (this.preloaded && message.method === "server/discover" && message.id !== undefined) {
+      // MCP 2026-07-28's stateless probe (agy 1.5.25 sends it first): the server speaks initialize.
+      this.record("relay_discover", { rpc_id: message.id });
+      return { dispatched_t: Date.now() / 1000, expected_error: true,
+        reply: { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } } };
     }
     if (message.id !== undefined && (message.method === "ping" ||
         (message.method === "initialize" && this.initializeReply))) {

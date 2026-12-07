@@ -3,7 +3,7 @@ read_when: "Checking the experiment MCP server contract, flags, or recordings."
 ---
 # Experiment MCP
 
-`run --experiment-mcp <spec.json>` connects one experiment-owned stdio MCP server with Claude, Z.AI, Codex, Kimi, OpenCode, Copilot, Gemini, Goose, Pi, Qwen, or Cline. It requires `--hermetic --tools none --auto read-only`, scode, and no Playwright MCP. Claude and Z.AI use Claude Code's SDK control bridge. The other harnesses use a loopback HTTP relay; Codex, Kimi, and Gemini require explicit result-header opt-ins, and Gemini also an explicit schema opt-in. Unsupported adapters refuse before reading the spec or starting a model; [harness limitations](harnesses.md) give their native evidence.
+`run --experiment-mcp <spec.json>` connects one experiment-owned stdio MCP server with Claude, Z.AI, Codex, Kimi, OpenCode, Copilot, Gemini, Goose, Pi, Qwen, Cline, or Antigravity (agy). It requires `--hermetic --tools none --auto read-only`, scode, and no Playwright MCP. Claude and Z.AI use Claude Code's SDK control bridge. The other harnesses use a loopback HTTP relay; Codex, Kimi, Gemini, and Antigravity require explicit result-header opt-ins, and Gemini and Antigravity also an explicit schema opt-in. Unsupported adapters refuse before reading the spec or starting a model; [harness limitations](harnesses.md) give their native evidence.
 
 OpenCode's native `chat.headers` hook identifies its auxiliary title agent.
 That agent sends requests without a `tools` field. Codemux verifies those
@@ -14,7 +14,7 @@ Title generation is best-effort in OpenCode, so a failed or unanswered title
 request does not fail the run. Two other OpenCode 1.19.5 agents send no tools:
 compaction, which rewrites the history that verification checks, and
 project-copy-name, which only OpenCode's HTTP API starts. A turn from either
-fails the run with a diagnostic that names the agent. OpenCode, Pi, Qwen, Gemini, Copilot, and Cline
+fails the run with a diagnostic that names the agent. OpenCode, Pi, Qwen, Gemini, Copilot, Cline, and Antigravity
 record each verified delivery as `model_tool_result` and `result_comparison`,
 and only after their native delivery and terminal checks have passed. Repeated
 request history emits one pair per call. Gemini records the exact wrapped
@@ -34,7 +34,42 @@ Qwen requires version 0.24.0 or later. A private `--mcp-config` file supplies th
 
 Qwen experiments use a private home and settings layers. They require an OpenAI-compatible provider override, a complete OpenAI environment passed to the child, or the native OAuth credential file. Qwen replaces that file by rename on refresh, so the private home receives only its access token, type, expiry, and resource URL, never the refresh token; an access token at or near expiry refuses the run. Safe mode still loads workspace settings and dotenv files. Qwen 0.24.0 reads `.qwen/settings.json` from the working directory only, so that file is refused there, and `.qwen/.env` and `.env` are refused through every working-directory ancestor. `check --experiment-mcp` retains the same relay and tool policy in both runs. Its control alone loads the planted instruction file through `QWEN_SYSTEM_MD`. This explicit-file control does not change the limitation on ordinary Qwen instruction-discovery checks.
 
-Agy 1.5.3 can load private MCP servers, but its headless display stream cannot establish the complete model-bound inventory and exact result bytes. OpenHands 1.16.0 with SDK 1.21.0 changes MCP input schemas and omits the final provider declarations from its completion logs. Both refuse experiment runs and checks before creating private state or starting a server.
+OpenHands 1.16.0 with SDK 1.21.0 changes MCP input schemas and omits the final provider declarations from its completion logs. It refuses experiment runs and checks before creating private state or starting a server.
+
+### Antigravity (agy)
+
+Antigravity requires version 1.5.25 or later and both of its opt-ins in the spec:
+
+```json
+"accept_harness_schema": ["agy-tool-summary"],
+"accept_harness_prefix": ["agy-error-header"]
+```
+
+Select the model with `-m`, by slug or by display name, for example `-m gemini-4-neon-high` or `-m "Gemini 4 Neon (High)"`.
+
+Codemux plants one entry in the private home's `~/.gemini/config/mcp_config.json`: the relay URL, the bearer header, `timeoutSeconds` (the spec's `tool_timeout_seconds`, default 7200; `run_start.tool_timeout_seconds` records it), and `tools.<name>.eager` for every experiment tool. Before launch the relay performs the MCP handshake with the server itself and lists its tools, because the configuration must name each one; each request, and the whole paginated listing, must answer within 120 seconds. The client's own `initialize` is answered from that handshake (`relay_reinitialize`) and its `notifications/initialized` is not forwarded (`relay_initialized`), so the server sees one handshake. A tool that is not eager is "lazy" in Antigravity: the model gets only its name and calls the built-in `call_mcp_tool`, so no definition is in the request. A run whose model request declares `call_mcp_tool` fails with `inventory_mismatch`.
+
+What the model receives differs from the server's `tools/list` in three declared ways, which `agy-tool-summary` accepts and `inventory_comparison` records per tool:
+
+- The tool is named `mcp_<server>_<tool>`.
+- The description is the line `This is a tool from the <server> MCP server.`, a newline, and the server's description, exactly.
+- The schema gains the required string property `toolSummary`, and `additionalProperties: false` at the top level when the server's schema leaves that keyword unset. Antigravity removes `toolSummary` before it calls the server. A tool that declares `toolSummary` itself fails with `inventory_mismatch`. Any other difference fails too.
+
+Antigravity has no flag that removes its built-in tools, and no permission rule covers its web search. Codemux therefore starts every experiment run as a custom agent: it plants `~/.gemini/config/agents/codemux-experiment/agent.md` in the private home, with `mainAgent: true`, `inheritMcp: true`, `tools: []` and no body, and passes `--agent=codemux-experiment`. With that agent the model request declares the experiment tools and three of Antigravity's own, `list_resources`, `read_resource`, and `manage_task`, and nothing else; Antigravity's own prompt sections stay, because the agent has no body. `harness_top_level_tools` records every declared name as `builtin` or `experiment`. A request that declares any other built-in (`search_web`, `run_command`, `read_file`, the lazy `call_mcp_tool`) fails with `inventory_mismatch`.
+
+The private `settings.json` still denies the built-in actions and allows only `mcp(<server>/*)`. A tool step that this deny rule refuses, with Antigravity's exact refusal message, is the harness's own error to the model: it is recorded as `model_tool_error` and the run continues. Every other tool step outside the experiment fails the run with `unknown_tool`: a call to one of the three remaining tools, a built-in that runs or fails for another reason, a step of another conversation. This covers every stream step that is not conversation text, whatever its step type. An experiment tool step with no relay request, whatever its state, fails with `protocol`: the server was not asked. The stream must end in exactly one result event, of this conversation, with status `SUCCESS` and no `denied_actions`, or the run fails with `harness_log_missing`. Every built-in tool call in the database must be one the stream showed refused by rule, at the same step and with the same tool name, and its recorded result must be that refusal as an error, or the run fails with `unknown_tool`; a result recorded in a request before its call fails with `protocol`; a tool result in the database that no experiment call or refusal explains fails with `unknown_tool`; a refusal the stream showed that the database lacks fails with `harness_log_missing`; a second `init` frame, an unknown frame, or a frame after the result fails with `protocol`; a request that carries tool calls without tool declarations fails with `inventory_mismatch`.
+
+The evidence is Antigravity's own conversation database, `conversations/<conversation_id>.db` in the private home, copied beside the recording as `<run-id>.agy-conversation.db` before the home is removed. Its `gen_metadata` table holds one protobuf record per model request, with the tool declarations and the messages of that request. Codemux checks every recorded request: the declared MCP tools equal the relay inventory; each relay call matches one recorded tool call by step, with the same tool, a `toolSummary` string, and otherwise the same arguments; and the tool result message of that call, in the first request that carries it, equals the server's text blocks joined by newlines. The copy is read without following links: neither the database files nor any directory between them and the private home may be a link. A result the server marked `isError` reaches the model after the header `Encountered error in tool execution: `; `agy-error-header` accepts that, and `result_comparison` records `harness_prefix` and `header`. `model_tool_result.output` is the exact text in the request, and its `evidence_boundary` is `agy-generation-record`: the harness's record of the request before it is converted to the provider's wire format, not a captured provider request. A result is proven only once a later model request carries it; a run that ends before that fails with `harness_log_missing`.
+
+Results must be nonempty text blocks without annotations; other shapes are refused at the relay with `unsupported_result`. Antigravity saves a large result to a file and gives the model a pointer; such a run fails with `result_changed`.
+
+Each call's identity before dispatch comes from two native sources that must agree: the stream's `step_update` for the tool step (`state: "ACTIVE"`, step index, tool name, displayed arguments), and the step index at the end of the MCP request's `_meta.progressToken`. The call ID is `<conversation_id>:<step_index>`; `tool_call_identified` adds the model's own tool call ID from the database. The stream displays strings cut to 512 characters, so this check compares the displayed form; the database comparison afterwards is exact.
+
+Antigravity 1.5.25 opens with the MCP `server/discover` request of protocol revision 2026-07-28. A relay that performed the handshake itself answers it with `-32601`, records `relay_discover`, and the client falls back to `initialize`. On the other harnesses the relay forwards that method like any other.
+
+`check -a agy --hermetic --tools none --experiment-mcp <spec.json>` runs Antigravity's own canary pairs and then a third pair, `EXPERIMENT`: the hermetic probe and its control, each with the experiment server attached and each verified against its own conversation database. The control's recording has the `.control.jsonl` suffix. Antigravity checks plant their own working directory, so `--cwd` is refused.
+
+Verified live on Linux on 2026-12-07 with Antigravity 1.5.25, scode 0.7.0, `Gemini 4 Neon (High)` and `gemini-4-hydrogen-low`: a plain result, a 600-character argument, an `isError` result, a two-block result, and the paired check, all with the experiment agent. Before the agent was added, a denied `read_file` attempt was also run and recorded as `model_tool_error`. Not run on macOS.
 
 ## Specification
 
@@ -48,9 +83,9 @@ exactly these supported fields. Unknown properties, including `control`, fail.
 | `args` | Yes | Array of strings without NUL; may be empty |
 | `env` | Yes | Array of unique names matching `[A-Za-z_][A-Za-z0-9_]*`; every named variable must be set |
 | `recording` | No | Nonempty directory path without NUL; relative to the spec's directory; existing non-directory, symlinked leaf, or foreign-owned directory rejected; symlinked ancestors resolved before creation; mode forced to 0700 |
-| `tool_timeout_seconds` | No | Positive integer, default 7200, maximum 86400; private Codex and Kimi tool-call timeout |
-| `accept_harness_prefix` | No | Array of unique strings: `"codex-wall-time"`, `"kimi-wall-time"`, and `"gemini-untrusted-context"`. Codex, Kimi, and Gemini each require their own value; ignored elsewhere |
-| `accept_harness_schema` | No | Array of unique strings: `"gemini-wait-for-previous"` (Gemini adds an optional boolean `wait_for_previous` property to object tool schemas). Gemini requires it; ignored elsewhere |
+| `tool_timeout_seconds` | No | Positive integer, default 7200, maximum 86400; private Codex, Kimi, and Antigravity tool-call timeout |
+| `accept_harness_prefix` | No | Array of unique strings: `"codex-wall-time"`, `"kimi-wall-time"`, `"gemini-untrusted-context"`, and `"agy-error-header"`. Codex, Kimi, Gemini, and Antigravity each require their own value; ignored elsewhere |
+| `accept_harness_schema` | No | Array of unique strings: `"gemini-wait-for-previous"` (Gemini adds an optional boolean `wait_for_previous` property to object tool schemas) and `"agy-tool-summary"` (see [Antigravity](#antigravity-agy)). Gemini and Antigravity each require their own value; ignored elsewhere |
 
 The command must be a trusted regular executable owned by the user or root, not group/world writable, and outside the execution cwd. No shell is inserted. Claude and Z.AI prompts must fit a 1 MiB serialized control frame, including escaping and wrapper. Codex uses a 16 MiB stdin limit; Kimi uses a 32 KiB argv bound.
 

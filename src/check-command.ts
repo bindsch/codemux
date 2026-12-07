@@ -341,7 +341,7 @@ export function registerCheckCommand(
           return;
         }
         if (agentId === "agy" && (hermetic || tools === "none")) {
-          process.exitCode = await runAgyCanaryChecks(hermetic, tools === "none", timeoutMs, model, harnessVersion, sandboxPolicyOverrides);
+          process.exitCode = await runAgyCanaryChecks(hermetic, tools === "none", timeoutMs, model, harnessVersion, sandboxPolicyOverrides, options.experimentMcp, parseLabels(options.label));
           return;
         }
 

@@ -108,9 +108,13 @@ const SEMVER_PRERELEASE = "(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?";
 export const HARNESS_CONTRACTS: Readonly<Partial<Record<AgentId, HarnessContract>>> = {
   cline: CLINE_HARNESS_CONTRACT,
   agy: {
-    // Ceiling 1.5.3 from the 2026-11-07 live gate (read-only, medium shell,
-    // result JSON, hermetic check, one session turn, and the two zero-quota
-    // sandbox probes; docs/harnesses.md).
+    // Ceiling 1.5.25 from live runs on Linux on 2026-12-07 (a read-only
+    // run whose write was auto-denied, medium shell, result JSON, the
+    // hermetic and tools checks, one session turn, and experiment runs;
+    // docs/harnesses.md). 1.5.25 prints "--mode plan has no effect while
+    // slash command expansion is disabled": read-only then rests on print
+    // mode's auto-denial and the read-only sandbox, as low does.
+    // Before that, 1.5.3 from the 2026-11-07 live gate.
     // Pinned 2026-10-04 against 1.2.14, the installed release, by probing
     // the binary's flag surface and the official docs
     // (https://antigravity.google/docs/cli/overview,
@@ -124,7 +128,7 @@ export const HARNESS_CONTRACTS: Readonly<Partial<Record<AgentId, HarnessContract
     versionArgs: ["--version"],
     pattern: new RegExp(`^(\\d+\\.\\d+\\.\\d+${SEMVER_PRERELEASE})`),
     min: "1.2.14",
-    maxAudited: "1.5.3",
+    maxAudited: "1.5.25",
   },
   aider: {
     scheme: "semver",
@@ -347,7 +351,7 @@ export const FEATURE_FLOORS: Readonly<
   zai: { sessions: "2.1.280", "experiment-mcp": "2.1.280", "project-settings": "2.1.280" },
   codex: { sessions: "0.159.3", "experiment-mcp": "0.165.0", "project-settings": "0.166.0" },
   kimi: { sessions: "2.5.2", "experiment-mcp": "2.3.2", "project-settings": "2.5.2" },
-  agy: { sessions: "1.2.14" },
+  agy: { sessions: "1.2.14", "experiment-mcp": "1.5.25" },
   aider: { sessions: "0.86.2" },
   opencode: { sessions: "1.18.18", "project-settings": "1.18.18", "experiment-mcp": "1.19.5" },
   gemini: { sessions: "0.60.0", "experiment-mcp": "0.60.0", "project-settings": "0.60.0" },

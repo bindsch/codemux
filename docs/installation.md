@@ -11,7 +11,7 @@ experiment MCP relay's chunked and reset connections differently
 The launcher's ownership and mode checks run the stat dialect each platform
 ships (BSD `stat` on macOS; GNU coreutils, uutils coreutils (the Ubuntu
 26.04 default), or BusyBox `stat` on Linux, all taking the GNU format); the GNU path is
-exercised by CI's `make release-gate` on the ubuntu runner, whose smoke and
+exercised by CI's `make release-checks` on the ubuntu runner, whose smoke and
 installed-layout steps execute the launcher itself.
 The package version and CLI version come from `package.json`.
 The source package is private (not an npm publishing target).

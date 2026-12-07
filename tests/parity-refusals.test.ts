@@ -440,7 +440,7 @@ describe("declared capabilities at synthetic validation boundaries", () => {
     const spec = spyOn(fileIo, "readUtf8FileBounded").mockImplementation((path, options) => {
       if (String(path).endsWith("/models_cache.json")) return JSON.stringify({ client_version: "0.166.0", models: [{ slug: "parity-model", apply_patch_tool_type: "freeform" }] });
       if (path === "synthetic-usage.jsonl") return JSON.stringify({ type: "usage.record", usage: { inputOther: 10, output: 2, inputCacheRead: 3, inputCacheCreation: 0 } });
-      if (path === "synthetic-spec.json") return JSON.stringify({ name: "parity", command: "/synthetic/unused", args: [], env: [], accept_harness_prefix: ["codex-wall-time", "kimi-wall-time", "gemini-untrusted-context"], accept_harness_schema: ["gemini-wait-for-previous"] });
+      if (path === "synthetic-spec.json") return JSON.stringify({ name: "parity", command: "/synthetic/unused", args: [], env: [], accept_harness_prefix: ["codex-wall-time", "kimi-wall-time", "gemini-untrusted-context", "agy-error-header"], accept_harness_schema: ["gemini-wait-for-previous", "agy-tool-summary"] });
       return read(path, options);
     });
     restores.push(() => spec.mockRestore());

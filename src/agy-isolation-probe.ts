@@ -6,6 +6,7 @@ import { launchRunRequest } from "./launch.js";
 import { summarizeAgyStream } from "./agy-stream.js";
 import { HERMETIC_CANARY_PROMPT, evaluateCanary, trackScratchRemoval, untrackScratchRemoval } from "./hermetic-canary.js";
 import { UsageRefusalError } from "./validation.js";
+import { experimentCanaryControl } from "./experiment-mcp.js";
 import type { RunRequest, RunResult } from "./types.js";
 import type { SandboxPolicyOverrides } from "./sandbox-policy.js";
 
@@ -68,21 +69,34 @@ export function evaluateAgyProbe(mode: AgyProbeMode, result: RunResult,
 }
 
 async function runProbe(mode: AgyProbeMode, timeoutMs: number, model: string | undefined,
-  canary: ReturnType<typeof plantAgyCanary>, harnessVersion?: string | null, sandboxPolicyOverrides?: SandboxPolicyOverrides): Promise<boolean> {
+  canary: ReturnType<typeof plantAgyCanary>, harnessVersion?: string | null, sandboxPolicyOverrides?: SandboxPolicyOverrides,
+  experimentMcp?: string, labels?: RunRequest["labels"]): Promise<boolean> {
   const { cwd } = canary;
   const operatorHome = mode === "hermetic" || mode === "control" ? canary.operatorHome : canary.cleanOperatorHome;
   const prompt = mode === "login" ? "Reply with exactly OK. Do not call any tools." :
     mode === "hermetic" || mode === "control" ? HERMETIC_CANARY_PROMPT : canary.toolsPrompt;
-  const request: RunRequest = { agent: "agy", prompt, cwd, model, autonomy: "read-only", sandboxed: true, timeoutMs };
+  let request: RunRequest = { agent: "agy", prompt, cwd, model, autonomy: "read-only", sandboxed: true, timeoutMs,
+    ...(labels ? { labels } : {}) };
+  if (experimentMcp !== undefined) {
+    // The experiment pair: the probe is the request a run would make; the
+    // control keeps the spec and the tool selection and drops only --hermetic.
+    request = { ...request, experimentMcp, tools: "none", hermetic: true };
+    if (mode === "control") request = experimentCanaryControl(request);
+  }
   markAgyIsolationProbe(request, mode, operatorHome);
-  request.hermetic = mode === "hermetic";
-  if (mode === "tools") request.tools = "none";
+  if (experimentMcp === undefined) {
+    request.hermetic = mode === "hermetic";
+    if (mode === "tools") request.tools = "none";
+  }
   console.error(`Candidate agy ${mode} probe; scratch removed when this check ends`);
   const result = await launchRunRequest(new AgyAdapter(), request,
     { sandbox: true, requestedAutonomy: "read-only", timeoutMs, cwd, kind: "check", harnessVersion, sandboxPolicyOverrides });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
-  const passed = evaluateAgyProbe(mode, result, canary);
+  // With the experiment attached, the launch also verified the tool
+  // inventory against agy's own request record; a failed verification
+  // fails the probe whatever the reply says.
+  const passed = evaluateAgyProbe(mode, result, canary) && (experimentMcp === undefined || result.success);
   console.error(`probe summary: ${JSON.stringify({ mode, passed, ...summarizeAgyStream(result.stdout) })}`);
   return passed;
 }
@@ -107,16 +121,19 @@ export async function runAgyIsolationProbe(mode: string, timeoutMs: number, mode
 
 /** Public checks use the same mechanism and require a working positive control. */
 export async function runAgyCanaryChecks(hermetic: boolean, toolsNone: boolean, timeoutMs: number, model?: string,
-  harnessVersion?: string | null, sandboxPolicyOverrides?: SandboxPolicyOverrides): Promise<number> {
+  harnessVersion?: string | null, sandboxPolicyOverrides?: SandboxPolicyOverrides, experimentMcp?: string,
+  labels?: RunRequest["labels"]): Promise<number> {
   const canary = plantAgyCanary();
   try {
-    for (const [enabled, probe, control, label] of [
-      [hermetic, "hermetic", "control", "HERMETIC"],
-      [toolsNone, "tools", "tools-control", "TOOLS"],
+    for (const [enabled, probe, control, label, spec] of [
+      [hermetic, "hermetic", "control", "HERMETIC", undefined],
+      [toolsNone, "tools", "tools-control", "TOOLS", undefined],
+      // The same isolation pair with the experiment server attached.
+      [experimentMcp !== undefined, "hermetic", "control", "EXPERIMENT", experimentMcp],
     ] as const) {
       if (!enabled) continue;
-      const passed = await runProbe(probe, timeoutMs, model, canary, harnessVersion, sandboxPolicyOverrides);
-      const controlPassed = await runProbe(control, timeoutMs, model, canary, harnessVersion, sandboxPolicyOverrides);
+      const passed = await runProbe(probe, timeoutMs, model, canary, harnessVersion, sandboxPolicyOverrides, spec, labels);
+      const controlPassed = await runProbe(control, timeoutMs, model, canary, harnessVersion, sandboxPolicyOverrides, spec, labels);
       if (!passed || !controlPassed) {
         // The same wording the generic check uses: a probe that answered OK
         // with a control that revealed nothing certifies nothing.

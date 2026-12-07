@@ -1,4 +1,4 @@
-.PHONY: install link unlink runtime typecheck shell test contracts sandbox-contract check smoke release-gate live-gate machine-check installed-layout
+.PHONY: install link unlink runtime typecheck shell test contracts sandbox-contract check smoke release-gate release-checks live-gate machine-check installed-layout parity-gate
 
 install:
 	bun install
@@ -61,7 +61,15 @@ machine-check:
 installed-layout:
 	bun run scripts/check-installed-layout.ts
 
-release-gate: runtime check contracts sandbox-contract smoke installed-layout
+# The parity rule (docs/RELEASE-GATE.md#parity-gate): a release ships no
+# harness gap the owner did not approve by name in PARITY-APPROVALS.json.
+parity-gate:
+	bun run scripts/check-parity-gate.ts
+
+# Everything the release gate checks except parity. CI runs this per
+# platform and the parity gate as its own job, so a parity refusal does
+# not hide a test result.
+release-checks: runtime check contracts sandbox-contract smoke installed-layout
 	bun audit
 	bun install --frozen-lockfile --dry-run
 	./bin/codemux run --help >/dev/null
@@ -70,4 +78,8 @@ release-gate: runtime check contracts sandbox-contract smoke installed-layout
 	./bin/codemux verify --help >/dev/null
 	./bin/codemux verify --show-scode --sandbox-trust trusted --sandbox-no-net >/dev/null
 	./bin/codemux verify --sandbox-no-net >/dev/null
+	@echo "Release checks passed."
+
+release-gate: release-checks
+	$(MAKE) parity-gate
 	@echo "Release gate passed. Review docs/RELEASE-GATE.md before tagging."

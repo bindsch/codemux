@@ -15,9 +15,11 @@ import { callLogPath } from "../call-log.js";
 import { assertNoAgyProjectExecutionConfig } from "../project-safety.js";
 import { AGY_DENIED_ACTIONS, headlessMediumSettings } from "./agy-settings.js";
 import { plantAgyPlaywrightMcpConfig } from "../agy-playwright-mcp.js";
-import { refuseAgyExperiment } from "../agy-experiment-run.js";
+import { AGY_EXPERIMENT_AGENT, AgyExperimentRun } from "../agy-experiment-run.js";
+import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
 import { agyResult } from "../result-envelope.js";
+import { boundResultEnvelope, emptyUsage } from "../result-envelope/common.js";
 import { agyPlainResult } from "../plain-unwrap.js";
 import { withKeepEnvExemption, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
 import { usesOperatorLogin } from "../sandbox-login-policy.js";
@@ -40,8 +42,12 @@ const isolationProbes = new WeakMap<RunRequest, { mode: AgyProbeMode; operatorHo
 
 /** Internal entry for check's isolation diagnostics only. */
 export function markAgyIsolationProbe(request: RunRequest, mode: AgyProbeMode, operatorHome?: string): void {
+  // The experiment pair of the canary check carries its spec and tool
+  // selection on the hermetic probe and on its control; every other probe
+  // starts from a plain request.
+  const experimentPair = request.experimentMcp !== undefined && (mode === "hermetic" || mode === "control");
   if (request.agent !== "agy" || !request.sandboxed || request.autonomy !== "read-only" ||
-      request.hermetic || request.tools === "none" || request.experimentMcp) {
+      (!experimentPair && (request.hermetic || request.tools === "none" || request.experimentMcp))) {
     throw new Error("agy isolation probes require a plain read-only scode request");
   }
   // Diagnostics write beside --cwd (round 341); without one they crash there.
@@ -134,7 +140,6 @@ export class AgyAdapter extends BaseAdapter {
   }
 
   override prepareRun(request: RunRequest, sandboxTrust?: ScodeTrustLevel, sandboxOptions: SandboxOptions = {}, launch: LaunchIntent = {}): RunContext {
-    if (request.experimentMcp !== undefined) refuseAgyExperiment();
     const probe = isolationProbes.get(request);
     const mode = probe?.mode ?? (request.tools === "none" ? "tools" : request.hermetic ? "hermetic" : undefined);
     const operatorHome = probe?.operatorHome ?? this.environment.HOME ?? homedir();
@@ -148,6 +153,16 @@ export class AgyAdapter extends BaseAdapter {
     // After preparePrivateHome returns, the share-state symlink pass has
     // finished, so the planted config cannot collide with an operator's
     // own .gemini/config entry (wx refuses a reused home loudly).
+    if (request.experimentMcp !== undefined) {
+      if (printOnly || !prepared.agyProbe?.home) throw new UsageRefusalError("agy experiment MCP cannot be prepared for a print-only preview");
+      try {
+        const experiment = new AgyExperimentRun(readExperimentRunSpec(request), request.cwd ?? process.cwd(),
+          prepared.agyProbe.home, this.environment, request.prompt);
+        prepared.experimentAgy = experiment;
+        prepared.stdoutSink = experiment;
+        prepared.experimentRecording = experiment.recordingPath;
+      } catch (error) { this.cleanupRunSync(prepared, true); throw error; }
+    }
     if (request.enablePlaywrightMcp && prepared.agyProbe?.home) {
       const planted = plantAgyPlaywrightMcpConfig(prepared.agyProbe.home, {
         pathEnv: this.executionPathEnv(),
@@ -197,7 +212,7 @@ export class AgyAdapter extends BaseAdapter {
           headlessMediumSettings(join(realHome, ".gemini/antigravity-cli/settings.json")), { flag: "wx", mode: 0o600 });
         return context;
       }
-      if (context.agyProbe!.mode === "tools") writeFileSync(join(state, "settings.json"), JSON.stringify({
+      if (context.agyProbe!.mode === "tools" && request.experimentMcp === undefined) writeFileSync(join(state, "settings.json"), JSON.stringify({
         permissions: { deny: AGY_DENIED_ACTIONS.map((action) => `${action}(*)`) },
       }), { mode: 0o600 });
       if (context.agyProbe!.mode === "control") {
@@ -232,7 +247,13 @@ export class AgyAdapter extends BaseAdapter {
    * there can be, so the validation descriptors are closed even when the
    * removal failed and the cleanup stays retryable for no one. The
    * probe home is removed only after its identity is verified. */
+  override cleanupRun(context?: RunContext): void | Promise<void> {
+    if (context?.experimentAgy) return context.experimentAgy.close().finally(() => this.cleanupRunSync(context));
+    this.cleanupRunSync(context);
+  }
+
   override cleanupRunSync(context?: RunContext, atExit = false): void {
+    try { context?.experimentAgy?.closeSync(); } catch { /* the relay records its own failure */ }
     if (context?.printOnly) return;
     const probe = context?.agyProbe;
     if (!probe?.home) return;
@@ -260,6 +281,9 @@ export class AgyAdapter extends BaseAdapter {
     if (request.effort) {
       cmd.push(...this.mapEffort(request.effort));
     }
+    // The experiment's own agent: no built-in tools in the model request
+    // (src/agy-experiment-run.ts plants it in the private home).
+    if (request.experimentMcp !== undefined) cmd.push(`--agent=${AGY_EXPERIMENT_AGENT}`);
     if (mode === "tools-control") {
       cmd.push("--dangerously-skip-permissions");
     } else if (request.tools === "none") {
@@ -320,11 +344,22 @@ export class AgyAdapter extends BaseAdapter {
     let normalized = request.resultJson
       ? agyResult({ ...result, stdout: envelope }, request)
       : agyPlainResult({ ...result, stdout: envelope });
+    if (request.resultJson && context?.experimentRecording) {
+      // The verified run's recording, as on every other experiment harness.
+      try {
+        const output = JSON.parse(normalized.stdout);
+        if (output?.codemux) {
+          output.codemux.recording = context.experimentRecording;
+          normalized = boundResultEnvelope("agy", { ...normalized, stdout: `${JSON.stringify(output)}\n` },
+            normalized.usage ?? emptyUsage(), normalized.servedModel ?? null);
+        }
+      } catch { /* a failed run printed no envelope to extend */ }
+    }
     if (context?.sandboxLoginStoreDenied) {
       const advice = claudeLoginAdvice(!normalized.success, `${result.stderr}\n${envelope}`, true);
       if (advice) normalized = { ...normalized, stderr: `${normalized.stderr}\n${advice}\n` };
     }
-    if (summary.malformed || (request.tools === "none" && summary.possibleToolActivity)) {
+    if (summary.malformed || (request.tools === "none" && summary.possibleToolActivity && !request.experimentMcp)) {
       const reason = summary.malformed ? "malformed native event stream" :
         agyToolsNoneRefusal(summary.attemptedActions);
       normalized = { ...normalized, success: false, exitCode: result.exitCode || 1,

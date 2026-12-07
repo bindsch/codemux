@@ -6,6 +6,7 @@ import type { ExperimentCodexRun } from "./experiment-codex-run.js";
 import type { ExperimentKimiRun } from "./experiment-kimi-run.js";
 import type { OpencodeExperimentRun } from "./opencode-experiment-run.js";
 import type { GeminiExperimentRun } from "./gemini-experiment-run.js";
+import type { AgyExperimentRun } from "./agy-experiment-run.js";
 import type { PiExperimentRun } from "./pi-experiment-run.js";
 import type { GooseExperimentRun } from "./goose-experiment-run.js";
 import type { QwenExperimentRun } from "./qwen-experiment-run.js";
@@ -58,6 +59,8 @@ export interface RunContext {
   experimentKimi?: ExperimentKimiRun;
   experimentOpencode?: OpencodeExperimentRun;
   experimentGemini?: GeminiExperimentRun;
+  /** Agy: this run's planted-config experiment host (src/agy-experiment-run.ts). */
+  experimentAgy?: AgyExperimentRun;
   experimentPi?: PiExperimentRun;
   /** Goose: this run's planted-config experiment host (src/goose-experiment-run.ts). */
   experimentGoose?: GooseExperimentRun;

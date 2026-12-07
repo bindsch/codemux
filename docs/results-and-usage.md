@@ -44,8 +44,8 @@ The codemux-owned block contains:
 ```
 
 It appears under `codemux` in the envelope. `codemux.recording` is the JSONL
-path for every experiment run (Claude, Cline, Codex, Copilot, Gemini, Goose,
-Kimi, OpenCode, Pi, Qwen, and Z.AI), and null otherwise.
+path for every experiment run (Antigravity, Claude, Cline, Codex, Copilot,
+Gemini, Goose, Kimi, OpenCode, Pi, Qwen, and Z.AI), and null otherwise.
 The recording includes raw evidence and normalized `turn`, `turn_usage`,
 `turn_call`, and `tool_result_delivered` records; see [experiment MCP](experiment-mcp.md).
 `turn` has `{message_id, t, usage, tool_calls}`; `usage` is an object or null.

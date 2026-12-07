@@ -315,7 +315,7 @@ test("Antigravity compatibility evidence does not renew the historical live clai
   // result JSON, hermetic check, one session turn, and the two zero-quota
   // sandbox probes) and the row says so; the Round 11 claim is history,
   // not renewed evidence.
-  expect(row).toContain("1.5.3, 2026-11-07");
+  expect(row).toContain("1.5.25, 2026-12-07");
   expect(row).toContain("2026-11-07 live gate");
   expect(row).not.toContain("Round 11");
   const report = readFileSync(join(import.meta.dir, "../docs/archive/experiment-mcp-report.md"), "utf8");

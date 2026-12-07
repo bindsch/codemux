@@ -355,7 +355,7 @@ describe("version probes run the arguments the contracts actually send", () => {
           .not.toBeNull();
         checked.push(agent);
       }
-      // No minimum count. The suite runs on every PR through `make release-gate`, and CI runners
+      // No minimum count. The suite runs on every PR through `make release-checks`, and CI runners
       // carry no harness CLIs at all -- the same fact this repo documents in
       // docs/harnesses.md. A threshold here would turn "nothing installed", the
       // designed and expected CI condition, into a deterministic red gate on every push and tag.

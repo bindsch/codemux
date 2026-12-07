@@ -36,6 +36,34 @@ Record those gaps. No model prompt is part of the gate.
 - [ ] CI passes on both macOS and Linux for the exact candidate commit.
 - [ ] No selected test run is presented as the full suite.
 
+## Parity gate
+
+`make release-gate` is `make release-checks` followed by `make parity-gate`
+(`scripts/check-parity-gate.ts`). CI runs the checks per platform and the
+parity gate as its own job, so the workflow stays red while a gap is open
+and the test jobs remain readable. It fails while any harness lacks a
+feature codemux offers: every cell of the parity declaration
+(`src/parity/`) that is not `supported` blocks the release. That includes
+a feature no harness supports yet, such as `--sandbox-strict`, which has
+no certified launch on any harness.
+
+A documented limitation does not pass this gate. The declaration records
+why a gap exists; the gate decides whether a release may ship with it. A
+gap passes only when the owner approved it by name in
+`PARITY-APPROVALS.json`:
+
+```json
+{ "approvals": [ { "agent": "cursor", "feature": "run.provider-override", "approved": "2026-12-07", "note": "no endpoint setting in the binary" } ] }
+```
+
+Only the owner adds entries to that file. On a pull request, CI counts an
+approval only if the base branch's file has it too, so a change cannot
+approve its own gaps; a change that implements a gap removes its approval
+in the same step. An agent never adds, edits, or
+removes one; while the gate fails, the only permitted work is implementing
+the missing features. An approval for a cell that is now supported, a
+duplicate, or a malformed entry also fails the gate.
+
 ## Login-store security requirement
 
 | Security requirement | Required evidence |

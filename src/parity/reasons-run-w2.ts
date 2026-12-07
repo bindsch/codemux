@@ -1,5 +1,4 @@
 import { limitation } from "./features.js";
-import { AGY_EXPERIMENT_LIMITATION } from "../agy-experiment-run.js";
 import { OPENHANDS_EXPERIMENT_LIMITATION } from "../openhands-experiment-run.js";
 
 /** Closed harness limitations for the W2 agents (openhands, qwen, agy),
@@ -15,8 +14,6 @@ const OPENHANDS_ARGPARSE =
 export const W2_RUN_LIMITATIONS = {
   openhandsExperiment: limitation(OPENHANDS_EXPERIMENT_LIMITATION.reason, OPENHANDS_EXPERIMENT_LIMITATION.evidence,
     OPENHANDS_EXPERIMENT_LIMITATION.refusal, "tests/openhands-experiment-run.test.ts"),
-  agyExperiment: limitation(AGY_EXPERIMENT_LIMITATION.reason, AGY_EXPERIMENT_LIMITATION.evidence,
-    AGY_EXPERIMENT_LIMITATION.refusal, "tests/agy-experiment-run.test.ts"),
   openhandsTools: limitation(
     "OpenHands 1.16.0 headless mode has no tool selection surface: the parser carries no tool flag, and --headless itself selects the NeverConfirm policy (textual_app.py: headless or always_approve), so every headless run auto-approves every action with no tool allowlist to restore.",
     `2026-11-09: ${OPENHANDS_ARGPARSE}; openhands_cli/tui/textual_app.py NeverConfirm selection`,

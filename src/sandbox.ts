@@ -254,12 +254,20 @@ export function buildScodeCommand(
       if (!executable.startsWith("/")) continue;
       const path = canonicalSandboxBlockPath(executable);
       const blockedStore = stores.some((store) => containsPath(store, path));
-      const wrapped = allowReadOnlyExecutables && strict && index > 0 && needsWrappedExecutableGrant(path, blocks);
+      // On Linux scode shows the sandbox only the system roots, HOME and the
+      // project, at every trust level, and exempts only the leading
+      // command. An env-wrapped harness installed anywhere else (a bun or
+      // uv prefix beside HOME) would not exist inside the sandbox.
+      const wrapped = allowReadOnlyExecutables && (strict || platform === "linux") && index > 0 &&
+        needsWrappedExecutableGrant(path, blocks);
       if (!blockedStore && !wrapped) continue;
       // Session turns map only StrictSandboxRefusalError to exit 64.
       try {
         assertNoCallerBlockOverStateDirs(options?.callerBlockPaths ?? blockedPaths, [path]);
       } catch (error) {
+        // Outside strict, the Linux grant is a convenience: a caller block
+        // over the executable stays the caller's decision, as before.
+        if (error instanceof UsageRefusalError && !blockedStore && !strict) continue;
         if (error instanceof UsageRefusalError) throw new StrictSandboxRefusalError(error.message);
         throw error;
       }

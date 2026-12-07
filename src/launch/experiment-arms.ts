@@ -37,6 +37,7 @@ function relayHosts(context: RunContext | undefined): Array<{
     context?.experimentKimi?.relay, context?.experimentOpencode?.relay, context?.experimentGemini?.relay,
     (context as CopilotRunContext | undefined)?.experimentCopilot?.relay, context?.experimentPi?.relay,
     context?.experimentGoose?.relay, context?.experimentQwen?.relay, context?.experimentCline?.relay,
+    context?.experimentAgy?.relay,
   ].filter((relay): relay is NonNullable<typeof relay> => relay !== undefined);
 }
 
@@ -63,6 +64,8 @@ export function recordExperimentInterruption(context: RunContext | undefined): v
   if (goose) failInterrupted(goose);
   const qwen = context?.experimentQwen;
   if (qwen) failInterrupted(qwen);
+  const agy = context?.experimentAgy;
+  if (agy) failInterrupted(agy);
 }
 
 /** The pre-spawn chain: the feature floor, then every host's prepare. */
@@ -86,6 +89,7 @@ export async function prepareExperimentRuns(
   await (context as CopilotRunContext).experimentCopilot?.prepare(); await context.experimentPi?.prepare(); await context.experimentGoose?.prepare();
   await context.experimentQwen?.prepare();
   await context.experimentCline?.prepare();
+  await context.experimentAgy?.prepare();
 }
 
 /** An experiment's capture must stay inside the bound the capture layer kept. */
@@ -115,6 +119,7 @@ export async function completeExperimentRuns(context: RunContext, raw: RunResult
   await context.experimentPi?.complete({ timedOut: raw.timedOut === true }); await context.experimentGoose?.complete({ timedOut: raw.timedOut === true });
   await context.experimentQwen?.complete({ timedOut: raw.timedOut === true });
   await context.experimentCline?.complete({ timedOut: raw.timedOut === true });
+  await context.experimentAgy?.complete({ timedOut: raw.timedOut === true });
 }
 
 /** The empty-answer rule (result-empty.ts) fails a run its relay verified.
@@ -153,6 +158,7 @@ export function armExperimentFailure(
   if (context?.experimentGoose) retain(context.experimentGoose.capturedOutput);
   if (context?.experimentQwen) retain(context.experimentQwen.capturedOutput);
   if (context?.experimentCline) retain(context.experimentCline.capturedOutput);
+  if (context?.experimentAgy) retain(context.experimentAgy.capturedOutput);
   const owner = context?.experimentBridge ?? (context?.experimentCodex?.startedRecordingPath
     ? context.experimentCodex.relay : relayHosts(context)[0]);
   owner?.fail(experimentFailure(error instanceof CapturedRunFailure ? error.cause : error));
@@ -164,6 +170,12 @@ export function armExperimentFailure(
   }
   if (request.experimentMcp && context?.experimentPi) {
     const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentPi.capturedOutput, stderr: "", exitCode: 1, success: false };
+    arms.processed = adapter.processRunResult(source, receiptRequest, context);
+  }
+  if (request.experimentMcp && context?.experimentAgy) {
+    // The native stream becomes the reply and the usage, as on a run that
+    // verified: a failed verification must not print raw events or lose tokens.
+    const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentAgy.capturedOutput, stderr: "", exitCode: 1, success: false };
     arms.processed = adapter.processRunResult(source, receiptRequest, context);
   }
   if (request.experimentMcp && context?.experimentGoose) {

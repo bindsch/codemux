@@ -13,6 +13,20 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+### Added
+
+- `--experiment-mcp` on Antigravity (`agy` 1.5.25 or later), for `run` and `check`. The spec must carry `accept_harness_schema: ["agy-tool-summary"]` and `accept_harness_prefix: ["agy-error-header"]`. Codemux marks every experiment tool eager in the private MCP configuration, so its definition is in the model request, and verifies the declared tools, each call's arguments, and each delivered result against Antigravity's own conversation database, which it copies beside the recording. Every experiment run starts as a planted custom agent with an empty tool list, so the model request declares the experiment tools and only three of Antigravity's own (`list_resources`, `read_resource`, `manage_task`); a call to any of those fails the run. Run live on Linux with `Gemini 4 Neon (High)`; see [experiment MCP](https://github.com/bindsch/codemux/blob/main/docs/experiment-mcp.md#antigravity-agy). `codemux doctor` reports an older Antigravity as below the experiment floor (`FEATURE-FLOOR`), as it does for every harness with such a floor.
+- A parity release gate. `make release-gate` now ends with `make parity-gate`, which fails while any harness lacks a feature codemux offers, unless the owner approved that gap by name in `PARITY-APPROVALS.json`. A documented limitation no longer passes.
+
+### Changed
+
+- Antigravity's audited ceiling is 1.5.25, from live runs on Linux on 2026-12-07. That version reports that `--mode plan` has no effect in print mode; read-only then rests on print mode's automatic denial of every tool that needs approval and on the read-only sandbox.
+
+### Fixed
+
+- On Linux, a harness that codemux starts through an `env` wrapper (every Antigravity run, and other private-home launches) and that is installed outside the system directories and the home directory did not exist inside the sandbox: `env: '<path>': No such file or directory`. Codemux now grants that one executable read-only at every trust level, with scode 0.6.7 or newer.
+- For Antigravity, the experiment relay answers the MCP `server/discover` request itself. Antigravity 1.5.25 sends it first, the experiment server answered "Method not found", and the relay failed the run with `server_error`.
+
 ## [2.2.0] - 2026-12-06
 
 ### Added

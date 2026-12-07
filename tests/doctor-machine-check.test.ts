@@ -187,7 +187,7 @@ describe("doctor harness rows", () => {
         scode: fakeScodeHelp(),
         usagemux: fakeUsagemux(),
         claude: `if [ "$1" = "--version" ]; then printf '2.1.300 (Claude Code)\\n'; exit 0; fi`,
-        agy: `if [ "$1" = "--version" ]; then printf '1.4.12\\n'; exit 0; fi`,
+        agy: `if [ "$1" = "--version" ]; then printf '1.5.25\\n'; exit 0; fi`,
       },
       "0.3.4"
     );

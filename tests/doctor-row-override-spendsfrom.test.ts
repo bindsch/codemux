@@ -109,7 +109,7 @@ describe("a complete provider override replaces the native login", () => {
     const home = fixtureHome({}, homes);
     const { row } = await rowFor(
       "agy",
-      { agy: `if [ "$1" = "--version" ]; then printf '1.4.12\\n'; exit 0; fi; exit 0` },
+      { agy: `if [ "$1" = "--version" ]; then printf '1.5.25\\n'; exit 0; fi; exit 0` },
       home,
       {
         CODEMUX_AGY_PROVIDER_BASE_URL: "https://provider.example/v1",

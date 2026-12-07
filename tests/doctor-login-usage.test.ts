@@ -157,7 +157,7 @@ describe("doctor login rows over fixture stores", () => {
       const script = (reading: string): string =>
         `if [ "$1" = "--version" ]; then printf '${reading}\\n'; exit 0; fi`;
       const binaryByAgent: Record<string, Record<string, string>> = {
-        agy: { agy: script("1.4.12") },
+        agy: { agy: script("1.5.25") },
         claude: { claude: script("2.1.300 (Claude Code)") },
         zai: { claude: script("2.1.300 (Claude Code)") },
         codex: { codex: script("codex-cli 0.166.0") },
@@ -366,7 +366,7 @@ describe("doctor usage rows over a fake usagemux", () => {
     const fake = createFakeBinaryEnv(
       greenBase({
         claude: claudeGreen,
-        agy: `if [ "$1" = "--version" ]; then printf '1.4.12\\n'; exit 0; fi`,
+        agy: `if [ "$1" = "--version" ]; then printf '1.5.25\\n'; exit 0; fi`,
         codex: `if [ "$1" = "--version" ]; then printf 'codex-cli 0.166.0\\n'; exit 0; fi`,
       })
     );
