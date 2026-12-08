@@ -36,6 +36,15 @@ export function verifyOpencodeExperimentEvidence(source: EvidenceSource, records
   }
   const dispatched = new Set<string>(), delivered = new Set<string>(), turns = new Set<string>();
   const acceptedIds = new Set<string>(), modelIds = new Set<string>();
+  // A failed attempt (non-2xx) retires its turn. OpenCode 1.19.5 retries a
+  // provider error such as HTTP 429 as a new model turn with a new request ID;
+  // an authentication refresh resends the same ID, which reopens the turn.
+  const failedIds = new Set<string>();
+  // The last main (non-title) turn: a native call must follow its success,
+  // and the run must end with it accepted, so an exhausted retry still fails.
+  let lastMain: string | undefined;
+  // Failed main attempts not yet followed by a successful main attempt.
+  let awaitingRetry: string[] = [];
   const auxiliaryIds = new Set<string>();
   const servedModels = new Map<string, string | null>();
   const requests = new Map<string, { deliveries: string[]; t: number }>();
@@ -62,8 +71,10 @@ export function verifyOpencodeExperimentEvidence(source: EvidenceSource, records
     switch (record.kind) {
       case "model_turn":
         sessionMatches(fields.session_id);
-        if (typeof fields.request_id !== "string" || turns.has(fields.request_id) || acceptedIds.has(fields.request_id)) throw new ExperimentFailure(Code.Protocol, "OpenCode repeated a model turn");
+        if (typeof fields.request_id !== "string" || turns.has(fields.request_id) || acceptedIds.has(fields.request_id) ||
+            failedIds.has(fields.request_id)) throw new ExperimentFailure(Code.Protocol, "OpenCode repeated a model turn");
         turns.add(fields.request_id);
+        if (fields.agent !== "title") lastMain = fields.request_id;
         // The native chat.headers hook supplies agent.name for title requests
         // too. Never infer an auxiliary turn from a missing tools field.
         if (fields.agent === "title") auxiliaryIds.add(fields.request_id);
@@ -77,10 +88,12 @@ export function verifyOpencodeExperimentEvidence(source: EvidenceSource, records
       case "tool_call":
         sessionMatches(fields.session_id);
         matchCall(fields.call_id, fields.name, fields.input);
+        if (lastMain === undefined || !acceptedIds.has(lastMain)) throw new ExperimentFailure(Code.HarnessLogMissing, "OpenCode experiment lacks complete native calls, provider delivery, or terminal evidence: a call followed a failed model turn");
         if (dispatched.has(fields.call_id)) throw new ExperimentFailure(Code.CallIdUnresolved, "OpenCode repeated a native call ID");
         dispatched.add(fields.call_id);
         break;
       case "provider_request": {
+        if (failedIds.delete(fields.request_id)) turns.add(fields.request_id);
         if (!turns.has(fields.request_id) || requests.has(fields.request_id)) throw new ExperimentFailure(Code.Protocol, "OpenCode provider request has no unique model turn");
         const auxiliary = auxiliaryIds.has(fields.request_id);
         const ids = verifyOpencodeProviderPayload(source.spec.name, auxiliary ? [] : source.toolDefinitions,
@@ -96,10 +109,20 @@ export function verifyOpencodeExperimentEvidence(source: EvidenceSource, records
         if (!request || !Number.isInteger(fields.status) || fields.status < 0 || fields.status > 599) {
           throw new ExperimentFailure(Code.HarnessLogMissing, "OpenCode provider did not accept the recorded request");
         }
-        // Authentication refresh and transport retries reuse the native turn.
-        // Only a successful attempt proves delivery; an exhausted turn remains
-        // pending and fails the final completeness check.
-        if (fields.status < 200 || fields.status >= 300) { requests.delete(fields.request_id); break; }
+        // Only a successful attempt proves delivery. A failed attempt retires
+        // the turn (see failedIds); a retry under the same ID reopens it, one
+        // under a new ID is a new turn. An exhausted retry leaves the last main
+        // turn unaccepted or its calls undelivered, which the final check fails.
+        if (fields.status < 200 || fields.status >= 300) {
+          const auxiliary = auxiliaryIds.has(fields.request_id);
+          source.record("provider_attempt_failed", { request_id: fields.request_id, status: fields.status, auxiliary, t: record.t });
+          if (!auxiliary) awaitingRetry.push(fields.request_id);
+          requests.delete(fields.request_id); turns.delete(fields.request_id); failedIds.add(fields.request_id); break;
+        }
+        if (!auxiliaryIds.has(fields.request_id)) {
+          for (const id of awaitingRetry) source.record("provider_attempt_retried", { request_id: id, retry_request_id: fields.request_id, t: record.t });
+          awaitingRetry = [];
+        }
         requests.delete(fields.request_id); turns.delete(fields.request_id); acceptedIds.add(fields.request_id);
         if (!auxiliaryIds.has(fields.request_id)) accepted++;
         for (const id of request.deliveries) {
@@ -159,7 +182,7 @@ export function verifyOpencodeExperimentEvidence(source: EvidenceSource, records
   // A title turn is best-effort in OpenCode: a failed or unanswered title
   // request carries no tool evidence, so only main turns must complete.
   const pending = (ids: Iterable<string>) => [...ids].some((id) => !auxiliaryIds.has(id));
-  if (!terminal || !accepted || pending(turns) || pending(requests.keys()) || calls.size !== delivered.size ||
+  if (!terminal || !accepted || lastMain === undefined || !acceptedIds.has(lastMain) || pending(turns) || pending(requests.keys()) || calls.size !== delivered.size ||
       calls.size !== dispatched.size || calls.size !== declared.size) {
     throw new ExperimentFailure(Code.HarnessLogMissing, "OpenCode experiment lacks complete native calls, provider delivery, or terminal evidence");
   }

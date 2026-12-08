@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OpencodeExperimentRun, opencodeExperimentFailureResult, type OpencodeExperimentRelay } from "../src/opencode-experiment-run.js";
+import { OpencodeExperimentRun, opencodeExperimentFailureResult, verifyOpencodeExperimentEvidence, type OpencodeExperimentRelay } from "../src/opencode-experiment-run.js";
 import { installOpencodeExperimentObserver, opencodeExperimentPluginSource, OPENCODE_EVIDENCE_HEADER } from "../src/opencode-experiment-plugin.js";
 import { experimentFailure } from "../src/experiment-records.js";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
@@ -221,4 +221,58 @@ describe("OpenCode experiment lifecycle", () => {
     await adapter.cleanupRun(context); expect(finalized).toBe(true);
     expect(() => adapter.prepareRun({ ...request, experimentMcp: join(h.home, "missing") })).toThrow();
   }));
+});
+
+// Regression (case study 2026-12-07): OpenCode 1.19.5 retries a provider 429 as
+// a new model turn with a new request ID. The failed attempt must not stay
+// pending, but a turn that never succeeds must still fail the run.
+describe("OpenCode provider error retried as a new model turn", () => {
+  const session = "ses_0123456789abcdef";
+  const turn = (id: string, t: number, agent?: string): JsonObject => ({ kind: "model_turn", fields: { request_id: id, session_id: session, ...(agent ? { agent } : {}) }, t });
+  const request = (id: string, t: number, withResult = true): JsonObject => {
+    const p = evidence()[withResult ? 5 : 1]!; return { kind: "provider_request", fields: { request_id: id, payload: p.fields.payload }, t };
+  };
+  const response = (id: string, status: number, t: number): JsonObject => ({ kind: "provider_response", fields: { request_id: id, status }, t });
+  const call = evidence()[3]!;
+  // title turn "t" runs beside the main turns, as in the recorded failure
+  const title: JsonObject = { kind: "provider_request", fields: { request_id: "t", payload: { tools: [], messages: [{ role: "user", content: "title" }] } }, t: 0.6 };
+  const head = (): JsonObject[] => [turn("t", 0.5, "title"), title, turn("1", 1), request("1", 2, false), response("1", 200, 3), response("t", 200, 3.1), call];
+  test("a 429 followed by a retry under a new ID succeeds", () => {
+    const s = source();
+    verifyOpencodeExperimentEvidence(s, [...head(), turn("2", 5), request("2", 6), response("2", 429, 6.1), turn("3", 7), request("3", 8), response("3", 200, 9)], stdout());
+    expect(s.records.filter((r) => r.kind === "tool_result_delivered")).toEqual([{ kind: "tool_result_delivered", fields: { call_id: "call-1", t: 8 } }]);
+    expect(s.records.filter((r) => r.kind.startsWith("provider_attempt"))).toEqual([
+      { kind: "provider_attempt_failed", fields: { request_id: "2", status: 429, auxiliary: false, t: 6.1 } },
+      { kind: "provider_attempt_retried", fields: { request_id: "2", retry_request_id: "3", t: 9 } }]);
+  });
+  test("a 429 before the first call is retried under a new ID", () => {
+    verifyOpencodeExperimentEvidence(source(), [turn("0", 0.1), request("0", 0.2, false), response("0", 429, 0.3), ...head(),
+      turn("2", 5), request("2", 6), response("2", 200, 7)], stdout());
+  });
+  test("a retry under the same ID reopens the failed turn", () => {
+    verifyOpencodeExperimentEvidence(source(), [...head(), turn("2", 5), request("2", 6), response("2", 429, 6.1), request("2", 6.5), response("2", 200, 7)], stdout());
+  });
+  test.each([["no retry", [response("2", 429, 6.1)]],
+    ["every retry fails", [response("2", 429, 6.1), turn("3", 7), request("3", 8), response("3", 429, 9)]],
+    ["same-ID retry fails", [response("2", 429, 6.1), request("2", 6.5), response("2", 503, 7)]],
+    ["same-ID retry unanswered", [response("2", 429, 6.1), request("2", 6.5)]]])("a turn that never succeeds still fails: %s", (_name, tail) => {
+    const s = source();
+    expect(() => verifyOpencodeExperimentEvidence(s, [...head(), turn("2", 5), request("2", 6), ...tail as JsonObject[]], stdout())).toThrow("lacks complete");
+    // every failed attempt is in the recording, and none is marked retried
+    expect(s.records.filter((r) => r.kind === "provider_attempt_failed").length).toBeGreaterThan(0);
+    expect(s.records.some((r) => r.kind === "provider_attempt_retried")).toBe(false);
+  });
+  test("a failed title attempt is recorded as auxiliary and needs no retry", () => {
+    const s = source(); const head2 = head(); head2.splice(5, 1, response("t", 429, 3.1));
+    verifyOpencodeExperimentEvidence(s, [...head2, turn("2", 5), request("2", 6), response("2", 200, 7)], stdout());
+    expect(s.records.filter((r) => r.kind.startsWith("provider_attempt"))).toEqual([
+      { kind: "provider_attempt_failed", fields: { request_id: "t", status: 429, auxiliary: true, t: 3.1 } }]);
+  });
+  test("a native call after a failed turn without a successful retry is refused", () => {
+    expect(() => verifyOpencodeExperimentEvidence(source(), [turn("1", 1), request("1", 2, false), response("1", 429, 3), call,
+      turn("2", 5), request("2", 6), response("2", 200, 7)], stdout())).toThrow("a call followed a failed model turn");
+  });
+  test("a failed request ID never returns as a new model turn", () => {
+    expect(() => verifyOpencodeExperimentEvidence(source(), [...head(), turn("2", 5), request("2", 6), response("2", 429, 6.1), turn("2", 7)], stdout())).toThrow("repeated a model turn");
+  });
 });

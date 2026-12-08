@@ -36,6 +36,11 @@ export const AGY_EVIDENCE_BOUNDARY = "agy-generation-record";
 export const AGY_EXPERIMENT_PREFIX = "agy-error-header";
 /** What agy puts before the text of a result the server marked isError. */
 export const AGY_ERROR_HEADER = "Encountered error in tool execution: ";
+/** agy's own argument check, before any request to the server: the stream
+ * error starts with the first text, the model's result with the second
+ * (live, 2026-12-08: "invalid arguments:\n- at '/quantity': got string, want integer"). */
+export const AGY_INVALID_ARGUMENTS = "invalid arguments:";
+export const AGY_VALIDATION_HEADER = "Encountered error in tool validation: ";
 const TOOL_SUMMARY = "toolSummary";
 /** agy's own tools that stay declared under an agent with `tools: []`:
  * the two MCP resource tools and the background-task manager. A call of
@@ -240,7 +245,7 @@ export interface AgyEvidenceRelay {
  * what the stream showed, is appended to `resources.found`. */
 export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: readonly AgyModelRequest[],
   stepOf: (call: ExperimentRelayCall) => number,
-  deniedBuiltins: ReadonlyMap<number, { name: string; error: string }> = new Map(),
+  deniedBuiltins: ReadonlyMap<number, { name: string; error: string; header?: string }> = new Map(),
   resources: { steps: ReadonlyMap<number, { name: string; parameters: unknown }>; found: AgyResourceRead[] } = { steps: new Map(), found: [] }): Array<{ call: ExperimentRelayCall; nativeId: string; output: string }> {
   const server = relay.spec.name;
   const definitions = relay.toolDefinitions ?? [];
@@ -357,11 +362,21 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
   // One call, one result: a second step answering the same call ID would
   // hide behind the first in every check below.
   if (stepOfCallId.size !== results.size) throw new ExperimentFailure(Code.Protocol, "agy recorded two results for one tool call ID");
+  /** Experiment calls agy refused itself; they have no relay call. */
+  let refusedExperimentCalls = 0;
   for (const call of calls.values()) {
-    if (call.name.startsWith("mcp_")) continue;
     const step = stepOfCallId.get(call.id);
     const denied = step === undefined ? undefined : deniedBuiltins.get(step);
     const result = step === undefined ? undefined : results.get(step);
+    if (call.name.startsWith("mcp_")) {
+      if (!denied) continue;
+      // The model must have received agy's validation error itself.
+      if (denied.name !== call.name || !result?.isError || result.prompt !== `${denied.header ?? AGY_ERROR_HEADER}${denied.error}`) {
+        throw new ExperimentFailure(Code.Protocol, `agy's record of the refused experiment call at step ${step} differs from its stream`);
+      }
+      refusedExperimentCalls++;
+      continue;
+    }
     if (step !== undefined && result && resources.steps.has(step)) {
       // A resource read: one of the two resource tools, of this server.
       const input = parseJson(call.arguments, `arguments of ${call.id}`) as JsonObject | null;
@@ -379,7 +394,7 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
     }
     // The model must have received the refusal itself: an error result
     // whose text is the stream's refusal message, not some tool output.
-    if (!denied || denied.name !== call.name || !result?.isError || result.prompt !== `${AGY_ERROR_HEADER}${denied.error}`) {
+    if (!denied || denied.name !== call.name || !result?.isError || result.prompt !== `${denied.header ?? AGY_ERROR_HEADER}${denied.error}`) {
       throw new ExperimentFailure(Code.UnknownTool, `agy recorded a call of the built-in tool ${call.name} that its stream did not show refused by rule`);
     }
   }
@@ -397,8 +412,8 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
       throw new ExperimentFailure(Code.UnknownTool, `agy stream step ${step} names no tool, and no recorded resource read explains it`);
     }
   }
-  if (nativeExperimentCalls.length !== relay.calls.length) {
-    throw new ExperimentFailure(Code.Protocol, `agy recorded ${nativeExperimentCalls.length} MCP tool calls; the relay served ${relay.calls.length}`);
+  if (nativeExperimentCalls.length - refusedExperimentCalls !== relay.calls.length) {
+    throw new ExperimentFailure(Code.Protocol, `agy recorded ${nativeExperimentCalls.length - refusedExperimentCalls} MCP tool calls; the relay served ${relay.calls.length}`);
   }
   return verified;
 }

@@ -341,6 +341,32 @@ describe("agy experiment run", () => {
     expect(records.filter((record) => record.kind === "model_tool_result")).toHaveLength(1);
   });
 
+  test("an experiment call agy's schema check refuses is the model's error, if the record shows the model got that error", async () => {
+    const error = "invalid arguments:\n- at '/quantity': got string, want integer";
+    const arrange = async (recorded: string, isError = true) => {
+      const state = setup("invalid-args");
+      await state.run.prepare();
+      state.init();
+      state.step(2, "ACTIVE", "mcp_lab_bash", { command: "marker" });
+      await state.dispatch("bash", { command: "marker" }, "t:2");
+      state.step(2, "DONE", "mcp_lab_bash", { command: "marker" }, { output: "MARK" });
+      state.step(4, "ERROR", "mcp_lab_bash", { command: 5 }, { error: { type: "TOOL_ERROR", message: error } });
+      state.database([nativeCall(2, { command: "marker", toolSummary: "x" }, "MARK"), nativeCall(4, { command: 5, toolSummary: "x" }, recorded, isError)]);
+      state.result();
+      state.run.finish({ timedOut: false });
+      return state;
+    };
+    const good = await arrange(`Encountered error in tool validation: ${error}`);
+    await good.run.complete({ timedOut: false });
+    expect(good.relay.failureError).toBeNull();
+    expect(good.records.filter((record) => record.kind === "model_tool_error").map((record) => record.fields))
+      .toEqual([{ call_id: `${CONVERSATION}:4`, name: "mcp_lab_bash", input: { command: 5 }, harness_output: error }]);
+    expect(good.records.filter((record) => record.kind === "model_tool_result")).toHaveLength(1);
+    for (const state of [await arrange("MARK", false), await arrange(`Encountered error in tool execution: ${error}`), await arrange(`Encountered error in tool validation: other`)]) {
+      expect(await failed(state.run.complete({ timedOut: false }))).toBe("protocol");
+    }
+  });
+
   test("a refusal reported under its own step type, without a tool name, is still the model's error", async () => {
     const { run, records, init, result, database, relay } = setup("typed-denial");
     const refusal = 'permission check failed for unsandboxed "x": Permission denied for unsandboxed(x). Matches user-configured deny rule.';

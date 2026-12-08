@@ -42,7 +42,7 @@ import { summarizeAgyStream } from "./agy-stream.js";
 import { AGY_DENIED_ACTIONS, MAX_AGY_SETTINGS_BYTES } from "./adapters/agy-settings.js";
 import { readFileBytesBounded, readUtf8FileBounded } from "./file-io.js";
 import type { JsonObject } from "./experiment-server.js";
-import { AGY_ERROR_HEADER, AGY_EVIDENCE_BOUNDARY, AGY_EXPERIMENT_PREFIX, AGY_EXPERIMENT_SCHEMA, AGY_RESOURCE_TOOLS, agyExperimentToolName,
+import { AGY_ERROR_HEADER, AGY_EVIDENCE_BOUNDARY, AGY_INVALID_ARGUMENTS, AGY_VALIDATION_HEADER, AGY_EXPERIMENT_PREFIX, AGY_EXPERIMENT_SCHEMA, AGY_RESOURCE_TOOLS, agyExperimentToolName,
   type AgyResourceRead, assertAgyExperimentResult,
   readAgyModelRequests, verifyAgyExperimentEvidence } from "./agy-experiment-evidence.js";
 
@@ -354,7 +354,7 @@ export class AgyExperimentRun implements StdoutSink {
     if (!this.evidencePath) throw new ExperimentFailure(Code.HarnessLogMissing, "agy wrote no conversation database for this run");
     const experimentSteps = new Set(this.stepOfCall.values());
     const experimentPrefix = agyExperimentToolName(this.relay.spec.name, "");
-    const deniedBuiltins = new Map<number, { name: string; error: string }>();
+    const deniedBuiltins = new Map<number, { name: string; error: string; header?: string }>();
     // Steps the database must show to be a resource read of the experiment
     // server: the stream names them `list_resources`/`read_resource`, or
     // does not name them at all.
@@ -363,10 +363,18 @@ export class AgyExperimentRun implements StdoutSink {
     for (const step of this.steps.values()) {
       if (experimentSteps.has(step.index)) continue;
       if (step.name === "" || AGY_RESOURCE_TOOLS.has(step.name)) { resourceSteps.set(step.index, { name: step.name, parameters: step.parameters }); continue; }
+      if (step.name.startsWith(experimentPrefix) && step.state === "ERROR" && !step.ran && step.error?.startsWith(AGY_INVALID_ARGUMENTS)) {
+        // agy's own schema check refused the model's arguments before any
+        // request: the model got agy's validation error, as on Kimi. The
+        // database must show exactly that (verifyAgyExperimentEvidence).
+        this.relay.record("model_tool_error", { call_id: `${step.conversation}:${step.index}`, name: step.name,
+          input: step.parameters, harness_output: step.error });
+        deniedBuiltins.set(step.index, { name: step.name, error: step.error, header: AGY_VALIDATION_HEADER });
+        continue;
+      }
       if (step.name.startsWith(experimentPrefix)) {
-        // An experiment tool step with no relay request: agy refused the
-        // call itself, or could not reach the relay. Either way the server
-        // was not asked, and the two cannot be told apart from the stream.
+        // Any other experiment tool step with no relay request (a transport
+        // failure, a step that claims it ran): the server was not asked.
         throw new ExperimentFailure(Code.Protocol, `agy reports experiment step ${step.index} (${step.name}, ${step.state}${step.error ? `: ${step.error}` : ""}), which never reached the relay`);
       }
       // A built-in: the planted deny rule's refusal is the model's error;
