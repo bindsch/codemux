@@ -43,7 +43,7 @@ import { AGY_DENIED_ACTIONS, MAX_AGY_SETTINGS_BYTES } from "./adapters/agy-setti
 import { readFileBytesBounded, readUtf8FileBounded } from "./file-io.js";
 import type { JsonObject } from "./experiment-server.js";
 import { AGY_ERROR_HEADER, AGY_EVIDENCE_BOUNDARY, AGY_INVALID_ARGUMENTS, AGY_VALIDATION_HEADER, AGY_EXPERIMENT_PREFIX, AGY_EXPERIMENT_SCHEMA, AGY_RESOURCE_TOOLS, agyExperimentToolName,
-  type AgyResourceRead, assertAgyExperimentResult,
+  type AgyRefusedStep, type AgyResourceRead, assertAgyExperimentResult,
   readAgyModelRequests, verifyAgyExperimentEvidence } from "./agy-experiment-evidence.js";
 
 export type AgyExperimentRelay = Pick<ExperimentHttpRelay, "token" | "url" | "spec" | "recordingPath" | "calls" | "toolDefinitions" |
@@ -354,7 +354,9 @@ export class AgyExperimentRun implements StdoutSink {
     if (!this.evidencePath) throw new ExperimentFailure(Code.HarnessLogMissing, "agy wrote no conversation database for this run");
     const experimentSteps = new Set(this.stepOfCall.values());
     const experimentPrefix = agyExperimentToolName(this.relay.spec.name, "");
-    const deniedBuiltins = new Map<number, { name: string; error: string; header?: string }>();
+    // Steps agy refused itself: built-ins under the planted deny rule, and
+    // experiment calls its schema check rejected (`header`, `parameters`).
+    const deniedBuiltins = new Map<number, AgyRefusedStep>();
     // Steps the database must show to be a resource read of the experiment
     // server: the stream names them `list_resources`/`read_resource`, or
     // does not name them at all.
@@ -369,7 +371,8 @@ export class AgyExperimentRun implements StdoutSink {
         // database must show exactly that (verifyAgyExperimentEvidence).
         this.relay.record("model_tool_error", { call_id: `${step.conversation}:${step.index}`, name: step.name,
           input: step.parameters, harness_output: step.error });
-        deniedBuiltins.set(step.index, { name: step.name, error: step.error, header: AGY_VALIDATION_HEADER });
+        deniedBuiltins.set(step.index, { name: step.name, error: step.error, header: AGY_VALIDATION_HEADER,
+          ...(step.stated ? { parameters: step.parameters } : {}) });
         continue;
       }
       if (step.name.startsWith(experimentPrefix)) {
@@ -388,7 +391,7 @@ export class AgyExperimentRun implements StdoutSink {
       throw new ExperimentFailure(Code.UnknownTool, `agy ran or left unfinished the tool ${step.name} (step ${step.index}), which is outside the experiment`);
     }
     const verified = verifyAgyExperimentEvidence(this.relay, readAgyModelRequests(this.evidencePath),
-      (call) => this.stepOfCall.get(call) ?? -1, deniedBuiltins, { steps: resourceSteps, found: resources });
+      (call) => this.stepOfCall.get(call) ?? -1, deniedBuiltins, { steps: resourceSteps, found: resources }, agyDisplayParameters);
     // agy's two MCP resource tools stay declared; a read of the experiment
     // server's (empty) resources is the harness's own tool, recorded and
     // kept out of the experiment-call counts, as Codex's resource trio is.

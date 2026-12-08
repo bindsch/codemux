@@ -343,7 +343,7 @@ describe("agy experiment run", () => {
 
   test("an experiment call agy's schema check refuses is the model's error, if the record shows the model got that error", async () => {
     const error = "invalid arguments:\n- at '/quantity': got string, want integer";
-    const arrange = async (recorded: string, isError = true) => {
+    const arrange = async (recorded: string, isError = true, recordedCommand: unknown = 5) => {
       const state = setup("invalid-args");
       await state.run.prepare();
       state.init();
@@ -351,7 +351,7 @@ describe("agy experiment run", () => {
       await state.dispatch("bash", { command: "marker" }, "t:2");
       state.step(2, "DONE", "mcp_lab_bash", { command: "marker" }, { output: "MARK" });
       state.step(4, "ERROR", "mcp_lab_bash", { command: 5 }, { error: { type: "TOOL_ERROR", message: error } });
-      state.database([nativeCall(2, { command: "marker", toolSummary: "x" }, "MARK"), nativeCall(4, { command: 5, toolSummary: "x" }, recorded, isError)]);
+      state.database([nativeCall(2, { command: "marker", toolSummary: "x" }, "MARK"), nativeCall(4, { command: recordedCommand, toolSummary: "x" }, recorded, isError)]);
       state.result();
       state.run.finish({ timedOut: false });
       return state;
@@ -362,6 +362,20 @@ describe("agy experiment run", () => {
     expect(good.records.filter((record) => record.kind === "model_tool_error").map((record) => record.fields))
       .toEqual([{ call_id: `${CONVERSATION}:4`, name: "mcp_lab_bash", input: { command: 5 }, harness_output: error }]);
     expect(good.records.filter((record) => record.kind === "model_tool_result")).toHaveLength(1);
+    // A refusal whose frame states no parameters is not compared on them.
+    const unstated = setup("invalid-args-unstated");
+    await unstated.run.prepare();
+    unstated.init();
+    unstated.step(4, "ERROR", "mcp_lab_bash", undefined, { error: { type: "TOOL_ERROR", message: error } });
+    // The rejected arguments need not be an object, or JSON at all.
+    unstated.database([{ ...nativeCall(4, {}, `Encountered error in tool validation: ${error}`, true), arguments: "[not json" }]);
+    unstated.result();
+    unstated.run.finish({ timedOut: false });
+    await unstated.run.complete({ timedOut: false });
+    expect(unstated.relay.failureError).toBeNull();
+    // The recorded arguments must be the ones the stream showed.
+    const other = await arrange(`Encountered error in tool validation: ${error}`, true, "different");
+    expect(await failed(other.run.complete({ timedOut: false }))).toBe("protocol");
     for (const state of [await arrange("MARK", false), await arrange(`Encountered error in tool execution: ${error}`), await arrange(`Encountered error in tool validation: other`)]) {
       expect(await failed(state.run.complete({ timedOut: false }))).toBe("protocol");
     }

@@ -82,7 +82,8 @@ export interface ExperimentRecordFields {
   /** OpenCode: a provider attempt that returned a non-2xx status. */
   provider_attempt_failed: { request_id: string; status: number; auxiliary: boolean; t: number };
   /** OpenCode: a later successful main attempt after failed ones; a run with
-   * a failed attempt and no such record was never retried. */
+   * a failed main attempt and no such record was never retried (a failed
+   * title attempt gets none). */
   provider_attempt_retried: { request_id: string; retry_request_id: string; t: number };
 }
 export type ExperimentRecord = <K extends keyof ExperimentRecordFields & string>(kind: K, fields: ExperimentRecordFields[K]) => void;

@@ -50,6 +50,11 @@ export const AGY_RESIDUAL_TOOLS: ReadonlySet<string> = new Set(["list_resources"
 /** The two of them that only read an MCP server's resources. A call that
  * names the experiment server is allowed (the relay serves no resources). */
 export const AGY_RESOURCE_TOOLS: ReadonlySet<string> = new Set(["list_resources", "read_resource"]);
+/** A step agy refused itself. `header` is what precedes `error` in the
+ * model's result (the execution header when absent). `parameters`, set
+ * for an experiment call agy's schema check rejected, are the arguments
+ * the stream displayed for it. */
+export interface AgyRefusedStep { name: string; error: string; header?: string; parameters?: unknown }
 export interface AgyResourceRead { step: number; nativeId: string; name: string; input: unknown; output: string }
 const SOURCE_TOOL_RESULT = 4;
 const MAX_ROWS = 100_000;
@@ -235,18 +240,23 @@ export interface AgyEvidenceRelay {
  * experiment tools equal the inventory, and each relay call's arguments
  * and result are the ones the model request carries. Returns the calls in
  * relay order with the native tool call ID that carried each.
- * `deniedBuiltins` maps each built-in step the stream showed refused by
- * the planted deny rule to its tool name and refusal message; every
- * built-in call in the record must be one of those, by step and by name,
- * and its recorded result must be that refusal as an error.
+ * `deniedBuiltins` maps each step the stream showed refused by agy
+ * itself to its tool name and refusal message: a built-in under the
+ * planted deny rule, or an experiment call agy's schema check rejected
+ * (AgyRefusedStep). Every built-in call in the record that is not a
+ * resource read must be one of those, by step and by name, and its
+ * recorded result must be that refusal as an error; a refused experiment
+ * call must match in the same way, and in its arguments (`display` puts
+ * the recorded arguments into the stream's display form).
  * `resources.steps` are stream steps that must be resource reads of the
  * experiment server, with the name and parameters the stream gave them
  * (both may be empty); each one found in the record, and agreeing with
  * what the stream showed, is appended to `resources.found`. */
 export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: readonly AgyModelRequest[],
   stepOf: (call: ExperimentRelayCall) => number,
-  deniedBuiltins: ReadonlyMap<number, { name: string; error: string; header?: string }> = new Map(),
-  resources: { steps: ReadonlyMap<number, { name: string; parameters: unknown }>; found: AgyResourceRead[] } = { steps: new Map(), found: [] }): Array<{ call: ExperimentRelayCall; nativeId: string; output: string }> {
+  deniedBuiltins: ReadonlyMap<number, AgyRefusedStep> = new Map(),
+  resources: { steps: ReadonlyMap<number, { name: string; parameters: unknown }>; found: AgyResourceRead[] } = { steps: new Map(), found: [] },
+  display: (input: unknown) => unknown = (input) => input): Array<{ call: ExperimentRelayCall; nativeId: string; output: string }> {
   const server = relay.spec.name;
   const definitions = relay.toolDefinitions ?? [];
   const expected = new Map(definitions.map((definition) => [agyExperimentToolName(server, String(definition.name)), definition]));
@@ -373,6 +383,17 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
       // The model must have received agy's validation error itself.
       if (denied.name !== call.name || !result?.isError || result.prompt !== `${denied.header ?? AGY_ERROR_HEADER}${denied.error}`) {
         throw new ExperimentFailure(Code.Protocol, `agy's record of the refused experiment call at step ${step} differs from its stream`);
+      }
+      // And the arguments the stream showed are the recorded call's. Only
+      // when the stream stated them: a frame may state none, and the
+      // rejected arguments need not be an object or even valid JSON.
+      if (denied.parameters !== undefined) {
+        let sent: unknown;
+        try { sent = JSON.parse(call.arguments); } catch { sent = undefined; }
+        const { [TOOL_SUMMARY]: _summary, ...argumentsSent } = (sent && typeof sent === "object" && !Array.isArray(sent) ? sent : {}) as JsonObject;
+        if (!sent || typeof sent !== "object" || Array.isArray(sent) || !isDeepStrictEqual(display(argumentsSent), denied.parameters)) {
+          throw new ExperimentFailure(Code.Protocol, `agy's record of the refused experiment call at step ${step} has other arguments than its stream`);
+        }
       }
       refusedExperimentCalls++;
       continue;
