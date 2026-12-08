@@ -122,6 +122,34 @@ describe("agy conversation evidence", () => {
     expect(codeOf(() => verifyAgyExperimentEvidence(relay, requestsOf(declared(), [good]), stepOf, missing))).toBe("harness_log_missing");
   });
 
+  test("a call ID listed twice in a request, and one call ID answered at two steps", () => {
+    const { relay } = relayWith([call(0, "bash", { command: "marker" }, "MARK")]);
+    const good = native(0, "bash", { command: "marker", toolSummary: "x" }, "MARK");
+    const twice = parseAgyModelRequest(1, agyModelRequestBytes(declared(), [good]));
+    twice.calls.push({ ...twice.calls[0]! });
+    expect(codeOf(() => verifyAgyExperimentEvidence(relay, [twice], stepOf))).toBe("protocol");
+    const reused = parseAgyModelRequest(1, agyModelRequestBytes(declared(), [good]));
+    reused.results.push({ ...reused.results[0]!, stepIndex: 2 + 6, prompt: "second", position: 99 });
+    const denied = new Map([[8, { name: "bash", error: "x" }]]);
+    expect(codeOf(() => verifyAgyExperimentEvidence(relay, [reused], stepOf, denied))).toBe("protocol");
+  });
+
+  test("resource reads: found by step, of this server only, and every expected step present", () => {
+    const { relay } = relayWith([]);
+    const read = { id: "call_r", name: "list_resources", arguments: { ServerName: "lab" }, step: 4, result: "none" };
+    const found: Array<{ step: number; name: string; output: string }> = [];
+    const unnamed = () => new Map([[4, { name: "", parameters: {} }]]);
+    expect(verifyAgyExperimentEvidence(relay, requestsOf(declared(), [read]), stepOf, new Map(), { steps: unnamed(), found: found as never })).toEqual([]);
+    expect(found).toEqual([expect.objectContaining({ step: 4, nativeId: "call_r", name: "list_resources", output: "none", input: { ServerName: "lab" } })]);
+    const steps = unnamed();
+    for (const other of [{ ...read, arguments: { ServerName: "other" } }, { ...read, name: "manage_task" }, { ...read, name: "mcp_lab_bash" }]) {
+      expect(codeOf(() => verifyAgyExperimentEvidence(relay, requestsOf(declared(), [other]), stepOf, new Map(), { steps, found: [] }))).not.toBe("none");
+    }
+    expect(codeOf(() => verifyAgyExperimentEvidence(relay, requestsOf(declared(), []), stepOf, new Map(), { steps, found: [] }))).toBe("unknown_tool");
+    // Without the stream step, the same recorded call is unexplained.
+    expect(codeOf(() => verifyAgyExperimentEvidence(relay, requestsOf(declared(), [read]), stepOf))).toBe("unknown_tool");
+  });
+
   test("a singular protobuf field that occurs twice is refused", () => {
     const once = agyModelRequestBytes(declared(), []);
     expect(() => parseAgyModelRequest(1, once)).not.toThrow();

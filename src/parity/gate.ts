@@ -46,6 +46,12 @@ function isCalendarDay(text: string): boolean {
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
 }
 
+function isApproval(entry: unknown): entry is ParityApproval {
+  const approval = entry as Partial<ParityApproval> | null;
+  return Boolean(approval) && typeof approval!.agent === "string" && typeof approval!.feature === "string" &&
+    typeof approval!.approved === "string" && isCalendarDay(approval!.approved);
+}
+
 /** `merged`, when given, limits which approvals count (see below).
  * The release rule: every feature codemux offers is supported on every
  * harness, or the owner approved that one gap by name. A feature that no
@@ -57,13 +63,11 @@ export function parityGateVerdict(approvals: unknown, gaps: readonly ParityGap[]
   const list = (approvals as { approvals?: unknown } | null)?.approvals;
   if (!Array.isArray(list)) stale.push("PARITY-APPROVALS.json must hold an object with an approvals array");
   for (const entry of Array.isArray(list) ? list : []) {
-    const approval = entry as Partial<ParityApproval> | null;
-    if (!approval || typeof approval.agent !== "string" || typeof approval.feature !== "string" ||
-        typeof approval.approved !== "string" || !isCalendarDay(approval.approved)) {
+    if (!isApproval(entry)) {
       stale.push(`malformed approval: ${JSON.stringify(entry)}`);
       continue;
     }
-    const key = `${approval.agent} ${approval.feature}`;
+    const key = `${entry.agent} ${entry.feature}`;
     if (keys.has(key)) stale.push(`duplicate approval: ${key}`);
     keys.add(key);
   }
@@ -75,8 +79,8 @@ export function parityGateVerdict(approvals: unknown, gaps: readonly ParityGap[]
   // but an approval counts only once the owner merged it.
   if (merged !== undefined) {
     const mergedList = (merged as { approvals?: unknown } | null)?.approvals;
-    const mergedKeys = new Set((Array.isArray(mergedList) ? mergedList : [])
-      .map((entry) => `${String((entry as ParityApproval | null)?.agent)} ${String((entry as ParityApproval | null)?.feature)}`));
+    const mergedKeys = new Set((Array.isArray(mergedList) ? mergedList : []).filter(isApproval)
+      .map((entry) => `${entry.agent} ${entry.feature}`));
     for (const key of [...keys]) if (!mergedKeys.has(key)) keys.delete(key);
   }
   return {

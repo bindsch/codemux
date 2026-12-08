@@ -249,6 +249,19 @@ describe("agy experiment run", () => {
     ["an unknown frame", (s: ReturnType<typeof setup>) => { s.database([]); s.run.push(`${JSON.stringify({ event: "surprise" })}\n`); s.result(); }, "protocol"],
     ["a frame after the result", (s: ReturnType<typeof setup>) => { s.database([]); s.result();
       s.run.push(`${JSON.stringify({ event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 9, state: "DONE", step_type: "agent_response" } })}\n`); }, "protocol"],
+    ["a built-in that showed output and then a refusal", (s: ReturnType<typeof setup>) => {
+      const refusal = 'permission check failed for read_file "/x": Permission denied for read_file(/x). Matches user-configured deny rule.';
+      s.step(6, "ACTIVE", "read_file", { Path: "/x" }, { output: "secret contents" });
+      s.step(6, "ERROR", "read_file", { Path: "/x" }, { error: { message: refusal } });
+      s.database([{ id: "call_6", name: "read_file", arguments: {}, step: 6, result: `${AGY_ERROR_HEADER}${refusal}`, isError: true }]); s.result(); }, "unknown_tool"],
+    ["a step whose frames state different parameters", (s: ReturnType<typeof setup>) => {
+      s.step(4, "ACTIVE", "list_resources", { ServerName: "other" }); s.step(4, "DONE", "list_resources", {});
+      s.database([{ id: "call_4", name: "list_resources", arguments: { ServerName: "lab" }, step: 4, result: "none" }]); s.result(); }, "protocol"],
+    ["a built-in whose frame carried a null output before its refusal", (s: ReturnType<typeof setup>) => {
+      const refusal = 'permission check failed for read_file "/x": Permission denied for read_file(/x). Matches user-configured deny rule.';
+      s.step(6, "ACTIVE", "read_file", { Path: "/x" }, { output: null });
+      s.step(6, "ERROR", "read_file", { Path: "/x" }, { error: { message: refusal } });
+      s.database([{ id: "call_6", name: "read_file", arguments: {}, step: 6, result: `${AGY_ERROR_HEADER}${refusal}`, isError: true }]); s.result(); }, "unknown_tool"],
     ["a second init frame", (s: ReturnType<typeof setup>) => { s.init(); s.database([]); s.result(); }, "protocol"],
     ["a denied built-in step whose recorded call names another tool", (s: ReturnType<typeof setup>) => {
       s.step(6, "ERROR", "read_file", { Path: "/x" }, { error: { message: 'permission check failed for read_file "/x": Permission denied for read_file(/x). Matches user-configured deny rule.' } });
@@ -274,6 +287,7 @@ describe("agy experiment run", () => {
     ["unsandboxed", "ACTIVE", {}],
     ["subagent", "DONE", {}],
   ])("a built-in reported under its own step type %s (%s) fails the run", async (stepType, state, info) => {
+    // No tool name anywhere: the step type itself names the built-in.
     const { run, init, database } = setup("typed");
     await run.prepare();
     init();
@@ -300,6 +314,74 @@ describe("agy experiment run", () => {
     expect(agyDeniedByRule('permission check failed for search_web "x": Permission denied for read_file(x). Matches user-configured deny rule.')).toBe(false);
     expect(agyDeniedByRule('permission check failed for search_web "a: Permission denied for read_file(": Permission denied for search_web(a). Matches user-configured deny rule.')).toBe(false);
     expect(agyDeniedByRule(undefined)).toBe(false);
+  });
+
+  test("resource reads of the experiment server are recorded and allowed, named or unnamed in the stream", async () => {
+    const { run, records, init, result, step, dispatch, database, relay } = setup("resources");
+    await run.prepare();
+    init();
+    step(2, "ACTIVE", "mcp_lab_bash", { command: "marker" });
+    await dispatch("bash", { command: "marker" }, "t:2");
+    step(2, "DONE", "mcp_lab_bash", { command: "marker" }, { output: "MARK" });
+    // The live shapes of 2026-12-07: a named start and an unnamed finish,
+    // and a step whose only frame is unnamed.
+    step(4, "ACTIVE", "list_resources", { ServerName: "lab" });
+    run.push(`${JSON.stringify({ event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 4, state: "DONE", step_type: "unknown" } })}\n`);
+    run.push(`${JSON.stringify({ event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 6, state: "DONE", step_type: "unknown" } })}\n`);
+    database([nativeCall(2, { command: "marker", toolSummary: "x" }, "MARK"),
+      { id: "call_4", name: "list_resources", arguments: { ServerName: "lab" }, step: 4, result: "MCP server lab does not have any resources" },
+      { id: "call_6", name: "read_resource", arguments: { ServerName: "lab", Uri: "x://y" }, step: 6, result: "Encountered error in tool execution: no resources", isError: true }]);
+    result();
+    run.finish({ timedOut: false });
+    await run.complete({ timedOut: false });
+    expect(relay.failureError).toBeNull();
+    expect(records.filter((record) => record.kind === "harness_builtin_call").map((record) => [record.fields.call_id, record.fields.name, record.fields.harness_output]))
+      .toEqual([[`${CONVERSATION}:4`, "list_resources", "MCP server lab does not have any resources"],
+        [`${CONVERSATION}:6`, "read_resource", "Encountered error in tool execution: no resources"]]);
+    expect(records.filter((record) => record.kind === "model_tool_result")).toHaveLength(1);
+  });
+
+  test("a refusal reported under its own step type, without a tool name, is still the model's error", async () => {
+    const { run, records, init, result, database, relay } = setup("typed-denial");
+    const refusal = 'permission check failed for unsandboxed "x": Permission denied for unsandboxed(x). Matches user-configured deny rule.';
+    await run.prepare();
+    init();
+    run.push(`${JSON.stringify({ event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 6, state: "ERROR", step_type: "unsandboxed", tool_info: { error: { message: refusal } } } })}\n`);
+    database([{ id: "call_6", name: "unsandboxed", arguments: {}, step: 6, result: `${AGY_ERROR_HEADER}${refusal}`, isError: true }]);
+    result();
+    run.finish({ timedOut: false });
+    await run.complete({ timedOut: false });
+    expect(relay.failureError).toBeNull();
+    expect(records.filter((record) => record.kind === "model_tool_error").map((record) => record.fields.name)).toEqual(["unsandboxed"]);
+  });
+
+  test("a resource step the stream names or addresses differently from the database fails", async () => {
+    for (const [name, parameters] of [["list_resources", { ServerName: "other" }], ["read_resource", { ServerName: "lab" }],
+      ["list_resources", { ServerName: "lab", Uri: "x://other" }]] as const) {
+      const { run, init, result, step, database } = setup("disagree");
+      await run.prepare();
+      init();
+      step(4, "ACTIVE", name, parameters);
+      database([{ id: "call_4", name: "list_resources", arguments: { ServerName: "lab" }, step: 4, result: "none" }]);
+      result();
+      run.finish({ timedOut: false });
+      expect(await failed(run.complete({ timedOut: false }))).toBe("protocol");
+    }
+  });
+
+  test.each([
+    ["an unnamed step that is manage_task", { id: "call_6", name: "manage_task", arguments: {}, step: 6, result: "ok" }],
+    ["an unnamed step that reads another server's resources", { id: "call_6", name: "list_resources", arguments: { ServerName: "other" }, step: 6, result: "x" }],
+    ["an unnamed step the database does not hold", null],
+  ])("%s fails the run", async (_label, recorded) => {
+    const { run, init, result, database } = setup("unnamed");
+    await run.prepare();
+    init();
+    run.push(`${JSON.stringify({ event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 6, state: "DONE", step_type: "unknown" } })}\n`);
+    database(recorded ? [recorded] : []);
+    result();
+    run.finish({ timedOut: false });
+    expect(await failed(run.complete({ timedOut: false }))).toBe("unknown_tool");
   });
 
   test.each([

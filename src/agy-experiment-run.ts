@@ -16,7 +16,8 @@
  *   (`~/.gemini/config/agents/<name>/agent.md`, started with `--agent`)
  *   does: the model request then declares the experiment tools plus
  *   `list_resources`, `read_resource` and `manage_task`, and nothing else
- *   (live, 2026-12-07). The private settings still deny the built-in
+ *   (live, 2026-12-07). A resource read of the experiment server is
+ *   recorded as `harness_builtin_call` and allowed; models do call it. The private settings still deny the built-in
  *   actions and allow only `mcp(<server>/*)`. A denied attempt is the
  *   harness's own error to the model (`model_tool_error`); any other
  *   tool step outside the experiment fails the run.
@@ -41,7 +42,8 @@ import { summarizeAgyStream } from "./agy-stream.js";
 import { AGY_DENIED_ACTIONS, MAX_AGY_SETTINGS_BYTES } from "./adapters/agy-settings.js";
 import { readFileBytesBounded, readUtf8FileBounded } from "./file-io.js";
 import type { JsonObject } from "./experiment-server.js";
-import { AGY_ERROR_HEADER, AGY_EVIDENCE_BOUNDARY, AGY_EXPERIMENT_PREFIX, AGY_EXPERIMENT_SCHEMA, agyExperimentToolName, assertAgyExperimentResult,
+import { AGY_ERROR_HEADER, AGY_EVIDENCE_BOUNDARY, AGY_EXPERIMENT_PREFIX, AGY_EXPERIMENT_SCHEMA, AGY_RESOURCE_TOOLS, agyExperimentToolName,
+  type AgyResourceRead, assertAgyExperimentResult,
   readAgyModelRequests, verifyAgyExperimentEvidence } from "./agy-experiment-evidence.js";
 
 export type AgyExperimentRelay = Pick<ExperimentHttpRelay, "token" | "url" | "spec" | "recordingPath" | "calls" | "toolDefinitions" |
@@ -126,7 +128,10 @@ export function agyExperimentSettings(server: string): Record<string, unknown> {
   } };
 }
 
-interface NativeStep { conversation: string; index: number; name: string; parameters: unknown; state: string; error?: string }
+/** `ran` stays true once any frame of the step finished or carried output. */
+interface NativeStep { conversation: string; index: number; name: string; parameters: unknown; state: string; error?: string; ran: boolean;
+  /** Whether any frame stated the parameters (an empty call states none). */
+  stated: boolean }
 
 export class AgyExperimentRun implements StdoutSink {
   readonly relay: AgyExperimentRelay;
@@ -250,16 +255,30 @@ export class AgyExperimentRun implements StdoutSink {
     if (!this.steps.has(step.step_index) && this.steps.size >= MAX_NATIVE_STEPS) {
       throw new ExperimentFailure(Code.Protocol, "agy tool steps exceed their bound");
     }
-    const name = typeof step.tool_name === "string" ? step.tool_name
-      : typeof step.tool_info?.name === "string" ? step.tool_info.name : String(step.step_type);
+    // agy 1.5.25 reports some tool steps without a name: the finishing
+    // frame of `list_resources` has step_type "unknown" and no tool_name,
+    // and sometimes that is the step's only frame. An unnamed frame keeps
+    // the name an earlier frame gave; the database names the rest.
+    // A built-in reported under its own step type (`run_command`,
+    // `command`, `unsandboxed`) is named by that type.
+    const named = typeof step.tool_name === "string" ? step.tool_name
+      : typeof step.tool_info?.name === "string" ? step.tool_info.name
+        : step.step_type === "tool" || step.step_type === "unknown" ? "" : String(step.step_type);
     // Later frames of a step update its state; they never rename it. A
     // second tool under a claimed index would hide behind the first.
     const known = this.steps.get(step.step_index);
-    if (known && known.name !== name) {
-      throw new ExperimentFailure(Code.Protocol, `agy step ${step.step_index} changed from ${known.name} to ${name}`);
+    if (known && known.name && named && known.name !== named) {
+      throw new ExperimentFailure(Code.Protocol, `agy step ${step.step_index} changed from ${known.name} to ${named}`);
+    }
+    const name = named || known?.name || "";
+    // Frames of one step that state its parameters state the same ones.
+    const stated = step.tool_info?.parameters;
+    if (known?.stated && stated !== undefined && !isDeepStrictEqual(known.parameters, stated)) {
+      throw new ExperimentFailure(Code.Protocol, `agy step ${step.step_index} changed its parameters`);
     }
     this.steps.set(step.step_index, { conversation: step.conversation_id, index: step.step_index, name,
-      parameters: step.tool_info?.parameters ?? {}, state: step.state,
+      parameters: stated ?? known?.parameters ?? {}, stated: known?.stated === true || stated !== undefined, state: step.state,
+      ran: known?.ran === true || step.state === "DONE" || step.tool_info?.output !== undefined,
       error: typeof step.tool_info?.error?.message === "string" ? step.tool_info.error.message : undefined });
   }
 
@@ -336,8 +355,14 @@ export class AgyExperimentRun implements StdoutSink {
     const experimentSteps = new Set(this.stepOfCall.values());
     const experimentPrefix = agyExperimentToolName(this.relay.spec.name, "");
     const deniedBuiltins = new Map<number, { name: string; error: string }>();
+    // Steps the database must show to be a resource read of the experiment
+    // server: the stream names them `list_resources`/`read_resource`, or
+    // does not name them at all.
+    const resourceSteps = new Map<number, { name: string; parameters: unknown }>();
+    const resources: AgyResourceRead[] = [];
     for (const step of this.steps.values()) {
       if (experimentSteps.has(step.index)) continue;
+      if (step.name === "" || AGY_RESOURCE_TOOLS.has(step.name)) { resourceSteps.set(step.index, { name: step.name, parameters: step.parameters }); continue; }
       if (step.name.startsWith(experimentPrefix)) {
         // An experiment tool step with no relay request: agy refused the
         // call itself, or could not reach the relay. Either way the server
@@ -346,7 +371,7 @@ export class AgyExperimentRun implements StdoutSink {
       }
       // A built-in: the planted deny rule's refusal is the model's error;
       // anything that ran, or failed otherwise, is outside the experiment.
-      if (step.state === "ERROR" && agyDeniedByRule(step.error)) {
+      if (step.state === "ERROR" && !step.ran && agyDeniedByRule(step.error)) {
         this.relay.record("model_tool_error", { call_id: `${step.conversation}:${step.index}`, name: step.name,
           input: step.parameters, harness_output: step.error ?? "" });
         deniedBuiltins.set(step.index, { name: step.name, error: step.error ?? "" });
@@ -355,7 +380,20 @@ export class AgyExperimentRun implements StdoutSink {
       throw new ExperimentFailure(Code.UnknownTool, `agy ran or left unfinished the tool ${step.name} (step ${step.index}), which is outside the experiment`);
     }
     const verified = verifyAgyExperimentEvidence(this.relay, readAgyModelRequests(this.evidencePath),
-      (call) => this.stepOfCall.get(call) ?? -1, deniedBuiltins);
+      (call) => this.stepOfCall.get(call) ?? -1, deniedBuiltins, { steps: resourceSteps, found: resources });
+    // agy's two MCP resource tools stay declared; a read of the experiment
+    // server's (empty) resources is the harness's own tool, recorded and
+    // kept out of the experiment-call counts, as Codex's resource trio is.
+    for (const read of resources) {
+      // Whatever parameters the stream stated for the step are the
+      // recorded call's, in the stream's display form.
+      const shown = this.steps.get(read.step)!;
+      if (shown.stated && !isDeepStrictEqual(shown.parameters, agyDisplayParameters(read.input))) {
+        throw new ExperimentFailure(Code.Protocol, `agy's stream and its record disagree about the parameters of step ${read.step}`);
+      }
+      this.relay.record("harness_builtin_call", { call_id: `${this.conversation}:${read.step}`, name: read.name,
+        input: read.input, harness_output: read.output });
+    }
     const t = Date.now() / 1000;
     for (const { call, nativeId, output } of verified) {
       const isError = call.result!.isError === true;

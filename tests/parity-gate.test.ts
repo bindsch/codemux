@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parityGaps, parityGateVerdict, type ParityGap } from "../src/parity/gate.js";
 import { PARITY } from "../src/parity/index.js";
+import { parityGateMain } from "../scripts/check-parity-gate.js";
 
 const gaps: ParityGap[] = [
   { agent: "cursor", feature: "run.provider-override", reason: "r" },
@@ -51,14 +52,38 @@ test("on a pull request an approval counts only if the base branch has it; imple
   const verdict = parityGateVerdict({ approvals: [] }, [gaps[1]!], { approvals: [one] });
   expect(verdict.stale).toEqual([]);
   expect(verdict.blocking).toEqual([gaps[1]!]);
+  // A malformed base entry approves nothing either.
+  expect(parityGateVerdict({ approvals: [one] }, gaps, { approvals: [{ agent: one.agent, feature: one.feature }] }).blocking).toEqual(gaps);
+  expect(parityGateVerdict({ approvals: [one] }, gaps, { approvals: [{ ...one, approved: "2026-99-99" }] }).blocking).toEqual(gaps);
   // A base file that is not an object approves nothing.
   expect(parityGateVerdict({ approvals: [one] }, gaps, null).blocking).toEqual(gaps);
 });
 
-test("the gate script reads the base approvals CI names and survives a missing one", () => {
-  const run = (base: string) => Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "..", "scripts", "check-parity-gate.ts")],
-    { env: { ...process.env, PARITY_APPROVALS_BASE_FILE: base }, stdout: "pipe", stderr: "pipe" });
-  const missing = run(join(import.meta.dir, "no-such-approvals.json"));
-  expect(missing.stderr.toString()).toContain("cannot read the base approvals");
-  expect(missing.stdout.toString()).toContain("0 approval errors");
+test("the gate script: exit code, the per-feature lines, and a missing or unreadable file", () => {
+  const out: string[] = [], err: string[] = [];
+  const shipped = join(import.meta.dir, "..", "PARITY-APPROVALS.json");
+  // The expectation follows the shipped file: the owner may approve gaps in it.
+  const verdict = parityGateVerdict(JSON.parse(readFileSync(shipped, "utf8")));
+  const open = verdict.blocking.length;
+  const code = parityGateMain(shipped, undefined, (line) => out.push(line), (line) => err.push(line));
+  expect(code).toBe(open === 0 && verdict.stale.length === 0 ? 0 : 1);
+  expect(out).toEqual([`[parity] ${open} blocking gaps, ${verdict.approved.length} approved by the owner, ${verdict.stale.length} approval errors`]);
+  if (open > 0) {
+    expect(err.at(-1)).toContain("release refused");
+    expect(err.some((line) => /^\[parity\] [a-z.-]+: missing on /.test(line))).toBe(true);
+  }
+  const missing: string[] = [];
+  expect(parityGateMain(join(import.meta.dir, "no-such-approvals.json"), undefined, () => {}, (line) => missing.push(line))).toBe(1);
+  expect(missing[0]).toContain("cannot read");
+  expect(missing).toContain("[parity] PARITY-APPROVALS.json must hold an object with an approvals array");
+  const base: string[] = [];
+  parityGateMain(shipped, join(import.meta.dir, "no-such-base.json"), () => {}, (line) => base.push(line));
+  expect(base[0]).toContain("cannot read the base approvals");
+});
+
+test("the gate script as a process exits with the same code", () => {
+  const run = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "..", "scripts", "check-parity-gate.ts")], { stdout: "pipe", stderr: "pipe" });
+  const verdict = parityGateVerdict(JSON.parse(readFileSync(join(import.meta.dir, "..", "PARITY-APPROVALS.json"), "utf8")));
+  expect(run.exitCode).toBe(verdict.blocking.length === 0 && verdict.stale.length === 0 ? 0 : 1);
+  expect(run.stdout.toString()).toContain("blocking gaps");
 });

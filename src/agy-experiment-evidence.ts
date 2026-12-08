@@ -38,9 +38,14 @@ export const AGY_EXPERIMENT_PREFIX = "agy-error-header";
 export const AGY_ERROR_HEADER = "Encountered error in tool execution: ";
 const TOOL_SUMMARY = "toolSummary";
 /** agy's own tools that stay declared under an agent with `tools: []`:
- * the two MCP resource tools and the background-task manager. A call to
- * any of them is a tool step outside the experiment and fails the run. */
+ * the two MCP resource tools and the background-task manager. A call of
+ * `manage_task` is a tool step outside the experiment and fails the run;
+ * the resource tools follow AGY_RESOURCE_TOOLS below. */
 export const AGY_RESIDUAL_TOOLS: ReadonlySet<string> = new Set(["list_resources", "read_resource", "manage_task"]);
+/** The two of them that only read an MCP server's resources. A call that
+ * names the experiment server is allowed (the relay serves no resources). */
+export const AGY_RESOURCE_TOOLS: ReadonlySet<string> = new Set(["list_resources", "read_resource"]);
+export interface AgyResourceRead { step: number; nativeId: string; name: string; input: unknown; output: string }
 const SOURCE_TOOL_RESULT = 4;
 const MAX_ROWS = 100_000;
 
@@ -228,10 +233,15 @@ export interface AgyEvidenceRelay {
  * `deniedBuiltins` maps each built-in step the stream showed refused by
  * the planted deny rule to its tool name and refusal message; every
  * built-in call in the record must be one of those, by step and by name,
- * and its recorded result must be that refusal as an error. */
+ * and its recorded result must be that refusal as an error.
+ * `resources.steps` are stream steps that must be resource reads of the
+ * experiment server, with the name and parameters the stream gave them
+ * (both may be empty); each one found in the record, and agreeing with
+ * what the stream showed, is appended to `resources.found`. */
 export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: readonly AgyModelRequest[],
   stepOf: (call: ExperimentRelayCall) => number,
-  deniedBuiltins: ReadonlyMap<number, { name: string; error: string }> = new Map()): Array<{ call: ExperimentRelayCall; nativeId: string; output: string }> {
+  deniedBuiltins: ReadonlyMap<number, { name: string; error: string }> = new Map(),
+  resources: { steps: ReadonlyMap<number, { name: string; parameters: unknown }>; found: AgyResourceRead[] } = { steps: new Map(), found: [] }): Array<{ call: ExperimentRelayCall; nativeId: string; output: string }> {
   const server = relay.spec.name;
   const definitions = relay.toolDefinitions ?? [];
   const expected = new Map(definitions.map((definition) => [agyExperimentToolName(server, String(definition.name)), definition]));
@@ -269,6 +279,11 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
   /** The request that delivered each step's result. */
   const resultSeen = new Map<number, number>();
   for (const request of requests) {
+    // A request lists each call once; a second entry under one ID would
+    // let one relay call stand for two.
+    if (new Set(request.calls.map((call) => call.id)).size !== request.calls.length) {
+      throw new ExperimentFailure(Code.Protocol, `agy model request ${request.index} lists a tool call ID twice`);
+    }
     // Only a request that declares its tools was checked above: one
     // without declarations must not deliver a call or a result.
     if (request.tools.length === 0 && (request.calls.length > 0 || request.results.length > 0)) {
@@ -334,16 +349,34 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
   // built-in refusal: nothing else may have reached the model as a result.
   const relaySteps = new Set(relay.calls.map(stepOf));
   for (const [step, result] of results) {
-    if (!relaySteps.has(step) && !deniedBuiltins.has(step)) {
+    if (!relaySteps.has(step) && !deniedBuiltins.has(step) && !resources.steps.has(step)) {
       throw new ExperimentFailure(Code.UnknownTool, `agy model request carries a tool result at step ${step} (${result.toolCallId}) that no experiment call or refusal explains`);
     }
   }
   const stepOfCallId = new Map([...results].map(([step, result]) => [result.toolCallId, step]));
+  // One call, one result: a second step answering the same call ID would
+  // hide behind the first in every check below.
+  if (stepOfCallId.size !== results.size) throw new ExperimentFailure(Code.Protocol, "agy recorded two results for one tool call ID");
   for (const call of calls.values()) {
     if (call.name.startsWith("mcp_")) continue;
     const step = stepOfCallId.get(call.id);
     const denied = step === undefined ? undefined : deniedBuiltins.get(step);
     const result = step === undefined ? undefined : results.get(step);
+    if (step !== undefined && result && resources.steps.has(step)) {
+      // A resource read: one of the two resource tools, of this server.
+      const input = parseJson(call.arguments, `arguments of ${call.id}`) as JsonObject | null;
+      if (!AGY_RESOURCE_TOOLS.has(call.name) || input?.ServerName !== server) {
+        throw new ExperimentFailure(Code.UnknownTool, `agy step ${step} is a call of ${call.name}, not a resource read of the experiment server`);
+      }
+      // Whatever the stream did say about the step agrees with the record.
+      const shown = resources.steps.get(step)!;
+      const shownServer = (shown.parameters as JsonObject | null | undefined)?.ServerName;
+      if ((shown.name !== "" && shown.name !== call.name) || (shownServer !== undefined && shownServer !== input.ServerName)) {
+        throw new ExperimentFailure(Code.Protocol, `agy's stream and its record disagree about step ${step} (${shown.name || "unnamed"} against ${call.name})`);
+      }
+      resources.found.push({ step, nativeId: call.id, name: call.name, input, output: result.prompt });
+      continue;
+    }
     // The model must have received the refusal itself: an error result
     // whose text is the stream's refusal message, not some tool output.
     if (!denied || denied.name !== call.name || !result?.isError || result.prompt !== `${AGY_ERROR_HEADER}${denied.error}`) {
@@ -356,6 +389,12 @@ export function verifyAgyExperimentEvidence(relay: AgyEvidenceRelay, requests: r
     const result = results.get(step);
     if (!result || calls.get(result.toolCallId)?.name !== denied.name) {
       throw new ExperimentFailure(Code.HarnessLogMissing, `no agy model request carries the refusal of ${denied.name} at step ${step}`);
+    }
+  }
+  // Each step the stream left to the database is in it.
+  for (const step of resources.steps.keys()) {
+    if (!resources.found.some((read) => read.step === step)) {
+      throw new ExperimentFailure(Code.UnknownTool, `agy stream step ${step} names no tool, and no recorded resource read explains it`);
     }
   }
   if (nativeExperimentCalls.length !== relay.calls.length) {
