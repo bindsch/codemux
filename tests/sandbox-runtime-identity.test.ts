@@ -20,6 +20,8 @@ for (const agent of ["claude", "zai", "opencode"] as const) {
   const versions = join(home, ".local/share", binary, "versions"), target = join(versions, "99.0.0");
   mkdirSync(bin, { recursive: true }); mkdirSync(versions, { recursive: true });
   mkdirSync(join(cwd, ".git"), { recursive: true });
+  // An installed OpenCode has its install directory; only an existing one is granted read-only.
+  if (agent === "opencode") mkdirSync(join(home, ".opencode"));
   writeFileSync(target, '#!/bin/sh\nif [ "$1" = --version ]; then echo 99.0.0; exit 0; fi\necho "unexpected harness launch" >&2; exit 99\n');
   chmodSync(target, 0o700);
   symlinkSync("99.0.0", join(versions, "current"));
@@ -52,7 +54,10 @@ for (const agent of ["claude", "zai", "opencode"] as const) {
       expect(result.exitCode, result.stderr).toBe(0);
       const argv = result.stdout.trimEnd().split("\n");
       expect(argv).toContain(target);
-      expect(grants(argv)).toEqual(expected);
+      // The preview's scode has read-only grants, which take OpenCode's install directory.
+      expect(grants(argv)).toEqual(agent === "opencode" ? expected.slice(1) : expected);
+      const readOnly = argv.slice(0, argv.indexOf("--")).flatMap((value, index) => value === "--allow-ro" ? [argv[index + 1]!] : []);
+      expect(readOnly.includes(join(home, ".opencode"))).toBe(agent === "opencode");
       expect(result.stderr).not.toContain("unexpected harness launch");
     });
   }

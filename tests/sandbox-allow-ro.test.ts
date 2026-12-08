@@ -19,6 +19,8 @@ const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/allow-ro
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const cwd = join(root, "project"), home = join(root, "operator"), caller = join(root, "caller");
 for (const dir of [cwd, home, caller]) mkdirSync(dir);
+// Its own manifest, so strict adds no grant for a manifest above the project.
+writeFileSync(join(cwd, "package.json"), "{}\n");
 const binaries = [".opencode/bin/opencode", ".kimi-code/bin/kimi", ".local/bin/agy"].map((name) => {
   const path = join(home, name);
   mkdirSync(join(path, ".."), { recursive: true });
@@ -186,8 +188,12 @@ test("allow-ro never excuses a writable harness state or runtime grant covering 
       ...options(binary), ...policy, harnessStateDirs: [home],
     }, "scode", { HOME: home }, true)).toThrow("writable executable grant");
   }
+  // Read-only grants take OpenCode's install directory; without them it stays writable and refused.
   expect(() => buildScodeCommand([binary], cwd, "low", { agentId: "opencode", strict: true },
-    "scode", { HOME: home }, true)).toThrow("writable executable grant");
+    "scode", { HOME: home }, false)).toThrow("writable executable grant");
+  const plain = buildScodeCommand([binary], cwd, "low", { agentId: "opencode", strict: true }, "scode", { HOME: home }, true);
+  expect(values(plain, "--allow-ro")).toContain(join(home, ".opencode"));
+  expect(values(plain, "--allow")).not.toContain(join(home, ".opencode"));
 });
 
 test.skipIf(accountHome() === null)("synthetic HOME grants exact account-home executables read-only", () => {

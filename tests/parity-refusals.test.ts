@@ -314,7 +314,7 @@ async function commandOutcome(agent: AgentId, command: "run" | "check" | "tui", 
   return message.includes(validationPassed.message) ? { message: null, code: null } : { message, code };
 }
 async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome | undefined> {
-  if (feature.endsWith(".sandbox-strict")) return strictSandboxOutcome(agent);
+  if (feature.endsWith(".sandbox-strict")) return strictSandboxOutcome(agent, feature);
   if (feature.endsWith(".sandbox-no-login-store")) return noLoginStoreOutcome(agent);
   if (feature.endsWith(".sandbox-login-store")) return loginStoreOutcome(agent);
   const names = providerOverrideEnvNames(agent);

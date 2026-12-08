@@ -3,7 +3,7 @@ import type { AgentId } from "../../src/types.js";
 import { parseSandboxPolicyOverrides } from "../../src/cli-runtime/options.js";
 import { resolveSandboxOptionsForAgent } from "../../src/sandbox-policy.js";
 import { buildScodeCommand } from "../../src/sandbox.js";
-import { STRICT_LIVE_FAILURES, strictOkProbePassed } from "./strict-live-evidence.js";
+import { STRICT_LIVE_FAILURES, STRICT_LIVE_OK, strictOkProbePassed, type StrictMode } from "./strict-live-evidence.js";
 import type { FeatureState, ParityFeature } from "../../src/parity/features.js";
 
 /** Login-store policy is universal, including harnesses with no native grant. */
@@ -26,18 +26,23 @@ export function noLoginStoreOutcome(agent: AgentId) {
   return { message: null, code: null };
 }
 
-/** All four launch modes cross this parser and policy builder. */
-export function strictSandboxOutcome(agent: AgentId) {
+/** All four launch modes cross this parser and policy builder. A cell with
+ * a live OK probe has no failure to report; every other cell must have one. */
+export function strictSandboxOutcome(agent: AgentId, feature: ParityFeature) {
   const overrides = parseSandboxPolicyOverrides({ sandbox: true, sandboxStrict: true });
   const options = resolveSandboxOptionsForAgent(agent, "read-only", overrides);
   expect(buildScodeCommand([agent], undefined, "read-only", options)).toContain("--strict");
   expect(() => parseSandboxPolicyOverrides({ sandbox: false, sandboxStrict: true }))
     .toThrow("--sandbox-strict requires --sandbox");
-  const failure = STRICT_LIVE_FAILURES[agent];
+  const mode = feature.split(".")[0] as StrictMode;
+  const passed = STRICT_LIVE_OK[agent]?.[mode];
+  const failure = STRICT_LIVE_FAILURES[agent]?.[mode];
+  expect(passed === undefined, `${agent} ${feature}: exactly one live result`).toBe(failure !== undefined);
   if (failure) {
     expect(strictOkProbePassed(failure)).toBe(false);
     return { message: failure.stdout + failure.stderr, code: failure.code, runtimeLimitation: true as const };
   }
+  expect(strictOkProbePassed(passed!)).toBe(true);
   return { message: null, code: null };
 }
 

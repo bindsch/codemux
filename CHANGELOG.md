@@ -20,7 +20,12 @@ immutable notes and engineering evidence.
 
 - On Antigravity, an experiment tool call whose arguments Antigravity's own schema check refuses is recorded as `model_tool_error` and the run continues, as it does after a schema-rejected call on Kimi (which records `harness_invalid_args`). Before, the first such call failed the run with `protocol`.
 
+- `--sandbox-strict` grants more of the files each harness needs at run time. Writable: Goose's `goose` directories under the XDG state and data roots, unless `GOOSE_PATH_ROOT` is set. The settings directories of Gemini, Qwen, and Cline are not granted. Read-only, with scode 0.6.7 or newer: the nearest `package.json` above the project directory for every harness, the Python virtual environment of Aider and OpenHands and its base interpreter when that is outside the system directories, the directory of Cursor's executable when it holds the `node` runtime and `index.js` beside it, and Kimi's `~/.agents` when the launch keeps `HOME` and it is a real directory. None of these applies under `untrusted`. A harness is not declared supported under strict until a live probe passes; so far that is OpenCode and Cursor (see Changed).
+
 ### Changed
+
+- Under `--sandbox-strict` with scode 0.6.7 or newer, OpenCode's `~/.opencode` install directory is granted read-only instead of writable, so an ordinary strict launch of `~/.opencode/bin/opencode` is no longer refused with exit 64. With an older scode the grant stays writable and the launch stays refused.
+- Plain OpenCode and Cursor now run under `--sandbox-strict` with scode 0.6.7 or newer. Live on macOS on 2026-12-08 with scode 0.7.0: OpenCode 1.19.5 answered in `run`, `check`, and a `session` turn; Cursor 2026.12.04 answered in `run` and `check`. Those five cells are declared supported. A Cursor `session` turn under strict still fails: the Cursor process aborts at startup with exit 134, and the same session without `--sandbox-strict` answers. No TUI was run live under strict, so `tui --sandbox-strict` stays a declared limitation for every harness. The strict limitations of Gemini, Pi, Qwen, Goose, Aider, OpenHands, and Kimi now state that the grant exists and that the missing live probe is the remaining gap.
 
 - Antigravity's audited ceiling is 1.5.25, from live runs on Linux on 2026-12-07. That version reports that `--mode plan` has no effect in print mode; read-only then rests on print mode's automatic denial of every tool that needs approval and on the read-only sandbox.
 

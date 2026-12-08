@@ -21,6 +21,11 @@ export function containsPath(parent: string, child: string): boolean {
   return parent === child || child.startsWith(parent === "/" ? "/" : `${parent}/`);
 }
 
+/** Whether scode's strict profile already reads `path` as a system root. */
+export function inSystemRoots(path: string): boolean {
+  return SYSTEM_ROOTS.some((root) => containsPath(root, path));
+}
+
 export function strictCommandPaths(command: readonly string[]): readonly string[] {
   try { return trustCheckedCommandPaths(command); }
   catch (error) {

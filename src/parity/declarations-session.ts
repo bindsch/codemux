@@ -1,4 +1,4 @@
-import { STRICT_LIMITATIONS } from "./reasons-strict.js";
+import { STRICT_LIMITATIONS, STRICT_SUPPORTED } from "./reasons-strict.js";
 import type { AgentId } from "../types.js";
 import { RUN_CARRIERS } from "./reasons-run-carriers.js";
 import { sessionHarnessHome, supported, type FeatureState, type SessionFeature } from "./features.js";
@@ -129,7 +129,7 @@ export const SESSION_DECLARATIONS = {
   },
   opencode: {
     "session.rebind-cwd": REBIND_CWD.opencode,
-    "session.sandbox-strict": STRICT_LIMITATIONS.opencode,
+    "session.sandbox-strict": STRICT_SUPPORTED.opencode.session,
     "session.harness-home": sessionHarnessHome("opencode"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
     "session.driver": supported("tests/session-cli-opencode.test.ts"),
@@ -186,7 +186,7 @@ export const SESSION_DECLARATIONS = {
   },
   cursor: {
     "session.rebind-cwd": REBIND_CWD.cursor,
-    "session.sandbox-strict": STRICT_LIMITATIONS.cursor,
+    "session.sandbox-strict": STRICT_LIMITATIONS.cursorSession,
     "session.harness-home": sessionHarnessHome("cursor"),
     "session.empty-answer-fails": supported("tests/result-empty-session.test.ts"),
     "session.driver": supported("tests/cursor-session.test.ts"),

@@ -8,8 +8,10 @@ import { CONVERSATION, bash, failed, nativeCall, setup, removeRoot } from "./hel
 
 afterAll(removeRoot);
 
-// Steps outside the experiment's own calls: refusals, resource reads,
-// unnamed frames, and the evidence copy (split from agy-experiment-run.test.ts).
+// Steps that are not a served experiment call: built-in refusals, resource
+// reads, unnamed frames, experiment calls that never reached the relay or
+// that agy's schema check refused; and the evidence copy (split from
+// agy-experiment-run.test.ts).
 describe("agy experiment run: other steps and the evidence copy", () => {
   test("only a refusal under a planted deny rule counts as denied", () => {
     // The two messages agy 1.5.25 printed live on 2026-12-07.

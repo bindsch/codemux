@@ -1,4 +1,4 @@
-import { STRICT_LIMITATIONS } from "./reasons-strict.js";
+import { STRICT_LIMITATIONS, STRICT_SUPPORTED } from "./reasons-strict.js";
 import type { AgentId } from "../types.js";
 import { supported, type FeatureState, type RunFeature } from "./features.js";
 import { RUN_REASONS } from "./reasons-run.js";
@@ -187,7 +187,7 @@ const RUN_BASE = {
     "check.hermetic": hermeticCheckDeclaration("copilot", "tests/check-hermetic-channels.test.ts"),
   },
   cursor: {
-    "run.sandbox-strict": STRICT_LIMITATIONS.cursor, "check.sandbox-strict": STRICT_LIMITATIONS.cursor,
+    "run.sandbox-strict": STRICT_SUPPORTED.cursor.run, "check.sandbox-strict": STRICT_SUPPORTED.cursor.check,
     "run.empty-answer-fails": supported("tests/result-empty.test.ts"),
     "run.answer-complete": ANSWER_COMPLETE.cursor,
     "run.model": supported("tests/new-adapters-cursor.test.ts"),
@@ -332,7 +332,7 @@ const RUN_BASE = {
     "check.hermetic": hermeticCheckDeclaration("kimi", "tests/check-hermetic-channels.test.ts"),
   },
   opencode: {
-    "run.sandbox-strict": STRICT_LIMITATIONS.opencode, "check.sandbox-strict": STRICT_LIMITATIONS.opencode,
+    "run.sandbox-strict": STRICT_SUPPORTED.opencode.run, "check.sandbox-strict": STRICT_SUPPORTED.opencode.check,
     "run.empty-answer-fails": supported("tests/result-empty.test.ts"),
     "run.answer-complete": ANSWER_COMPLETE.opencode,
     "run.model": supported("tests/adapters-extended.test.ts"),
