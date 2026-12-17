@@ -53,6 +53,9 @@ const INERT_ENV = new Set([
   "CI",
   "COLORTERM",
   "COMSPEC",
+  // A run holding a run slot sets it to 0 so the agent's own codemux runs
+  // are not capped (src/run-slots.ts); stripping it deadlocked them.
+  "CODEMUX_RUN_SLOTS",
   "GH_HOST",
   "GITHUB_HOST",
   "HOME",
@@ -259,6 +262,15 @@ export function probeEnvironment(
     probe[name] = value;
   }
   return probe as ProbeEnvironment;
+}
+
+/** The run-slot exemption a launch holding a slot gives its agent
+ * (src/run-slots.ts), as injected environment of the child alone: injected names survive a
+ * scrubbing sandbox through --keep-env (withKeepEnvExemption), where an
+ * ambient variable would be stripped and the agent's nested runs would
+ * wait on their parent's slot. */
+export function runSlotExemption(held: boolean): Record<string, string> {
+  return held ? { CODEMUX_RUN_SLOTS: "0" } : {};
 }
 
 export function sanitizeEnvironment(

@@ -18,7 +18,7 @@ import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js"
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig, RunRequest } from "./types.js";
 import { assertExperimentMcpUnavailable, validateExperimentRequest } from "./experiment-mcp.js";
-import { launchRunRequest } from "./launch.js";
+import { launchInRunSlot, onPath, postWaitChecks, quotaRecheckFor, resolveRunSlots, watchBinaries } from "./run-slots.js";
 import { ExperimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { readUtf8FileBounded } from "./file-io.js";
@@ -130,7 +130,7 @@ export function registerRunCommand(
     .option("-f, --file <path>", "Read prompt from file, or from stdin with -")
     .option(
       "--timeout <seconds>",
-      "Timeout in seconds for each phase: stdin collection and subprocess execution have separate budgets",
+      "Timeout in seconds for each phase: stdin collection and subprocess execution have separate budgets; a run-slot wait counts against execution",
       "1800"
     )
     .option("--pass-env <names>", "Pass comma-separated sensitive environment names")
@@ -397,10 +397,10 @@ export function registerRunCommand(
           disabled: options.quotaGate === false,
         });
 
+        resolveRunSlots(config.runSlots, process.env); // an invalid CODEMUX_RUN_SLOTS is a request error
         // Availability comes after every request check (review round
-        // 159): a malformed request (a missing --cwd, an empty
-        // --quota-ceiling) is the caller's mistake, and an "is not
-        // installed" line would misdirect them. It stays ahead of the
+        // 159): a malformed request is the caller's mistake, and an "is
+        // not installed" line would misdirect them. It stays ahead of the
         // stdin read, so a missing harness never waits on a producer.
         if (!adapter.isAvailable()) {
           console.error(`Error: ${agentId} is not installed`);
@@ -445,37 +445,32 @@ export function registerRunCommand(
 
         // Refuse or warn before launch: a flag can survive an upstream release
         // while the enforcement behind it does not.
+        // The launch's environment from the adapter's own view, so an injected redirect
+        // (OPENCODE_BIN_PATH) is the binary probed (round 338, item 14); getRunEnv needs
+        // the run context prepareRun builds, which the gate precedes.
+        const probeEnv = adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) });
+        const checked: string[] = [];
         const harnessVersion = await assertHarnessSupported(
           agentId,
           adapter.binaryName,
           options.cwd,
-          // The environment the launch will use, built the way the launch
-          // paths build it from the adapter's own view: a redirect an
-          // adapter injects through its environment (OPENCODE_BIN_PATH)
-          // is trust-pinned by the launch but was invisible to a gate
-          // reading process.env, so the binary it probed was not the one
-          // about to run (review round 338, item 14). getRunEnv is
-          // deliberately absent: it needs the run context prepareRun
-          // builds, which the gate precedes, and no production adapter
-          // injects a redirect through it.
-          adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) }),
+          probeEnv,
           request.autonomy,
           Boolean(options.sandbox),
-          // The names the launch will keep. One of them may choose which executable runs --
-          // OpenCode's launcher reads OPENCODE_BIN_PATH -- and a gate that measures a different
-          // binary than the one about to run is worse than no gate.
-          passthroughEnv
+          // The names the launch keeps; one may choose the executable (OPENCODE_BIN_PATH).
+          passthroughEnv, undefined, checked
         );
-
-        const result = await launchRunRequest(adapter, request, {
+        const binaryChangedSince = watchBinaries(checked, onPath(adapter.binaryName, probeEnv.PATH ?? ""));
+        const preflight = postWaitChecks(agentId, binaryChangedSince, options.printSandbox ? null : quotaRecheckFor(adapter, quotaPolicy));
+        const result = await launchInRunSlot(config.runSlots, adapter, request, {
           sandbox: Boolean(options.sandbox),
           sandboxPolicyOverrides,
           requestedAutonomy: sandboxAutonomy,
           timeoutMs,
           cwd: options.cwd,
-          harnessVersion,
           printSandbox: Boolean(options.printSandbox),
-        });
+          harnessVersion,
+        }, { preflight });
 
         process.stdout.write(result.stdout);
         if (result.stderr) {

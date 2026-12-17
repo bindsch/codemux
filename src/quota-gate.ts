@@ -25,7 +25,7 @@ import { readProviderOverride } from "./provider-override.js";
 import type { AgentId, QuotaPolicy } from "./types.js";
 import { escapeForTerminal, formatResetTime } from "./usage-protocol.js";
 import type { UsageSnapshot, UsageWindow } from "./usage-protocol.js";
-import { fetchUsageSnapshot, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
+import { fetchUsageSnapshot, USAGEMUX_SHUTDOWN_GRACE_MS, USAGEMUX_TEARDOWN_MS, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
 import { UsageRefusalError } from "./validation.js";
 import { timestampMs } from "./calendar.js";
 
@@ -344,13 +344,24 @@ export const snapshotFreshnessIssue = (snapshot: { generatedAt: string }): strin
   return null;
 };
 
+/** A check after a run-slot wait: it bypasses both caches (this process's
+ * and usagemux's shared one), since another run may have spent the
+ * headroom during the wait, and its query fits in the run's time left. */
+export interface QuotaRecheck {
+  timeoutMs?: number;
+}
+
+/** The shortest recheck query worth starting. */
+const MIN_RECHECK_QUERY_MS = 1_000;
+
 /** The gate every launch command calls. Never rejects with anything but a
  * UsageRefusalError (exit 64); every unreadable-snapshot path warns on
  * stderr and returns so the launch proceeds. */
 export const assertQuotaHeadroom = async (
   agent: AgentId,
   policy: QuotaPolicy,
-  environment: Record<string, string> = process.env as Record<string, string>
+  environment: Record<string, string> = process.env as Record<string, string>,
+  recheck?: QuotaRecheck
 ): Promise<void> => {
   // The in-process TEST hermeticity seam. The name says TEST: nothing in
   // the operator environment or the docs disables the gate — the flag
@@ -379,10 +390,23 @@ export const assertQuotaHeadroom = async (
   // client measures a different spend, or nothing (audit round 2, B4).
   // Messages still name the harness; the numbers come from the mapped
   // client.
+  // A recheck's query, teardown included, must end within the run's time
+  // left; with too little left for that, the pre-wait decision stands.
+  // usagemux's provider timeout leaves its usual shutdown grace inside
+  // the process cap, since its own setup and cleanup run outside that
+  // timeout.
+  let recheckBudget: number | undefined;
+  if (recheck?.timeoutMs !== undefined) {
+    recheckBudget = Math.floor(recheck.timeoutMs) - USAGEMUX_TEARDOWN_MS;
+    if (recheckBudget - USAGEMUX_SHUTDOWN_GRACE_MS < MIN_RECHECK_QUERY_MS) {
+      warn("quota gate: too little time left to check usage again after the run-slot wait; launching on the earlier check");
+      return;
+    }
+  }
   let snapshot: UsageSnapshot;
   const cacheKey = snapshotCacheKey(client, environment);
   const cached = snapshotCache.get(cacheKey);
-  if (cached !== undefined && Date.now() - cached.fetchedAt < QUOTA_GATE_CACHE_TTL_MS) {
+  if (recheck === undefined && cached !== undefined && Date.now() - cached.fetchedAt < QUOTA_GATE_CACHE_TTL_MS) {
     snapshot = cached.snapshot;
   } else {
     try {
@@ -390,9 +414,16 @@ export const assertQuotaHeadroom = async (
       // the cast documents that the map ranges over the same vocabulary.
       snapshot = await fetchUsageSnapshot(
         [client as AgentId],
-        quotaTimeoutSecondsFor(policy, agent) * 1_000,
+        // Only a recheck is bounded (by recheckBudget: its time left less
+        // the runner's teardown, less usagemux's shutdown grace); the
+        // policy's own timeout reaches validation unchanged, so a
+        // misconfigured gate still refuses instead of failing open.
+        recheckBudget === undefined
+          ? quotaTimeoutSecondsFor(policy, agent) * 1_000
+          : Math.min(quotaTimeoutSecondsFor(policy, agent) * 1_000, recheckBudget - USAGEMUX_SHUTDOWN_GRACE_MS),
         workdir,
-        environment
+        environment,
+        { noCache: recheck !== undefined, processCapMs: recheckBudget }
       );
     } catch (error) {
       // Only the usagemux-side failures (UsageQueryError: absent or
@@ -440,7 +471,8 @@ export const assertQuotaHeadroom = async (
 export const assertQuotaHeadroomForLaunch = async (
   adapter: { id: AgentId; capabilities(): { supportsProviderOverride?: boolean } },
   policy: QuotaPolicy,
-  environment: Record<string, string> = process.env as Record<string, string>
+  environment: Record<string, string> = process.env as Record<string, string>,
+  recheck?: QuotaRecheck
 ): Promise<void> => {
   // The same TEST-only seam as assertQuotaHeadroom (see its comment).
   if (testNoQuotaGate(environment)) return;
@@ -450,12 +482,14 @@ export const assertQuotaHeadroomForLaunch = async (
     override.baseUrl !== undefined &&
     adapter.capabilities().supportsProviderOverride
   ) {
-    // readProviderOverride validated an absolute http(s) URL, so the host
-    // parse cannot throw here.
+    // A recheck after a slot wait stays quiet: the gate before the wait
+    // already printed this line once. readProviderOverride validated an
+    // absolute http(s) URL, so the host parse cannot throw here.
+    if (recheck !== undefined) return;
     console.error(
       `quota gate: skipped, ${adapter.id} runs through the provider override at ${new URL(override.baseUrl).host}`
     );
     return;
   }
-  await assertQuotaHeadroom(adapter.id, policy, environment);
+  await assertQuotaHeadroom(adapter.id, policy, environment, recheck);
 };

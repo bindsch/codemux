@@ -1,6 +1,7 @@
 import { executableCheck, resolveTrustedExecutable } from "./executable-security.js";
 import { compareVersions } from "./harness-compatibility.js";
 import { OUTPUT_LIMIT_EXIT_CODE, runCapturedCommand, validateTimeout } from "./process-runner.js";
+import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS } from "./process-runner-exit.js";
 import { runOutputProbe, versionAnswer } from "./output-probe.js";
 import type { AgentId } from "./types.js";
 import { escapeForTerminal, parseUsageSnapshot, type UsageSnapshot } from "./usage-protocol.js";
@@ -79,6 +80,11 @@ export const buildUsagemuxArguments = (
   "--timeout",
   String(timeoutMs / 1_000),
 ];
+
+/** The longest a captured usagemux run takes past its own timeout: the
+ * runner's SIGTERM-to-SIGKILL delay plus its pipe drain. A caller bounding
+ * the whole run subtracts it. */
+export const USAGEMUX_TEARDOWN_MS = FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS;
 
 const resolveUsagemux = (
   workdir: string,
@@ -190,7 +196,8 @@ export const fetchUsageSnapshot = async (
   clients: readonly AgentId[],
   timeoutMs: number,
   workdir = process.cwd(),
-  environment = process.env as Record<string, string>
+  environment = process.env as Record<string, string>,
+  options: { noCache?: boolean; processCapMs?: number } = {}
 ): Promise<UsageSnapshot> => {
   // The resolution sits inside the UsageQueryError contract too: a binary
   // absent or turned untrusted between the status check and this query is
@@ -215,7 +222,11 @@ export const fetchUsageSnapshot = async (
   // re-recorded by another launch in this process cannot satisfy it
   // (round 23, edges 1).
   const usagemuxCheck = executableCheck(binary);
-  const processTimeoutMs = getUsagemuxProcessTimeout(timeoutMs);
+  // A cap (the post-wait quota recheck's time left, less the runner's
+  // teardown) bounds the process, not just usagemux's provider timeout.
+  const processTimeoutMs = options.processCapMs === undefined
+    ? getUsagemuxProcessTimeout(timeoutMs)
+    : Math.min(getUsagemuxProcessTimeout(timeoutMs), options.processCapMs);
   // Codemux's own argument validation runs BEFORE the spawn, outside the
   // usagemux-side wrapping below: an invalid timeout is the caller's
   // configuration error (a plain Error the quota gate refuses on), not an
@@ -227,7 +238,9 @@ export const fetchUsageSnapshot = async (
       [binary, ...buildUsagemuxArguments(clients, timeoutMs)],
       {
         cwd: workdir,
-        env: environment,
+        // usagemux 1.2.0+ shares readings across processes; 0 turns that
+        // off for this query. Older versions have no cache and ignore it.
+        env: options.noCache ? { ...environment, USAGEMUX_CACHE_TTL: "0" } : environment,
         timeoutMs: processTimeoutMs,
         requiredPaths: [binary],
         checks: usagemuxCheck === null ? undefined : [usagemuxCheck],

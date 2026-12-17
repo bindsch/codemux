@@ -150,7 +150,10 @@ export async function assertHarnessSupported(
   explicitPassthrough: readonly string[] = [],
   /** Replaces the per-agent below-min refusal point (session floors,
    * design §4.3); `run` and `tui` never set it. */
-  minimumOverride?: string
+  minimumOverride?: string,
+  /** Receives the executables the verdict covers (the PATH entry and the
+   * binary probed), so a caller can tell later whether they changed. */
+  checked?: string[]
 ): Promise<string | null> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   const environment = extraEnv ?? process.env as Record<string, string>;
@@ -191,6 +194,9 @@ export async function assertHarnessSupported(
       throw redirectRefusal(agent, redirects);
     }
   }
+  // The redirect's own path too: a symlink retargeted during a slot wait
+  // leaves both the PATH entry and the old target unchanged.
+  checked?.push(binary, gateBinary, ...redirects.map((name) => environment[name]!));
   return assertSupportedHarnessVersion({
     agent,
     binary: gateBinary,
