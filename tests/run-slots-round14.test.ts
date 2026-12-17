@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tryExclusiveFlock } from "../src/flock.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,11 +81,17 @@ describe("run slots, review round 14", () => {
       const lateLock = await acquireRunSlot({
         slots: 2, directory, timeoutMs: 5,
         now: () => late,
-        tryLock: () => { late += 3; return late > 3; },
+        // A real lock on the second attempt, so the release is observable.
+        tryLock: (fd) => { late += 3; return late > 3 && tryExclusiveFlock(fd); },
         sleep: async () => {},
       });
       expect(lateLock).toBeNull();
-      expect(tryExclusiveFlock(openSync(join(directory, "slot-1.lock"), "a"))).toBe(true);
+      const probe = openSync(join(directory, "slot-1.lock"), "a");
+      try {
+        expect(tryExclusiveFlock(probe)).toBe(true);
+      } finally {
+        closeSync(probe);
+      }
       const tried: number[] = [];
       let tick = 0;
       const free = await acquireRunSlot({
