@@ -420,7 +420,7 @@ These commands may inspect local binaries or execute version/help paths.
 | 66 | Requested resume identity not found |
 | 69 | Optional usagemux absent or untrusted; a usagemux that exits nonzero is an unreadable query and exits 1 |
 | 78 | Session policy/trust refusal; registry access failure can instead be 1 |
-| 124 | Captured run execution timeout, or no [run slot](configuration.md#run-slots) free within `--timeout` (nothing launched); session timeout exits 1 |
+| 124 | Captured run execution timeout, no [run slot](configuration.md#run-slots) free within `--timeout`, or the quota check after a slot wait used the rest of it (nothing launched in either case); session timeout exits 1 |
 | 125 | Captured output limit |
 | 143 | Codemux-handled termination signal, including SIGINT and SIGTERM |
 

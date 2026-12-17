@@ -18,7 +18,7 @@ import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js"
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig, RunRequest } from "./types.js";
 import { assertExperimentMcpUnavailable, validateExperimentRequest } from "./experiment-mcp.js";
-import { launchInRunSlot, resolveRunSlots, watchBinaries } from "./run-slots.js";
+import { launchInRunSlot, postWaitChecks, resolveRunSlots, watchBinaries } from "./run-slots.js";
 import { ExperimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { readUtf8FileBounded } from "./file-io.js";
@@ -461,12 +461,9 @@ export function registerRunCommand(
           passthroughEnv, undefined, checked
         );
         const binaryChangedSince = watchBinaries(checked, () => Bun.which(adapter.binaryName, { PATH: probeEnv.PATH ?? "" }));
-        // After a slot wait: the harness binary, then the quota (src/run-slots.ts).
-        const preflight = async ({ waited, timeoutMs: left }: { waited: boolean; timeoutMs?: number }) => {
-          if (!waited) return;
-          if (binaryChangedSince()) throw new UsageRefusalError(`the ${agentId} binary changed while this run waited for a run slot; run it again to check the new version`);
-          if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy, undefined, { timeoutMs: left });
-        };
+        const preflight = postWaitChecks(agentId, binaryChangedSince, quotaPolicy === null || options.printSandbox
+          ? null
+          : (left) => assertQuotaHeadroomForLaunch(adapter, quotaPolicy, undefined, { timeoutMs: left }));
         const result = await launchInRunSlot(config.runSlots, adapter, request, {
           sandbox: Boolean(options.sandbox),
           sandboxPolicyOverrides,

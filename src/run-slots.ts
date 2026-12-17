@@ -38,7 +38,8 @@ export function resolveRunSlots(
   const raw = environment[RUN_SLOTS_ENV]?.trim();
   if (raw !== undefined && raw !== "") {
     if (raw === "0" || raw.toLowerCase() === "off") return null;
-    const value = Number(raw);
+    // Decimal digits only: Number() would also take 0x10, 1e1 and +3.
+    const value = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
     if (!Number.isInteger(value) || value < 1 || value > MAX_RUN_SLOTS) {
       throw new UsageRefusalError(
         `${RUN_SLOTS_ENV} must be 0, off, or an integer from 1 to ${MAX_RUN_SLOTS}`
@@ -148,10 +149,12 @@ export async function acquireRunSlot(options: AcquireOptions): Promise<RunSlot |
   const startedAt = now();
   let announced = false;
   for (let attempt = 0; ; attempt += 1) {
-    if (attempt > 0 && options.timeoutMs !== undefined && now() - startedAt >= options.timeoutMs) {
-      return null;
-    }
     for (let index = 0; index < options.slots; index += 1) {
+      // Before every attempt but the very first, the first scan included:
+      // a slow scan must not take a later slot after the timeout passed.
+      if ((attempt > 0 || index > 0) && options.timeoutMs !== undefined && now() - startedAt >= options.timeoutMs) {
+        return null;
+      }
       const fd = withPrivateUmask(() => openSlotFile(join(options.directory, `slot-${index}.lock`)));
       let held = false;
       try {
@@ -252,6 +255,24 @@ export function watchBinaries(paths: readonly string[], resolveEntry?: () => str
     if (identity === null) return after !== null;
     return after === null || binaryChanged(identity, after);
   });
+}
+
+/** The checks `run` makes after a slot wait, as a launch preflight: the
+ * quota recheck (null when the run has no gate) within the time left, then
+ * the harness binary, compared last so an update during the quota query is
+ * caught too. A run that did not wait skips both. */
+export function postWaitChecks(
+  agentId: string,
+  binaryChanged: () => boolean,
+  quotaRecheck: ((timeoutMs?: number) => Promise<void>) | null
+): NonNullable<LaunchSeams["preflight"]> {
+  return async ({ waited, timeoutMs }) => {
+    if (!waited) return;
+    if (quotaRecheck !== null) await quotaRecheck(timeoutMs);
+    if (binaryChanged()) {
+      throw new UsageRefusalError(`the ${agentId} binary changed while this run waited for a run slot; run it again to check the new version`);
+    }
+  };
 }
 
 /** Seconds as given, up to milliseconds: 1.5, 0.1, 30. */

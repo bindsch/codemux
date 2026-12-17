@@ -482,8 +482,10 @@ export const assertQuotaHeadroomForLaunch = async (
     override.baseUrl !== undefined &&
     adapter.capabilities().supportsProviderOverride
   ) {
-    // readProviderOverride validated an absolute http(s) URL, so the host
-    // parse cannot throw here.
+    // A recheck after a slot wait stays quiet: the gate before the wait
+    // already printed this line once. readProviderOverride validated an
+    // absolute http(s) URL, so the host parse cannot throw here.
+    if (recheck !== undefined) return;
     console.error(
       `quota gate: skipped, ${adapter.id} runs through the provider override at ${new URL(override.baseUrl).host}`
     );
