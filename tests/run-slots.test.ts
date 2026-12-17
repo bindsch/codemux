@@ -64,9 +64,16 @@ describe("run slot count", () => {
     expect(runSlotDirectory("/h", "linux", 1234, "/nonexistent-runtime")).toBe("/tmp/codemux-run-slots-1234");
     // Regression (review round 11): another user could create the /tmp
     // name first and deny the cap; the user's own runtime directory wins.
+    // A directory this user owns stands in for /run/user/<uid>: tmpdir()
+    // itself is root's /tmp on Linux CI.
     const uid = userInfo().uid;
-    expect(runSlotDirectory("/h", "linux", uid, tmpdir())).toBe(join(tmpdir(), "codemux-run-slots"));
-    expect(runSlotDirectory("/h", "linux", uid + 1, tmpdir())).toBe(`/tmp/codemux-run-slots-${uid + 1}`);
+    const runtime = mkdtempSync(join(tmpdir(), "codemux-runtime-"));
+    try {
+      expect(runSlotDirectory("/h", "linux", uid, runtime)).toBe(join(runtime, "codemux-run-slots"));
+      expect(runSlotDirectory("/h", "linux", uid + 1, runtime)).toBe(`/tmp/codemux-run-slots-${uid + 1}`);
+    } finally {
+      rmSync(runtime, { recursive: true, force: true });
+    }
     // Regression (review 2026-12-16): the pool followed $HOME, so callers
     // with private homes each got their own pool.
     const previous = process.env.HOME;

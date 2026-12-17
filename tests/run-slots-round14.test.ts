@@ -4,7 +4,7 @@ import { tryExclusiveFlock } from "../src/flock.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertQuotaHeadroomForLaunch } from "../src/quota-gate.js";
-import { acquireRunSlot, postWaitChecks, resolveRunSlots } from "../src/run-slots.js";
+import { acquireRunSlot, onPath, postWaitChecks, quotaRecheckFor, resolveRunSlots } from "../src/run-slots.js";
 import { UsageRefusalError } from "../src/validation.js";
 import { POLICY } from "./helpers/quota-gate.js";
 
@@ -25,6 +25,17 @@ describe("run slots, review round 14", () => {
     await preflight({ waited: false, timeoutMs: 9_000 });
     expect(order).toEqual([]);
     await expect(postWaitChecks("claude", () => true, null)({ waited: true })).rejects.toThrow("binary changed");
+  });
+
+  test("the helpers run-command builds its post-wait checks from", async () => {
+    // Coverage (CI, 2026-12-17): these ran as closures inside run-command,
+    // reached only after a real wait, which put that file under the floor.
+    expect(onPath("sh", "/bin:/usr/bin")()).toMatch(/\/sh$/);
+    expect(onPath("no-such-binary-codemux", "/bin")()).toBeNull();
+    const adapter = { id: "claude" as const, capabilities: () => ({}) };
+    expect(quotaRecheckFor(adapter, null)).toBeNull();
+    // The suite's CODEMUX_TEST_NO_QUOTA_GATE switch makes the gate return at once.
+    await expect(quotaRecheckFor(adapter, POLICY)!(5_000)).resolves.toBeUndefined();
   });
 
   test("the recheck under a provider override prints no second skip line", async () => {

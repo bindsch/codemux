@@ -18,7 +18,7 @@ import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js"
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig, RunRequest } from "./types.js";
 import { assertExperimentMcpUnavailable, validateExperimentRequest } from "./experiment-mcp.js";
-import { launchInRunSlot, postWaitChecks, resolveRunSlots, watchBinaries } from "./run-slots.js";
+import { launchInRunSlot, onPath, postWaitChecks, quotaRecheckFor, resolveRunSlots, watchBinaries } from "./run-slots.js";
 import { ExperimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { readUtf8FileBounded } from "./file-io.js";
@@ -460,10 +460,8 @@ export function registerRunCommand(
           // The names the launch keeps; one may choose the executable (OPENCODE_BIN_PATH).
           passthroughEnv, undefined, checked
         );
-        const binaryChangedSince = watchBinaries(checked, () => Bun.which(adapter.binaryName, { PATH: probeEnv.PATH ?? "" }));
-        const preflight = postWaitChecks(agentId, binaryChangedSince, quotaPolicy === null || options.printSandbox
-          ? null
-          : (left) => assertQuotaHeadroomForLaunch(adapter, quotaPolicy, undefined, { timeoutMs: left }));
+        const binaryChangedSince = watchBinaries(checked, onPath(adapter.binaryName, probeEnv.PATH ?? ""));
+        const preflight = postWaitChecks(agentId, binaryChangedSince, options.printSandbox ? null : quotaRecheckFor(adapter, quotaPolicy));
         const result = await launchInRunSlot(config.runSlots, adapter, request, {
           sandbox: Boolean(options.sandbox),
           sandboxPolicyOverrides,

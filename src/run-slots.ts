@@ -8,7 +8,8 @@ import { tryExclusiveFlock } from "./flock.js";
 import { launchRunRequest, type LaunchOptions } from "./launch.js";
 import { TIMEOUT_EXIT_CODE } from "./process-runner.js";
 import { emptyUsage } from "./result-envelope/common.js";
-import type { CodemuxResultBlock, RunRequest, RunResult } from "./types.js";
+import { assertQuotaHeadroomForLaunch } from "./quota-gate.js";
+import type { CodemuxResultBlock, QuotaPolicy, RunRequest, RunResult } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
 
 /** A per-user cap on concurrent `codemux run` launches on this machine.
@@ -263,6 +264,22 @@ export function watchBinaries(paths: readonly string[], resolveEntry?: () => str
     if (identity === null) return after !== null;
     return after === null || binaryChanged(identity, after);
   });
+}
+
+/** The PATH lookup `watchBinaries` repeats after a wait: the first `name`
+ * on `path`, or null. */
+export function onPath(name: string, path: string): () => string | null {
+  return () => Bun.which(name, { PATH: path });
+}
+
+/** The quota recheck after a wait for `adapter` (null without a gate): the
+ * launch gate again, bounded by the time left. */
+export function quotaRecheckFor(
+  adapter: Parameters<typeof assertQuotaHeadroomForLaunch>[0],
+  policy: QuotaPolicy | null
+): ((timeoutMs?: number) => Promise<void>) | null {
+  if (policy === null) return null;
+  return (timeoutMs) => assertQuotaHeadroomForLaunch(adapter, policy, undefined, { timeoutMs });
 }
 
 /** The checks `run` makes after a slot wait, as a launch preflight: the
