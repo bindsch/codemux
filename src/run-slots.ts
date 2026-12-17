@@ -163,10 +163,18 @@ export async function acquireRunSlot(options: AcquireOptions): Promise<RunSlot |
         if (!held) closeSync(fd);
       }
       if (held) {
+        const waitedMs = now() - startedAt;
+        // A lock that succeeded after the deadline (a slow open or flock)
+        // is given back: the run's time is gone, and the very first attempt
+        // is the only one allowed past the deadline.
+        if ((attempt > 0 || index > 0) && options.timeoutMs !== undefined && waitedMs >= options.timeoutMs) {
+          closeSync(fd);
+          return null;
+        }
         let open = true;
         return {
           index,
-          waitedMs: now() - startedAt,
+          waitedMs,
           waited: attempt > 0,
           release: () => {
             if (open) closeSync(fd);

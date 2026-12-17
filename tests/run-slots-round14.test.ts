@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, openSync, rmSync } from "node:fs";
+import { tryExclusiveFlock } from "../src/flock.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertQuotaHeadroomForLaunch } from "../src/quota-gate.js";
@@ -74,6 +75,17 @@ describe("run slots, review round 14", () => {
       slot?.release();
       expect(slot).toBeNull();
       expect(attempts).toBe(1);
+      // Review round 15: a lock attempt that starts before the deadline
+      // but succeeds after it gives the slot back.
+      let late = 0;
+      const lateLock = await acquireRunSlot({
+        slots: 2, directory, timeoutMs: 5,
+        now: () => late,
+        tryLock: () => { late += 3; return late > 3; },
+        sleep: async () => {},
+      });
+      expect(lateLock).toBeNull();
+      expect(tryExclusiveFlock(openSync(join(directory, "slot-1.lock"), "a"))).toBe(true);
       const tried: number[] = [];
       let tick = 0;
       const free = await acquireRunSlot({
