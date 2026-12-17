@@ -5,6 +5,7 @@
 import { collectCodexNativeCost } from "../codex-native-cost.js";
 import { withKimiPrivateState } from "../kimi-auth-state.js";
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
+import { runSlotExemption } from "../environment.js";
 import { runCapturedCommand } from "../process-runner.js";
 import {
   trustCheckedCommandChecks,
@@ -47,7 +48,7 @@ export async function runDirect(
   // positions. Null on every direct run that built no such argument.
   const playwrightCheck = context.playwrightMcpCheck ?? null;
   const env = adapter.buildExecutionEnv(
-    adapter.getRunEnv(request, context),
+    { ...adapter.getRunEnv(request, context), ...runSlotExemption(context.runSlotHeld === true) },
     request.passthroughEnv
   );
   // The executable an active redirect (OPENCODE_BIN_PATH) selected in the

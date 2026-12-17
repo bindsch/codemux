@@ -177,6 +177,16 @@ plain `--result-json` run past the bound fails with exit 125, drops the reply, a
 names the byte bound on stderr beside any failure diagnostic the run had already
 set (a parse error's message survives the bound refusal). A plain run whose first stdout line is a one-line JSON object carrying a string `type` is read as the stream-json wire (the wire's forward-compatible events are typed), so a plain JSON answer of that shape fails as a broken wire instead of passing through; an untyped JSON value is retained for diagnostics but fails without a verified assistant answer. It names the error, preserves complete events before a malformed or truncated line, and reports `failure_code: null` for non-experiment runs. When it reads a captured envelope back, a parse error says its line numbers count the reconstructed stream, not the original capture.
 
+A run that finds no free [run slot](configuration.md#run-slots) within its
+timeout launches no harness, so no harness envelope exists. Under
+`--result-json` it prints `{"is_error": true, "result": null, "codemux":
+{...}}` and exits 124. The `codemux` block has every field a harness run's
+block has (`model`, `model_alias` and `labels` as requested; `served_model`,
+`session_id`, `recording` and `final_message` null; empty usage;
+`truncated: false`), with `failure_code: "run_slot_timeout"` and
+`timeout_seconds`, the timeout in seconds, which only this envelope carries. When it got a slot but the quota check after its wait used
+the rest of the timeout, `failure_code` is `preflight_timeout`.
+
 Every `--result-json` path also measures the envelope it would emit — every
 original field plus the codemux block, JSON-escaped, with the final newline —
 in bytes against the same 16 MiB bound, because adding the block can carry an

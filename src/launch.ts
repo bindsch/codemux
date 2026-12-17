@@ -1,3 +1,4 @@
+import { runSlotExemption } from "./environment.js";
 import { withProviderNetTargets } from "./provider-net.js";
 import { withEnvelopeCostEstimate } from "./cost-estimate.js";
 import type { BaseAdapter, RunContext } from "./adapters/base.js";
@@ -51,6 +52,8 @@ export interface LaunchOptions {
   /** Which command asked for this launch: the call ledger's `kind` field.
    * Absent means "run" — the default caller. */
   kind?: "run" | "check";
+  /** Holds a run slot (src/run-slots.ts): the agent gets CODEMUX_RUN_SLOTS=0. */
+  runSlotHeld?: boolean;
   /** `--print-sandbox`: the launch resolves and prints its scode argv
    * instead of running the harness. The sandboxed path still runs its
    * preflight (probes, validation, option resolution) so the printed argv
@@ -235,6 +238,7 @@ export async function launchRunRequest(
       context = adapter.prepareRun(effective);
       if (adapter.id === "copilot" && effective.resultJson && !effective.experimentMcp) (adapter as CopilotAdapter).prepareCopilotModelRun(effective, context);
       if (options.harnessVersion !== undefined) context.harnessVersion = options.harnessVersion;
+      if (options.runSlotHeld) context.runSlotHeld = true;
       releaseExitCleanup = registerRunExitCleanup(adapter, context);
       // A const for the receipt closures below: `context` is assigned by now, but its `let` type follows the variable.
       const runContext = context;
@@ -352,6 +356,7 @@ export async function launchRunRequest(
     const injectedEnv = {
       ...adapter.getEnv({ printOnly: options.printSandbox === true }),
       ...adapter.getRunEnv(request, context),
+      ...runSlotExemption(options.runSlotHeld === true),
     };
     const envArg = adapter.buildExecutionEnv(injectedEnv, request.passthroughEnv, { printOnly: options.printSandbox === true });
     // Probe the same binaries and environment that the sandbox runner resolves.
