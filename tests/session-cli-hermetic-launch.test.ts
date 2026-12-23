@@ -41,7 +41,8 @@ function assertPrivateFiles(s: Fixture, home: string) {
     expect(readFileSync(join(home, ".kimi-code", "region"), "utf8")).toBe("synthetic-region");
   } else {
     expect(mode(s.harnessHome(home))).toBe(0o700);
-    expect(readFileSync(join(home, ".codemux-login"), "utf8")).toBe("api-key");
+    // The fixture exports GEMINI_API_KEY; the session is on the sign-in all the same (2.3.0).
+    expect(readFileSync(join(home, ".codemux-login"), "utf8")).toBe("native");
   }
 }
 

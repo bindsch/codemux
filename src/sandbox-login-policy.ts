@@ -5,8 +5,6 @@ import type { SandboxOptions } from "./sandbox.js";
  * policy decides on). The keep-env exemption — the names codemux itself
  * injected — is the only spelling that survives a scrub. */
 const SCRUBBED_CREDENTIAL_ENV = new Set([
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
@@ -31,10 +29,13 @@ function deliveredCredential(
  * Call after the keep-env exemption is attached (withKeepEnvExemption), so a
  * credential codemux injected and exempted still counts as delivered. */
 export function usesOperatorLogin(options: SandboxOptions | undefined, env: NodeJS.ProcessEnv): boolean {
-  if (options?.agentId === "agy") {
-    return !["GEMINI_API_KEY", "GOOGLE_API_KEY"]
-      .some((name) => deliveredCredential(options, env, name));
-  }
+  // agy: always the operator's sign-in. A GEMINI_API_KEY or GOOGLE_API_KEY
+  // in the environment is never taken for agy's authentication: agy uses a
+  // key only when its own settings.json says so, and a file the sandboxed
+  // agent can write must not decide what the sandbox grants. Whether agy
+  // then uses a key is its own business inside the home it is given. No
+  // settings file, marker or environment variable changes this (2.3.0).
+  if (options?.agentId === "agy") return true;
   return options?.agentId === "claude" && !env.ANTHROPIC_BASE_URL?.trim() &&
     !["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
       .some((name) => deliveredCredential(options, env, name));

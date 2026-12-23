@@ -1,38 +1,27 @@
-import { defaultKeychainResolves, linkAccountKeychain } from "../darwin-keychain-home.js";
+import { linkAccountKeychain } from "../darwin-keychain-home.js";
 import { existsSync, lstatSync, mkdirSync, readlinkSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { AGY_SESSION_HOME_PREFIX, markAgyPrivateHome } from "../adapters/agy-homes.js";
-import { AGY_FILE_TOKEN, AGY_NATIVE_PATHS, agyLoginPaths, ensureAgyLinkParent, linkAgyLogin, type AgyAuthOptions } from "../agy-auth.js";
+import { AGY_FILE_TOKEN, AGY_NATIVE_PATHS, assertNoForeignAgyToken, agyLoginPaths, ensureAgyLinkParent, linkAgyLogin } from "../agy-auth.js";
 import { UsageRefusalError } from "../validation.js";
 import { AGY_LOGIN_MARKER, LEGACY_AGY_LOGIN_MARKERS, migrateLegacyAgyHome, readAgyLoginMarker } from "./agy-legacy-home.js";
 
-export interface AgySessionHomeOptions extends AgyAuthOptions {
+export interface AgySessionHomeOptions {
+  /** The launch's environment; only HOME is read, to find the operator's login. */
+  environment: NodeJS.ProcessEnv;
   cwd?: string;
   /** The platform whose native login paths apply; the host's by default. */
   platform?: NodeJS.Platform;
   /** How long a resume waits for another process's migration of its 2.0.3
    * home (agy-legacy-home.ts); ten seconds by default. */
   legacyMigrationWaitMs?: number;
-  /** False for an unsandboxed session; the API-key arm then prints the
-   * Keychain notice below. */
-  sandboxed?: boolean;
 }
 
-export const AGY_KEYCHAIN_REACHABLE = "this unsandboxed agy session authenticates with an API key, and its private HOME links the account's " +
-  "keychain directory (so that macOS shows no keychain dialog): the macOS Keychain is reachable, and codemux could not establish that agy " +
-  "ignores a stored login when a key is set; run it sandboxed (the default), where the Keychain is denied; see docs/isolation.md.";
-
-/** One line on stderr for an unsandboxed API-key agy session whose HOME
- * reaches the Keychain. Sandboxed, the launch carries --no-login-store and
- * scode 0.6.11 denies the keychain services, so nothing is printed. */
-export function noticeAgyKeychainReachable(
-  home: string, sandboxed: boolean | undefined, platform: NodeJS.Platform = process.platform,
-  write: (line: string) => void = (line) => process.stderr.write(`${line}\n`)
-): void {
-  if (platform === "darwin" && sandboxed === false && defaultKeychainResolves(home)) write(`Info: ${AGY_KEYCHAIN_REACHABLE}`);
-}
-export type AgySessionLoginArm = "api-key" | "native";
+/** Every session is on the operator's sign-in. A home made before 2.3.0
+ * with a key in the environment carries the marker `api-key`; it is not
+ * resumed (verifyAgySessionPrivateHome). */
+export type AgySessionLoginArm = "native";
 export type AgySessionLoginSource = AgySessionLoginArm;
 export type AgySessionResumeLogin = AgySessionLoginArm;
 /** agy uses its own live store; no credential snapshot can become stale. */
@@ -41,25 +30,22 @@ export function populateAgySessionPrivateHome(
 ): AgySessionLoginSource {
   markAgyPrivateHome(dir);
   mkdirSync(join(dir, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
-  const arm = usableKey(options) ? "api-key" : "native";
-  // The login is linked only when it is in use: an API-key session gets no link.
-  if (arm === "native") linkAgyLogin(dir, options.environment.HOME || homedir(), options.platform);
-  // Both arms: the child's HOME must resolve a default keychain (darwin-keychain-home.ts).
+  // Always the operator's sign-in, whatever keys the environment holds
+  // (sandbox-login-policy.ts usesOperatorLogin).
+  linkAgyLogin(dir, options.environment.HOME || homedir(), options.platform);
+  // The child's HOME must resolve a default keychain (darwin-keychain-home.ts).
   linkAccountKeychain(dir, { platform: options.platform });
-  if (arm === "api-key") noticeAgyKeychainReachable(dir, options.sandboxed, options.platform);
-  writeFileSync(join(dir, AGY_LOGIN_MARKER), arm, { flag: "wx", mode: 0o600 });
-  return arm;
+  writeFileSync(join(dir, AGY_LOGIN_MARKER), "native", { flag: "wx", mode: 0o600 });
+  return "native";
 }
 
 export function settledAgyHarnessHome(privateHomeDir: string, sessionId: string): string {
   return join(dirname(privateHomeDir), `${AGY_SESSION_HOME_PREFIX}${sessionId}`, ".gemini", "antigravity-cli");
 }
 
-function usableKey(options: AgySessionHomeOptions): boolean {
-  return ["GEMINI_API_KEY", "GOOGLE_API_KEY"].some((name) =>
-    Boolean(options.environment[name]?.trim()) &&
-    (!options.scrubbing || (options.keepEnv?.includes(name) ?? false)));
-}
+
+export const AGY_API_KEY_SESSION_REFUSAL = "this agy session was created by an earlier codemux on an API key (GEMINI_API_KEY or GOOGLE_API_KEY); " +
+  "codemux 2.3.0 and later run agy on its sign-in only and cannot resume it; start a new session";
 
 /** Resume checks filesystem links only; native login status remains agy's.
  * A home written by 2.0.3 (marker `token` or `keychain`) carried private
@@ -72,11 +58,6 @@ export function verifyAgySessionPrivateHome(
 ): AgySessionResumeLogin {
   let marker = readAgyLoginMarker(dir);
   if (marker === null) throw new UsageRefusalError("the resumed agy private home carries no login marker; session state cannot be verified; start a new session");
-  if (marker === "api-key" && usableKey(options)) {
-    linkAccountKeychain(dir, { platform: options.platform }); // a home made before 2.0.7 has no link yet
-    noticeAgyKeychainReachable(dir, options.sandboxed, options.platform);
-    return "api-key";
-  }
   const source = options.environment.HOME || homedir();
   const platform = options.platform ?? process.platform;
   if (LEGACY_AGY_LOGIN_MARKERS.has(marker)) {
@@ -85,12 +66,20 @@ export function verifyAgySessionPrivateHome(
     }
     marker = readAgyLoginMarker(dir) ?? "";
   }
+  // A home made before 2.3.0 with a key in the environment: no sign-in
+  // link, and a layout this version does not build. It is refused, not
+  // converted. The marker is a child-writable file, so it can only refuse
+  // a resume here, never widen a grant.
+  if (marker === "api-key") throw new UsageRefusalError(AGY_API_KEY_SESSION_REFUSAL);
   if (marker !== "native") {
-    throw new UsageRefusalError("the resumed agy private home lacks its recorded authentication configuration; restore GEMINI_API_KEY or GOOGLE_API_KEY or start a new session");
+    throw new UsageRefusalError("the resumed agy private home lacks its recorded authentication configuration (an unknown login marker); start a new session");
   }
   const token = join(source, AGY_FILE_TOKEN);
+  // Read once: a sign-in between two reads would skip both the link and the
+  // leftover-token check below.
+  const operatorHasToken = existsSync(token);
   let removedEmpty: string | null = null;
-  for (const path of [...agyLoginPaths(source, platform), ...(existsSync(token) ? [token] : [])]) {
+  for (const path of [...agyLoginPaths(source, platform), ...(operatorHasToken ? [token] : [])]) {
     // relative(), not a slice: HOME may end in a separator.
     const rel = relative(source, path);
     const destination = join(dir, rel);
@@ -119,8 +108,7 @@ export function verifyAgySessionPrivateHome(
     catch { throw new UsageRefusalError(`the resumed agy login link was replaced: the private home holds its own file or directory at ${destination}, where the link to ${path} belongs; start a new session`); }
     if (target !== path) throw new UsageRefusalError(`the resumed agy login link changed: ${destination}; start a new session`);
   }
-  // A native session resumed with an API key now set reaches both logins;
-  // this is said once every link has been restored.
-  if (usableKey(options)) noticeAgyKeychainReachable(dir, options.sandboxed, options.platform);
+  // With no operator token the loop above never looked at the token's place.
+  if (!operatorHasToken) assertNoForeignAgyToken(dir, source);
   return "native";
 }

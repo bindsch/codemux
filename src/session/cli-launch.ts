@@ -29,7 +29,6 @@ import { attachPlaywrightSocketDir, usesPlaywrightSandboxDirs } from "../playwri
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "../quota-gate.js";
 import {
   assertNoCallerBlockOverStateDirs,
-  withKeepEnvExemption,
   type SandboxOptions,
   type ScodeTrustLevel,
 } from "../sandbox.js";
@@ -45,7 +44,7 @@ import { agyHarnessHome, kimiHarnessHome } from "./cli-homes.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { AGY_CONVERSATION_ID_PATTERN } from "./agy-session.js";
 import { migrateIdleLegacyAgyHomes } from "./agy-legacy-home.js";
-import { noticeAgyKeychainReachable, populateAgySessionPrivateHome, verifyAgySessionPrivateHome } from "./agy-private-home.js";
+import { populateAgySessionPrivateHome, verifyAgySessionPrivateHome } from "./agy-private-home.js";
 import { CODEX_THREAD_ID_PATTERN } from "./codex-parse-facts.js";
 import { KIMI_SESSION_ID_PATTERN } from "./kimi-session.js";
 import { openSessionPrivateHome } from "./private-home.js";
@@ -354,7 +353,6 @@ export async function prepareSessionLaunch({
       agent: agentId, dir: options.harnessHome, cwd: workdir, blockedPaths, sourceHome, apiKeyAuth, providerOverride: override !== null,
       resumed: resumeId !== undefined, printOnly: options.printSandbox === true,
     });
-    if (agentId === "agy" && apiKeyAuth) noticeAgyKeychainReachable(callerHome.dir, sandboxOptions !== undefined);
     if (agentId === "claude" || agentId === "zai") {
       sessionProjectDir = callerHome;
       claudeBuilt!.argv.unshift("env", ...callerHarnessHomeEnvAssignments(callerHome));
@@ -413,18 +411,9 @@ export async function prepareSessionLaunch({
       });
       if (resumeId !== undefined && !printOnly) relinkKimiSessionHome(sessionPrivateHome.dir, kimiSourceBrandHome);
     } else {
-      // The agy policy question the run path answers with
-      // withKeepEnvExemption (adapters/agy.ts): agy's getRunEnv carries
-      // no injected names ({} always), so getEnv() is the whole story.
-      const policy = sandboxOptions === undefined
-        ? null
-        : withKeepEnvExemption(sandboxOptions, adapter.getEnv(), override !== null);
       const agyHomeOptions = {
         environment: process.env,
         cwd: workdir,
-        scrubbing: policy !== null &&
-          (policy.scrubEnv === true || policy.trust === "untrusted"),
-        keepEnv: policy?.keepEnv, sandboxed: sandboxOptions !== undefined,
       };
       // The real state tree the child must not reach: the ~/.gemini with
       // the operator's antigravity-cli state, GEMINI.md, and every other

@@ -10,8 +10,10 @@ test("login health never spawns a process", async () => {
   try {
     expect(agyLoginState(process.env.HOME!, {}, "darwin")).toMatchObject({ state: "unknown", store: "macOS Keychain" });
     expect(agyLoginState(process.env.HOME!, {}, "linux").state).toBe("unknown");
+    // A key is never agy's login for codemux (2.3.0): the answer is the same with one set.
     expect(agyLoginState(process.env.HOME!, { GEMINI_API_KEY: "synthetic" }, "darwin"))
-      .toEqual({ state: "logged-in", store: "GEMINI_API_KEY" });
+      .toMatchObject({ state: "unknown", store: "macOS Keychain" });
+    expect(agyLoginState(process.env.HOME!, { GOOGLE_API_KEY: "synthetic" }, "linux").state).toBe("unknown");
     expect(await readKeychainStatus({})).toMatchObject({ state: "skipped" });
     expect(spawn).not.toHaveBeenCalled();
     for (const spy of nodeSpawns) expect(spy).not.toHaveBeenCalled();

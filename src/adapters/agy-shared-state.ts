@@ -22,7 +22,7 @@ export const AGY_CONVERSATIONS = ".gemini/antigravity-cli/conversations";
 /**
  * The entries shared for `realHome`, as they exist now. Never shared: the
  * `antigravity-cli` directory itself (its entries are shared one by one),
- * the file token (the login pass links it, and only when it is in use),
+ * the file token (the login pass links it, in every private home),
  * codemux's own private homes, and — when `privateSettings` is set (a
  * medium launch writes its own settings.json) — the operator's settings.
  */

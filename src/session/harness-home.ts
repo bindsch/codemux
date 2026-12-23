@@ -160,7 +160,10 @@ const MIXED_STORE = "its native login store also contains settings";
 /** Only credential names count: an endpoint or model alone is not authentication. */
 export function callerHarnessHomeAuthEnvironment(agent: AgentId, env: HomeEnvironment): Record<string, string> {
   const names: Record<AgentId, readonly string[]> = {
-    agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    // agy: none. A key is never agy's authentication (sandbox-login-policy.ts),
+    // so it is not a name codemux injects: it reaches the child, or is
+    // scrubbed, under the ordinary environment rules.
+    agy: [],
     aider: ["ANTHROPIC_API_KEY", "AZURE_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
       "GROQ_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"],
     claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], cline: [],

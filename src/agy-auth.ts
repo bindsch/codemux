@@ -1,13 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { NATIVE_LOGIN_PATHS, nativeLoginPaths } from "./native-login-paths.js";
 import { UsageRefusalError } from "./validation.js";
-
-export interface AgyAuthOptions {
-  environment: NodeJS.ProcessEnv;
-  scrubbing: boolean;
-  keepEnv?: readonly string[];
-}
 
 export const AGY_NATIVE_PATHS = NATIVE_LOGIN_PATHS;
 export const AGY_FILE_TOKEN = ".gemini/antigravity-cli/antigravity-oauth-token";
@@ -33,7 +27,7 @@ export function ensureAgyLinkParent(home: string, relative: string): void {
     if (!lstatSync(current).isDirectory()) {
       throw new UsageRefusalError(
         `cannot link the agy login: ${current} is a symbolic link or a file where the home needs its own directory; ` +
-        "codemux never follows or replaces it; remove it, use another home, or authenticate with GEMINI_API_KEY or GOOGLE_API_KEY");
+        "codemux never follows or replaces it; remove it or use another home");
     }
   }
 }
@@ -53,6 +47,81 @@ function sameTarget(left: string, right: string): boolean {
   try { return realpathSync(left) === realpathSync(right); } catch { return false; }
 }
 
+/** Whether the symlink at `to` is the login link for `from`, as the first
+ * link judges an entry already there (linkAgyLogin). The link names `from`
+ * itself, or, for the two keychain paths only, the same directory or file
+ * under another spelling of the home: the keychain link codemux makes for
+ * every private home names the account home from the password database
+ * (darwin-keychain-home.ts), which need not be spelled like `$HOME`. A
+ * token link must name the source path itself, so it follows the source
+ * when that is retargeted. False when `to` is not a symlink. */
+export function agyLoginLinkMatches(to: string, from: string, relative: string): boolean {
+  let target: string;
+  try { target = readlinkSync(to); } catch { return false; }
+  return resolve(dirname(to), target) === resolve(from) ||
+    ((AGY_NATIVE_PATHS as readonly string[]).includes(relative) && sameTarget(to, from));
+}
+
+/** The token's place in a home holds codemux's link to the operator's token
+ * or nothing, whether or not the operator has a token now. A reused
+ * `--harness-home` or a resumed session home may hold a token file of its
+ * own from an earlier use; with no operator token to link, nothing else
+ * would look at that place, and agy would sign in with the leftover
+ * (review agy6). Codemux never deletes it: the launch is refused. */
+export function assertNoForeignAgyToken(home: string, source: string): void {
+  const to = join(home, AGY_FILE_TOKEN);
+  // Each parent is the home's own directory or absent: lstat on the token
+  // alone would follow a `.gemini` that became a link out of the home and
+  // report "nothing there" for a place agy would then use (final review).
+  let current = home;
+  for (const part of dirname(AGY_FILE_TOKEN).split(sep)) {
+    current = join(current, part);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (stat === undefined) return;
+    if (!stat.isDirectory()) {
+      throw new UsageRefusalError(
+        `cannot use the agy home: ${current} is a symbolic link or a file where the home needs its own directory; ` +
+        "codemux never follows or replaces it; remove it or use another home");
+    }
+  }
+  if (lstatSync(to, { throwIfNoEntry: false }) === undefined || agyLoginLinkMatches(to, join(source, AGY_FILE_TOKEN), AGY_FILE_TOKEN)) return;
+  throw new UsageRefusalError(
+    `cannot use the agy home: it holds its own entry at ${to}, where only the link to the operator's sign-in belongs, ` +
+    `and ${join(source, AGY_FILE_TOKEN)} does not exist now; codemux never deletes it; move it away or use another home`);
+}
+
+/** Whether agy's token path may be granted to a sandbox: only a regular
+ * file, after following links. The grant is recursive, so a directory at
+ * that path, or a link to one, would hand the sandbox a whole tree. False
+ * when nothing is there (a dangling link included: nothing is granted);
+ * a path that resolves to anything but a regular file refuses the launch. */
+export function agyTokenGrantable(token: string): boolean {
+  const refuse = (what: string): never => {
+    throw new UsageRefusalError(
+      `agy's sign-in token path ${token} ${what}; ` +
+      "codemux grants the sandbox that one file only; remove what is there or run with --sandbox-no-login-store");
+  };
+  let stat;
+  try { stat = statSync(token, { throwIfNoEntry: false }); }
+  catch (error) {
+    // A link that loops, a parent that is not a directory, or one that
+    // cannot be searched: a refusal with the path, not a raw Node error.
+    return refuse(`cannot be examined (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+  }
+  if (stat === undefined) return false;
+  if (!stat.isFile()) return refuse("is not a regular file (a directory, or a link to one)");
+  // A link is followed (a nested codemux home links its token to the
+  // operator's), but only to a file with the agy token's name: the grant
+  // is read-write, and a link to any other file would hand that file over.
+  let resolved: string;
+  try { resolved = realpathSync(token); }
+  catch (error) { return refuse(`cannot be examined (${(error as NodeJS.ErrnoException).code ?? "error"})`); }
+  // By file name only: `~/.gemini` or `antigravity-cli` may itself be a link
+  // to a directory of another name (a dotfiles checkout).
+  if (basename(resolved) !== basename(AGY_FILE_TOKEN)) return refuse(`is a link to ${resolved}, which is not an agy token file`);
+  return true;
+}
+
 /** Share paths, never read credentials or alter the user's native store.
  * Security.framework expands preference and login paths relative to HOME.
  * agy remains the sole reader and writer of its own native login item.
@@ -61,7 +130,10 @@ function sameTarget(left: string, right: string): boolean {
 export function linkAgyLogin(home: string, source: string, platform = process.platform): void {
   for (const relative of [...(platform === "darwin" ? AGY_NATIVE_PATHS : []), AGY_FILE_TOKEN]) {
     const from = join(source, relative);
-    if (!existsSync(from)) continue;
+    if (!existsSync(from)) {
+      if (relative === AGY_FILE_TOKEN) assertNoForeignAgyToken(home, source);
+      continue;
+    }
     const to = join(home, relative);
     ensureAgyLinkParent(home, relative);
     try { symlinkSync(from, to); }
@@ -74,17 +146,9 @@ export function linkAgyLogin(home: string, source: string, platform = process.pl
       if (lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink() !== true) {
         throw new UsageRefusalError(
           `cannot link the agy login: the home holds its own file or directory at ${to}, where the link to ${from} belongs; ` +
-          "codemux never deletes it; move it away, use another home, or authenticate with GEMINI_API_KEY or GOOGLE_API_KEY");
+          "codemux never deletes it; move it away or use another home");
       }
-      // The same directory under another spelling of the home passes: the
-      // keychain link codemux makes for every private home names the
-      // account home from the password database (darwin-keychain-home.ts).
-      // The two keychain paths get that allowance (codemux links both the
-      // directory and the preference file from the account home). A token
-      // link must name the source path itself, so it follows the source
-      // when that is retargeted.
-      if (resolve(dirname(to), readlinkSync(to)) !== resolve(from) &&
-          !((AGY_NATIVE_PATHS as readonly string[]).includes(relative) && sameTarget(to, from))) {
+      if (!agyLoginLinkMatches(to, from, relative)) {
         throw new UsageRefusalError(
           `cannot link the agy login: ${to} already links somewhere other than ${from}; codemux never replaces it; remove that link or use another home`);
       }
