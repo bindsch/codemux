@@ -152,3 +152,10 @@ test("review of the follow-up: scalars under a table of entries, the sign-in hos
     models: { "fixture/model-a": { provider: "managed:fixture", model: "model-a", max_context_size: 1000, capabilities: ["tool_use"] } },
   });
 });
+
+test("a datetime is a value, not a table, and is not written", () => {
+  const provider = '[providers."managed:fixture"]\ntype = "kimi"\napi_key = ""\n';
+  expect(holdsProviderKey(provider + "oauth = 2026-12-24T00:00:00Z\n")).toBe(true);
+  expect(holdsProviderKey(provider + '[models.x]\nprovider = "managed:fixture"\nmodel = 2026-12-24T00:00:00Z\n')).toBe(true);
+  expect(holdsProviderKey("providers = 2026-12-24T00:00:00Z\n")).toBe(true);
+});

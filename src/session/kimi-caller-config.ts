@@ -32,8 +32,16 @@ export function seedKimiCallerConfig(operatorBrandHome: string, callerBrandHome:
     console.error(`codemux: kimi: the operator's config could not be read (${code}); the caller home gets no login config`);
     return false;
   }
-  const config = source === null ? null : loginOnlyConfig(source);
-  if (config === null) return false;
+  if (source === null) return false;
+  const config = loginOnlyConfig(source);
+  if (config === null) {
+    // Said once, so "No model configured" from Kimi has its reason.
+    console.error(
+      "codemux: kimi: the operator's login config holds more than a login writes (a key, custom headers, " +
+        "or a field codemux does not copy); the caller home gets no login config, so configure it there"
+    );
+    return false;
+  }
   const staged = join(callerBrandHome, `config.${randomBytes(8).toString("hex")}.toml`);
   try {
     stageExclusiveSync(staged, config, 0o600, true);
@@ -50,8 +58,11 @@ export function seedKimiCallerConfig(operatorBrandHome: string, callerBrandHome:
 }
 
 type Table = Record<string, unknown>;
+/** A plain table. A TOML datetime parses to an object too (a Temporal
+ * instance); it is a value, not a table, and no listed field takes one. */
 const isTable = (value: unknown): value is Table =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+  value !== null && typeof value === "object" && !Array.isArray(value) &&
+  Object.getPrototypeOf(value) === Object.prototype;
 const isStrings = (value: unknown): boolean => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /** An endpoint or sign-in host a login writes: an http(s) URL with no user

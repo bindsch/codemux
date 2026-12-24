@@ -230,7 +230,7 @@ describe("OpenCode result-json CLI", () => {
     const f = fixture();
     const ledger = join(f.home, "calls.jsonl");
     const fake = createFakeBinaryEnv({
-      opencode: `printf '%s\\n' '${part("the reply")}' '${stepFinish({ input: 8, output: 3, total: 11 }, 0)}'`,
+      opencode: `cat > /dev/null; printf '%s\\n' '${part("the reply")}' '${stepFinish({ input: 8, output: 3, total: 11 }, 0)}'`,
     });
     try {
       const result = await runCli(
