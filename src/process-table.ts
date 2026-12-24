@@ -58,11 +58,14 @@ export interface ProcessEntry {
 
 export type ProcessTable = Map<number, ProcessEntry>;
 
-// `/bin/ps -A` takes tens of milliseconds; the bound only caps a pathological
-// host, and it is what the initial termination signal can be delayed by at
-// most, since the snapshot deliberately precedes that signal (see
-// `signalProcess` in process-runner.ts).
-const PROCESS_TABLE_TIMEOUT_MS = 1_000;
+// `/bin/ps -A` takes tens of milliseconds on an idle host and has taken
+// more than a second on a Mac running dozens of agent sessions, where a
+// one-second bound left the table unread and the tree walk off. The bound
+// is what a termination signal can be delayed by at most, since the
+// snapshot deliberately precedes the signals (see `signalProcess` in
+// process-signal.ts). It is also the bound of every other read: the
+// session registry's owner checks and the run directory's owner check.
+export const PROCESS_TABLE_TIMEOUT_MS = 5_000;
 
 let processTableWarned = false;
 
@@ -91,10 +94,16 @@ export function processTableReadable(): boolean {
  * operator's environment and a PATH entry writable from inside the sandbox
  * would otherwise let an agent plant the binary the runner executes. Returns
  * an empty map (after warning) when the table cannot be read, so termination
- * degrades to the process-group path instead of failing.
+ * degrades to the process-group path instead of failing. `timeoutMs` shortens
+ * the bound of the macOS read; a read that a shortened bound cut off returns
+ * the empty map without the warning.
  */
-export function readProcessTable(): ProcessTable {
+export function readProcessTable(timeoutMs: number = PROCESS_TABLE_TIMEOUT_MS): ProcessTable {
   const table: ProcessTable = new Map();
+  // A caller with a deadline passes what is left of it. A read that such
+  // a shorter bound cut off is the caller's own choice, not a host that
+  // cannot be read, and is the one failure that does not warn.
+  const shortened = timeoutMs < PROCESS_TABLE_TIMEOUT_MS;
   if (process.platform === "win32") return table;
   if (process.platform === "linux") return readProcTable(table);
   let result: ReturnType<typeof Bun.spawnSync>;
@@ -105,7 +114,7 @@ export function readProcessTable(): ProcessTable {
       stdout: "pipe",
       stderr: "ignore",
       stdin: "ignore",
-      timeout: PROCESS_TABLE_TIMEOUT_MS,
+      timeout: Math.max(1, Math.ceil(Math.min(timeoutMs, PROCESS_TABLE_TIMEOUT_MS))),
       env: psEnvironment(process.env),
     });
   } catch (error) {
@@ -113,12 +122,18 @@ export function readProcessTable(): ProcessTable {
     return table;
   }
   if (result.exitCode !== 0) {
-    warnProcessTable(`/bin/ps exited ${result.exitCode}`);
+    if (!(shortened && psTimedOut(result))) warnProcessTable(`/bin/ps exited ${result.exitCode}`);
     return table;
   }
   parsePsOutput(result.stdout?.toString() ?? "", table);
   if (table.size === 0) warnProcessTable("/bin/ps printed nothing usable");
   return table;
+}
+
+/** Whether the spawn's own timeout ended `/bin/ps`, as distinct from a
+ * `ps` some other signal killed (both leave a null exit code). */
+export function psTimedOut(result: { exitCode: number | null; exitedDueToTimeout?: boolean }): boolean {
+  return result.exitCode === null && result.exitedDueToTimeout === true;
 }
 
 /** The environment `/bin/ps` runs under: the caller's environment with

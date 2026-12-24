@@ -1,6 +1,7 @@
 import {
   isStillOurs,
   listDescendants,
+  PROCESS_TABLE_TIMEOUT_MS,
   readProcessTable,
   type ProcessEntry,
   type ProcessTable,
@@ -193,6 +194,15 @@ export function signalDescendants(
   return leftToGroup;
 }
 
+/** The least a table read inside the grace wait is given. */
+export const GRACE_READ_FLOOR_MS = 250;
+
+/** The bound of one table read inside the grace wait: what is left of the
+ * grace, never under the floor and never over the table read's own bound. */
+export function graceReadBoundMs(remainingMs: number): number {
+  return Math.min(PROCESS_TABLE_TIMEOUT_MS, Math.max(remainingMs, GRACE_READ_FLOOR_MS));
+}
+
 /**
  * Wait until every remembered descendant has exited or the grace deadline
  * (a `performance.now()` instant, immune to wall-clock adjustments) passes,
@@ -210,11 +220,13 @@ export async function waitForDescendantsGrace(
 ): Promise<void> {
   while (true) {
     // Expired before anything else: scanning the table here would only
-    // delay the caller's SIGKILL, by up to a full table-read timeout on
-    // macOS, past the grace that was promised.
+    // delay the caller's SIGKILL past the grace that was promised. The
+    // read is bounded by what is left of the grace (never under
+    // GRACE_READ_FLOOR_MS, so a read on a healthy host always finishes),
+    // which keeps a slow `/bin/ps` from adding the full table-read bound.
     const remaining = deadline - performance.now();
     if (remaining <= 0) return;
-    const table = readProcessTable();
+    const table = readProcessTable(graceReadBoundMs(remaining));
     if (table.size === 0) return;
     rememberDescendants(target, table);
     let alive = false;

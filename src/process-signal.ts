@@ -28,7 +28,10 @@ import { readProcessTable, type ProcessTable } from "./process-table.js";
  * Every other refusal names a process that exists (EPERM above
  * all — a live process the sender may not signal), so it is reported on
  * stderr as a signal failure the operator should see, never taken to
- * mean the child is gone (round al35, edges major 3).
+ * mean the child is gone (round al35, edges major 3). One exception:
+ * macOS answers EPERM for a group signal when every member of the group
+ * has exited and none is reaped yet; `groupHoldsOnlyExited` recognizes
+ * that from the table read before the send, and it is silent.
  */
 /** Whether the group address `-proc.pid` still names the child's own
  * process group (review round 401, item 8). While the child lives the
@@ -54,16 +57,85 @@ function groupAddressSafe(target: TerminationTarget, table: ProcessTable): boole
   return false;
 }
 
+/** Whether a refused group signal met a group with nothing left to signal.
+ * macOS answers EPERM, not ESRCH, for a process group whose members have
+ * all exited and are not reaped yet: a harness that died on SIGTERM is in
+ * that state when the SIGKILL escalation arrives. The table omits exited
+ * processes, so a readable table that lists no member of the group shows
+ * that case, and the send has nothing to report. An unreadable table
+ * (size 0) cannot show it, and the failure is reported as before. */
+export function groupHoldsOnlyExited(
+  code: string | undefined,
+  platform: NodeJS.Platform,
+  table: ProcessTable,
+  pgid: number
+): boolean {
+  if (code !== "EPERM" || platform !== "darwin" || table.size === 0) return false;
+  for (const entry of table.values()) {
+    if (entry.pgid === pgid) return false;
+  }
+  return true;
+}
+
+/** What `signalProcess` reaches the host through; tests replace it. */
+export interface SignalHost {
+  platform: NodeJS.Platform;
+  /** Send a signal to a process group (`pgid` is the positive group id). */
+  killGroup(pgid: number, signal: NodeJS.Signals): void;
+  readTable(): ProcessTable;
+  report(line: string): void;
+}
+
+const REAL_HOST: SignalHost = {
+  // Read at each use, not once at load: the platform arms are selected by
+  // the live value, as they were before the host object existed.
+  get platform() {
+    return process.platform;
+  },
+  killGroup: (pgid, signal) => {
+    process.kill(-pgid, signal);
+  },
+  readTable: () => readProcessTable(),
+  report: (line) => console.error(line),
+};
+
 export function signalProcess(
   target: TerminationTarget,
   signal: NodeJS.Signals,
-  scope: "process" | "tree"
+  scope: "process" | "tree",
+  host: SignalHost = REAL_HOST
 ): void {
+  const outcome = deliverSignals(target, signal, scope, host);
+  if (outcome === null) return;
+  const { refusal, table } = outcome;
+  const code = (refusal as NodeJS.ErrnoException).code;
+  if (code === "ESRCH") return;
+  // Judged from the table read before the send, with no second read: a
+  // group that listed no live member then has nobody left to start one
+  // (an exited process forks nothing), so the refusal can only be macOS's
+  // answer for a group of exited, unreaped members.
+  if (groupHoldsOnlyExited(code, host.platform, table, target.proc.pid)) return;
+  host.report(
+    `codemux: could not send ${signal} to process group ${target.proc.pid}: ` +
+      (refusal instanceof Error ? refusal.message : String(refusal))
+  );
+}
+
+/** Deliver the signal. Returns the error a refused group send threw and
+ * the table read before the send, for `signalProcess` to judge after every
+ * other signal has gone out, or null when no group send was refused. */
+function deliverSignals(
+  target: TerminationTarget,
+  signal: NodeJS.Signals,
+  scope: "process" | "tree",
+  host: SignalHost
+): { refusal: unknown; table: ProcessTable } | null {
   const { proc, processGroup } = target;
-  if (process.platform !== "win32") {
+  let groupRefusal: { refusal: unknown; table: ProcessTable } | null = null;
+  if (host.platform !== "win32") {
     // One table read serves the descendant walk and the group-address
     // check, so the two never disagree about the same moment.
-    const table = readProcessTable();
+    const table = host.readTable();
     const groupSignaled = processGroup && scope === "tree" ? proc.pid : null;
     let leftToGroup: number[] = [];
     if (scope === "tree") {
@@ -85,38 +157,35 @@ export function signalProcess(
     }
     if (groupSignaled !== null && groupSafe) {
       try {
-        process.kill(-proc.pid, signal);
+        host.killGroup(proc.pid, signal);
         // A child can leave its original group. Only skip its handle when
         // the snapshot confirms membership (the handle guards pid reuse).
-        if (target.childExited || table.get(proc.pid)?.pgid === proc.pid) return;
+        if (target.childExited || table.get(proc.pid)?.pgid === proc.pid) return null;
       } catch (error) {
         // The group signal did not go out. ESRCH means the group is gone
-        // (the child exited between the timer and delivery); anything else
-        // is reported. Either way the members left to it are reached one by
-        // one: a member that moved to another group since the snapshot is
-        // still alive, and ESRCH per pid is harmless.
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-          console.error(
-            `codemux: could not send ${signal} to process group ${proc.pid}: ` +
-              (error instanceof Error ? error.message : String(error))
-          );
-        }
+        // (the child exited between the timer and delivery). EPERM on
+        // macOS can mean that every member has exited and none is reaped.
+        // `signalProcess` judges the refusal from this same table once
+        // the signals below have gone out. Either way the members left to the group are reached
+        // one by one: a member that moved to another group since the
+        // snapshot is still alive, and ESRCH per pid is harmless.
+        groupRefusal = { refusal: error, table };
         for (const pid of leftToGroup) signalDescendant(pid, signal);
       }
     }
     // The handle also guards the interval before the exit callback runs.
-    if (target.childExited) return;
+    if (target.childExited) return groupRefusal;
     try {
       proc.kill(signal);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-        console.error(
+        host.report(
           `codemux: could not send ${signal} to child ${proc.pid}: ` +
             (error instanceof Error ? error.message : String(error))
         );
       }
     }
-    return;
+    return groupRefusal;
   }
   // The platform without process groups and without a process table
   // reader (readProcessTable answers empty on win32): a tree-scoped
@@ -126,15 +195,16 @@ export function signalProcess(
   // every Windows path that spawns a process tree of its own (the
   // experiments) is refused already (review rounds 232 and 235).
   // The same pid-reuse guard on the platform without process groups.
-  if (target.childExited) return;
+  if (target.childExited) return null;
   try {
     proc.kill(signal);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-      console.error(
+      host.report(
         `codemux: could not send ${signal} to child ${proc.pid}: ` +
           (error instanceof Error ? error.message : String(error))
       );
     }
   }
+  return null;
 }
