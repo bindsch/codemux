@@ -159,3 +159,48 @@ test("a datetime is a value, not a table, and is not written", () => {
   expect(holdsProviderKey(provider + '[models.x]\nprovider = "managed:fixture"\nmodel = 2026-12-24T00:00:00Z\n')).toBe(true);
   expect(holdsProviderKey("providers = 2026-12-24T00:00:00Z\n")).toBe(true);
 });
+
+test("every listed field is accepted in both spellings and rejected with a wrong value", () => {
+  const config = (provider: string, oauth = "", model = "") =>
+    `[providers.p]\n${provider}${oauth === "" ? "" : `[providers.p.oauth]\n${oauth}`}${model === "" ? "" : `[models.m]\n${model}`}`;
+  const accepted = [
+    config('type = "kimi"\nbase_url = "https://example.invalid/v1"\napi_key = ""\ndefault_model = "m"\nmodel_source = "remote"\n'),
+    config('type = "kimi"\nbaseUrl = "http://example.invalid/v1"\napiKey = ""\ndefaultModel = "m"\nmodelSource = "remote"\n'),
+    config('type = "kimi"\n', 'storage = "file"\nkey = "k"\noauth_host = "https://auth.example.invalid"\n'),
+    config('type = "kimi"\n', 'storage = "file"\nkey = "k"\noauthHost = "https://auth.example.invalid"\n'),
+    config('type = "kimi"\n', "", 'provider = "p"\nmodel = "m"\ndisplay_name = "M"\ndefault_effort = "high"\nmax_context_size = 1000\ncapabilities = ["tool_use"]\nsupport_efforts = ["low", "high"]\n'),
+    config('type = "kimi"\n', "", 'provider = "p"\nmodel = "m"\ndisplayName = "M"\ndefaultEffort = "high"\nmaxContextSize = 1000\nsupportEfforts = ["low"]\n'),
+    'default_provider = "p"\ndefault_model = "m"\n',
+  ];
+  for (const text of accepted) expect(loginOnlyConfig(text), text).not.toBeNull();
+  const rejected = [
+    config("type = 1\n"), config('type = "kimi"\nbase_url = 1\n'), config('type = "kimi"\nbaseUrl = "ftp://example.invalid"\n'),
+    config('type = "kimi"\napiKey = "fixture-provider-key"\n'), config('type = "kimi"\ndefault_model = 1\n'),
+    config('type = "kimi"\ndefaultModel = 1\n'), config('type = "kimi"\nmodel_source = 1\n'), config('type = "kimi"\nmodelSource = 1\n'),
+    config('type = "kimi"\n', "storage = 1\n"), config('type = "kimi"\n', "key = 1\n"),
+    config('type = "kimi"\n', 'oauthHost = "https://u:fixture-pass@auth.example.invalid"\n'),
+    config('type = "kimi"\n', "", "provider = 1\n"), config('type = "kimi"\n', "", "model = 1\n"),
+    config('type = "kimi"\n', "", "display_name = 1\n"), config('type = "kimi"\n', "", "displayName = 1\n"),
+    config('type = "kimi"\n', "", "default_effort = 1\n"), config('type = "kimi"\n', "", "defaultEffort = 1\n"),
+    config('type = "kimi"\n', "", 'max_context_size = "big"\n'), config('type = "kimi"\n', "", 'maxContextSize = "big"\n'),
+    config('type = "kimi"\n', "", "capabilities = [1]\n"), config('type = "kimi"\n', "", 'support_efforts = "low"\n'),
+    config('type = "kimi"\n', "", "supportEfforts = [1]\n"),
+    "default_provider = 1\n", "default_model = 1\n",
+  ];
+  for (const text of rejected) expect(loginOnlyConfig(text), text).toBeNull();
+});
+
+test("an unreadable operator config says so once and seeds nothing", () => {
+  const f = fixture(null);
+  mkdirSync(join(f.operator, "config.toml"));
+  const lines: string[] = [];
+  const original = console.error;
+  console.error = (line: string) => { lines.push(line); };
+  try {
+    expect(seedKimiCallerConfig(f.operator, f.caller)).toBe(false);
+  } finally {
+    console.error = original;
+  }
+  expect(lines.join("\n")).toContain("could not be read");
+  expect(readdirSync(f.caller)).toEqual([]);
+});
