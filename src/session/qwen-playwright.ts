@@ -13,7 +13,8 @@ export function prepareQwenSessionPlaywright(
   if (!request.enablePlaywrightMcp) return {};
   if (!request.sandboxed) throw new Error("qwen Playwright sessions require a sandbox");
   const { check } = buildPlaywrightSandboxMcp(true, {
-    enabled: true,
+    // Only the binary's check is read here; the turn command builds the entry (qwen-session.ts).
+    enabled: true, autonomy: request.autonomy,
     forbiddenRoot: request.cwd ?? process.cwd(),
     pathEnv,
   });

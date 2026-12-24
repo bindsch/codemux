@@ -14,6 +14,7 @@
  * hermetic check's verdict. */
 import { CANARY_MARKER_PATTERN } from "./hermetic-canary.js";
 import { MAX_CAPTURE_BYTES, type StdoutSink } from "./process-runner.js";
+import { MarkerEvidence } from "./stream-marker-scan.js";
 
 /** What a line's opening says: keep it, shed it, or read more first. */
 export type LineFate = "keep" | "drop" | "undecided";
@@ -21,7 +22,6 @@ export type LineFate = "keep" | "drop" | "undecided";
 const byteLength = (text: string): number => Buffer.byteLength(text);
 /** How much of a partial line the classifier sees before it must decide. */
 const HEAD_CHARS = 512;
-const EVIDENCE_CAP_BYTES = 64 * 1024;
 
 export class AnswerStreamFold implements StdoutSink {
   private kept = "";
@@ -31,8 +31,7 @@ export class AnswerStreamFold implements StdoutSink {
   /** True while the rest of the current line is being shed. */
   private shedding = false;
   private carry = "";
-  private evidence: string[] = [];
-  private evidenceBytes = 0;
+  private readonly evidence = new MarkerEvidence();
   private closed = false;
 
   /** `classify` reads a line's opening (at least HEAD_CHARS characters,
@@ -102,16 +101,13 @@ export class AnswerStreamFold implements StdoutSink {
 
   private scan(fragment: string): void {
     const text = this.carry + fragment;
-    // Every match, as StreamMarkerScan keeps: a fragment can carry several
-    // distinct markers, and keeping only the first would hide the others.
+    // Every distinct marker, as StreamMarkerScan keeps them: a fragment can
+    // carry several, and repeats of one must not hide another (review 29).
     const pattern = new RegExp(CANARY_MARKER_PATTERN.source, "g");
     for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
       // A match that ends inside the carry was recorded on the last scan.
       if (match.index + match[0].length <= this.carry.length) continue;
-      if (this.evidenceBytes >= EVIDENCE_CAP_BYTES) break;
-      const evidence = text.slice(Math.max(0, match.index - 64), match.index + match[0].length + 64);
-      this.evidence.push(evidence);
-      this.evidenceBytes += byteLength(evidence);
+      this.evidence.record(text, match);
     }
     this.carry = text.length <= 64 ? text : text.slice(-64);
   }
@@ -130,7 +126,7 @@ export class AnswerStreamFold implements StdoutSink {
 
   /** Canary marker matches found in shed lines, joined as scan text. */
   droppedMarkerEvidence(): string {
-    return this.evidence.join("\n");
+    return this.evidence.text();
   }
 }
 

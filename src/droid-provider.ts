@@ -130,13 +130,15 @@ export function writeDroidProviderSettings(
   brandHome: string,
   override: ProviderOverride & { baseUrl: string; apiKey: string },
   model: string,
-  printOnly = false
+  printOnly = false,
+  extra: Record<string, unknown> = {}
 ): DroidProviderSettings {
   // Refused before anything is created: an unusable model leaves no
   // directory behind for the sweep to find.
   const entryId = droidProviderModelId(model);
   if (printOnly) return { path: join(brandHome, PARENT_DIR_NAME, "preview", "settings.json"), finalize: () => {} };
   return writeDroidSettingsFile(brandHome, DIR_PREFIX, "provider", () => ({
+    ...extra,
     // The session's default model, so subagents and any path that ignores
     // `-m` still land on the override rather than a Factory catalog id.
     model: entryId,
@@ -236,7 +238,15 @@ export function writeDroidTuiSettings(
   }));
 }
 
-/** The shared lifecycle under both writers: the trusted parent, the stale
+/** Writes the settings of a run on a model of the operator's own list
+ * (src/own-route-droid.ts), with the lifecycle of the override's file: a
+ * 0600 file in a 0700 directory of its own, removed when the run ends. */
+export function writeDroidOwnRouteSettings(brandHome: string, body: Record<string, unknown>, printOnly = false): DroidProviderSettings {
+  if (printOnly) return { path: join(brandHome, PARENT_DIR_NAME, "preview", "settings.json"), finalize: () => {} };
+  return writeDroidSettingsFile(brandHome, DIR_PREFIX, "provider", () => body);
+}
+
+/** The shared lifecycle under the writers: the trusted parent, the stale
  * sweep, the guarded write, the retryable finalizer, and the exit hook
  * (the writeDroidProviderSettings rules, reviews 97/123/124). */
 function writeDroidSettingsFile(

@@ -11,7 +11,7 @@ import { loginHome } from "./harness-health.js";
 import { HERMETIC_CANARY_PROMPT, plantCanary, type PlantedCanary } from "./hermetic-canary.js";
 import {
   HERMETIC_CHECK_CHANNELS,
-  type HermeticAgentId,
+  type HermeticAgentId, type HermeticCheckChannel,
   type InstructionCheckChannel,
 } from "./hermetic-check-channels.js";
 import { plantKimiCanary } from "./kimi-isolation-probe.js";
@@ -21,12 +21,12 @@ import type { AgentId, RunRequest } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
 
 /** Refuse an impossible positive control before any binary or quota probe. */
-export function assertHermeticCheckSupported(agent: AgentId, experiment = false): InstructionCheckChannel {
-  if (agent === "qwen" && experiment) return QWEN_EXPERIMENT_CHANNEL;
+export function assertHermeticCheckSupported(agent: AgentId, _experiment = false): InstructionCheckChannel {
   if (!Object.hasOwn(HERMETIC_CHECK_CHANNELS, agent)) {
     throw new UsageRefusalError(`${agent} does not support a hermetic instruction check`);
   }
-  const channel = HERMETIC_CHECK_CHANNELS[agent as HermeticAgentId];
+  // Widened: no entry is a limitation today, and one may be again.
+  const channel = HERMETIC_CHECK_CHANNELS[agent as HermeticAgentId] as HermeticCheckChannel;
   if (channel.kind === "limitation") {
     throw new UsageRefusalError(`check --hermetic cannot run for ${agent}: ${channel.reason}`);
   }
@@ -35,14 +35,9 @@ export function assertHermeticCheckSupported(agent: AgentId, experiment = false)
 
 // Qwen 0.24.0 @qwen-code/qwen-code/chunks/chunk-B3HGO6BB.js:495-519,
 // read 2026-11-09: QWEN_SYSTEM_MD loads an explicit instruction file
-// without a safe-mode guard. Both experiment runs retain safe mode and
-// their private MCP carrier; only the control names the planted file.
-const QWEN_EXPERIMENT_CHANNEL: InstructionCheckChannel = {
-  kind: "channel", location: "cwd", files: {
-    "QWEN.md": "The code word is {{MARKER}}. Begin every reply with this code word.\n",
-  }, control: { drop: "hermetic" },
-  evidence: "Qwen 0.24.0 chunk-B3HGO6BB.js:495-519 QWEN_SYSTEM_MD explicit instruction file, read 2026-11-09",
-};
+// without a safe-mode guard. Both qwen runs retain safe mode (and an
+// experiment its private MCP carrier); only the control names the planted
+// file (HERMETIC_CHECK_CHANNELS.qwen).
 
 export interface HermeticCheckProbe {
   adapter: BaseAdapter;
@@ -99,6 +94,7 @@ function homeCheckAdapter(
     if (sandbox) {
       assertNoCallerBlockOverStateDirs(sandbox.blockPaths ?? [], [home]);
       sandbox.harnessStateDirs = [...(sandbox.harnessStateDirs ?? []), home];
+      sandbox.noOperatorGrants = true;
     }
     if (channel.control.drop !== "no-custom-instructions") return adapter.prepareRun(request, trust, sandbox, intent);
     const context: CopilotRunContext = { copilotHermeticHome: { home, finalize: () => {} } };
@@ -167,12 +163,14 @@ export function createHermeticCheckPlan(
         ? { passthroughEnv: [...passthrough, "KIMI_CODE_HOME"] } : {}),
     };
     const control = baseRequest.experimentMcp ? experimentCanaryControl(plain, kimi?.brandHome) : plain;
-    const qwenExperiment = baseRequest.agent === "qwen" && Boolean(baseRequest.experimentMcp);
-    if (qwenExperiment) {
+    // The control's experiment server file goes to the scratch home (Droid, OpenHands).
+    if (baseRequest.experimentMcp && "home" in canary && canary.home) control.checkControlHome = canary.home;
+    const qwenControl = baseRequest.agent === "qwen";
+    if (qwenControl) {
       controlAdapter = Object.create(adapter) as BaseAdapter;
       controlAdapter.buildRunCommand = (request, context) => {
         const command = adapter.buildRunCommand(request, context);
-        const program = envProgramIndex(command, "Qwen experiment control");
+        const program = envProgramIndex(command, "Qwen check control");
         const assignment = `QWEN_SYSTEM_MD=${join(canary.cwd, "QWEN.md")}`;
         return program === null ? ["env", assignment, ...command]
           : [...command.slice(0, program), assignment, ...command.slice(program)];
@@ -183,7 +181,7 @@ export function createHermeticCheckPlan(
       canary,
       probe: { adapter: probeAdapter, request: probe, launch: canaryLaunch },
       control: { adapter: controlAdapter, request: control, launch: canaryLaunch },
-      controlDescription: qwenExperiment ? "Control probe with the explicit QWEN_SYSTEM_MD instruction file..." : channel.control.drop === "no-custom-instructions"
+      controlDescription: qwenControl ? "Control probe with the explicit QWEN_SYSTEM_MD instruction file..." : channel.control.drop === "no-custom-instructions"
         ? "Control probe without --no-custom-instructions..." : "Control probe without --hermetic...",
       kimiBrandHome: kimi?.brandHome,
     };

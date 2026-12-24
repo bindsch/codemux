@@ -44,9 +44,10 @@ for (const agent of ["copilot", "opencode", "pi", "gemini", "droid", "goose", "c
         requestedAutonomy: "low", claudeBuilt: null, codexSessionHome: null,
         sessionProjectDir: null, sessionPrivateHome: null, turnPerProcess: true,
         needsKeepEnvPreflight: true, buildSessionEnvironment });
-      // Cline refuses a block of its own representative settings path.
+      // Cline refuses a block of its own representative settings path, and
+      // so do Gemini and Qwen, whose strict launches run from a private home.
       // Even a failing preflight must leave the real policy untouched.
-      if (agent === "cline") await expect(preflight).rejects.toThrow("covers the launch's own harness state");
+      if (agent === "cline" || agent === "gemini" || agent === "qwen") await expect(preflight).rejects.toThrow("covers the launch's own harness state");
       else await preflight;
       expect(f.policy).toEqual(before);
       expect(treeSnapshot(f.home)).toEqual(tree);

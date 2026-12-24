@@ -118,11 +118,13 @@ export abstract class OpenCodeDriverCore {
   protected readonly stopEscalation = new SessionStopEscalation();
   protected sawHarnessFailure = false;
   protected turnInterrupted = false;
+  /** The turn's own process exited: an interrupt after that stops nothing. */
+  protected turnLeaderExited = false;
   protected lastTurnInterrupted = false;
   protected turnTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected interruptTurn(): void {
-    if (this.fsm.state !== "turn_active" || this.finished) return;
+    if (this.fsm.state !== "turn_active" || this.finished || this.turnLeaderExited) return;
     this.turnInterrupted = true;
     this.turnProc?.requestStop();
   }
@@ -228,7 +230,7 @@ export abstract class OpenCodeDriverCore {
             "could not spawn the opencode turn process " +
               `(${wait.error instanceof Error ? wait.error.message : String(wait.error)})`
           );
-          void this.finish("crash", strictLaunchFailureExitCode(wait.error));
+          reason = "crash"; this.endExitCode = Math.max(this.endExitCode, strictLaunchFailureExitCode(wait.error)); // not a re-entered finish(): that only raised the exit code
         }
       } else {
         // The spawn outlasted the grace (review round 110): fatal
@@ -259,6 +261,7 @@ export abstract class OpenCodeDriverCore {
           const child = late;
           this.turnProc = child;
           child.exited.then((outcome) => {
+            if (this.turnProc === child) this.turnLeaderExited = true;
             void this.onTurnExited(child, outcome);
           });
           const written = child.writeRaw(this.turnPrompt ?? "");
@@ -278,7 +281,7 @@ export abstract class OpenCodeDriverCore {
               "could not deliver the prompt to the opencode process " +
                 `(${written.reason ?? "unknown"})`
             );
-            void this.finish("crash", 1);
+            reason = "crash"; this.endExitCode = Math.max(this.endExitCode, 1);
           }
         }
         if (drain === null) {
@@ -410,7 +413,9 @@ export abstract class OpenCodeDriverCore {
       this.options.registryPath !== null &&
       this.sessionId !== null
     ) {
-      releaseSessionRecord(this.options.registryPath, this.sessionId, privateHome.removed);
+      // A removed home whose record kept its live-looking owner is a failed end, as on every other driver.
+      const stamped = releaseSessionRecord(this.options.registryPath, this.sessionId, privateHome.removed);
+      if (!stamped && privateHome.removed) this.endExitCode = Math.max(this.endExitCode, 1);
     }
     // Resumable means a run-output line named this session, or, for a
     // recorded or claimed session opencode never confirmed, that the end

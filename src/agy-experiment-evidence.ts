@@ -108,15 +108,26 @@ function single(fields: Field[], number: number, wire: number): Field | undefine
 const textOf = (fields: Field[], number: number): string | undefined => (single(fields, number, 2)?.value as Buffer | undefined)?.toString("utf8");
 const intOf = (fields: Field[], number: number): number | undefined => {
   const field = single(fields, number, 0);
-  return field === undefined ? undefined : Number(field.value as bigint);
+  if (field === undefined) return undefined;
+  // A uint64 above the safe integer range would be rounded by Number():
+  // the evidence is refused, never recorded as a nearby count (review 24).
+  if ((field.value as bigint) > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`protobuf field ${number} is above the safe integer range`);
+  return Number(field.value as bigint);
 };
 
 export interface AgyToolDefinition { name: string; description: string; schema: string }
 /** `position` is the message's place in its request. */
 export interface AgyToolCall { id: string; name: string; arguments: string; position?: number }
 export interface AgyToolResult { toolCallId: string; prompt: string; isError: boolean; stepIndex?: number; position?: number }
+/** `ModelUsageStats` (ChatModelMetadata field 4; descriptor read in the
+ * 1.5.29 binary): `input_tokens` (2) leaves out the cache reads,
+ * `output_tokens` (3) includes thinking, `cache_write_tokens` (4),
+ * `cache_read_tokens` (5). */
+export interface AgyRequestUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
 export interface AgyModelRequest {
   index: number;
+  /** Absent on a request that recorded no token count: it got no answer. */
+  usage?: AgyRequestUsage;
   tools: AgyToolDefinition[];
   calls: AgyToolCall[];
   results: AgyToolResult[];
@@ -132,6 +143,11 @@ export function parseAgyModelRequest(index: number, data: Buffer): AgyModelReque
   if (!chat) throw new Error(`model request ${index} has no chat metadata`);
   const fields = protobufFields(chat);
   request.responseModel = textOf(fields, 19);
+  const usage = single(fields, 4, 2)?.value as Buffer | undefined;
+  const stats = usage ? protobufFields(usage) : [];
+  if ([2, 3, 4, 5].some((number) => intOf(stats, number) !== undefined)) {
+    request.usage = { input: intOf(stats, 2) ?? 0, output: intOf(stats, 3) ?? 0, cacheWrite: intOf(stats, 4) ?? 0, cacheRead: intOf(stats, 5) ?? 0 };
+  }
   for (const raw of bytesOf(fields, 8)) {
     const tool = protobufFields(raw);
     request.tools.push({ name: textOf(tool, 1) ?? "", description: textOf(tool, 2) ?? "", schema: textOf(tool, 3) ?? "" });

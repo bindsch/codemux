@@ -39,7 +39,7 @@ function setup() {
 }
 
 test("Qwen experiment plan keeps safe mode, the MCP carrier, and tool removal in both runs", async () => synthetic((scope) => {
-  expect(() => assertHermeticCheckSupported("qwen")).toThrow("no control run exists");
+  expect(assertHermeticCheckSupported("qwen").evidence).toContain("QWEN_SYSTEM_MD");
   expect(assertHermeticCheckSupported("qwen", true).evidence).toContain("QWEN_SYSTEM_MD");
   const plan = createHermeticCheckPlan(scope.adapter, scope.request, { sandbox: true, requestedAutonomy: "read-only" });
   const homes: string[] = [];

@@ -39,6 +39,7 @@ describe("MCP config helpers", () => {
       const args = getPlaywrightSandboxMcpArgs(true, {
         enabled: true,
         binaryPath,
+        autonomy: "high",
       });
       expect(args[0]).toBe("--mcp-config");
       expect(JSON.parse(args[1] ?? "")).toEqual({
@@ -118,6 +119,7 @@ describe("MCP config helpers", () => {
         cwd,
         sandboxed: true,
         enablePlaywrightMcp: true,
+        autonomy: "high",
       });
       const config = cmd[cmd.indexOf("--mcp-config") + 1] ?? "";
       expect(JSON.parse(config).mcpServers.playwright.command).toBe(realpathSync(binaryPath));

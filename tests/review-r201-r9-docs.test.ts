@@ -9,7 +9,10 @@ test("release guide gives alias then agent mapping order", () => {
 test("Playwright limitations do not cite an absent scratch patch", () => {
   for (const path of ["docs/harnesses.md", "src/parity/reasons-run-w2.ts", "src/parity/reasons-session-w2.ts"]) {
     expect(read(path)).not.toContain("scratch/fix/w2-playwright.patch");
-    expect(read(path)).toContain("CLI refuses the flag");
+    // The Agy and OpenHands rows that said "CLI refuses the flag" are gone:
+    // both harnesses carry the server now (tests/agy-playwright-run.test.ts,
+    // tests/openhands-mcp.test.ts).
+    expect(read(path)).not.toContain("shared run activation is not implemented");
   }
 });
 test("changelog describes caller-owned homes on all session agents", () => {

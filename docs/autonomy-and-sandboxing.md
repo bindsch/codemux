@@ -22,20 +22,20 @@ Read-only runs under scode `--ro` on every harness; the rows below name each har
 | Antigravity | Plan + required scode | Print-mode soft denials (default) | Accept edits, with headless command grant | Skip permissions |
 | Aider | dry-run | Decline headless confirmations | Auto-confirm | Auto-confirm |
 | Cline | Plan | Auto-approve false | Auto-approve true | Auto-approve true |
-| Copilot | Plan | Allow read | Allow all tools | Allow all tools, paths, and URLs |
-| Cursor | Plan + required scode | Default approvals (print mode rejects a command that needs approval) | Auto-review | Force |
+| Copilot | Plan, with URLs allowed | Allow read, with URLs allowed | Allow all tools, with URLs allowed | Allow all tools, paths, and URLs |
+| Cursor | Plan, with force and an allowlist of read and web tools + required scode | Force, with an allowlist of read, edit, and web tools; Cursor's default approvals when the operator's Cursor configuration has allow rules or MCP servers | Auto-review | Force |
 | Droid | Default (read-only mode: no execution without --auto) | Native low | Native medium | Native high |
 | Goose | chat | approve | smart_approve | auto |
-| Gemini | plan | default | yolo | yolo |
+| Gemini | plan, with a policy rule that allows `web_fetch` | default, with the same rule | yolo | yolo |
 | Kimi | Interactive plan | Interactive prompting | Interactive yolo | Interactive auto |
 | OpenHands | Interactive always-ask | Interactive always-ask | Interactive always-ask | Always approve (the headless default) |
 | OpenCode | Plan + required scode | Build | Build | Build + auto |
 | Pi | No extensions; read/grep/find/ls | No extensions; add edit/write | Default tools | Default tools |
-| Qwen | plan | default | auto (classifier approves shell commands) | yolo |
+| Qwen | plan, with `--allowed-tools web_search,web_fetch` | default, with the same grant | auto (classifier approves shell commands), with the same grant | yolo |
 
 Kimi 2.5.2's headless `--prompt` rejects its interactive autonomy flags (`--plan`, `--yolo`, `--auto`) and their hidden yolo aliases (`--yes`, `--auto-approve`). OpenHands 1.16.0 headless mode auto-approves: its TUI selects the never-confirm policy whenever `--headless` is set. Their headless boundaries therefore depend on scode, not the interactive rows. Antigravity can soft-deny a headless approval while still exiting 0; native success alone does not establish that a requested action ran.
 
-Each cell names what carries the level: a harness flag, the harness's own default state, a stdin answer, or an environment variable; where no native headless carrier exists, scode alone carries the level and the cell says so. Kimi at every level, OpenHands below high, and Pi at medium and high have no native headless carrier, so scode carries them; OpenHands high, Antigravity low, Cursor low, and Droid read-only are carried by the harness's own default state; Aider low is carried by the stdin decline stream; Goose is carried by `GOOSE_MODE`. `codemux autonomy` prints the carrier class per cell.
+Each cell names what carries the level: a harness flag, the harness's own default state, a stdin answer, or an environment variable; where no native headless carrier exists, scode alone carries the level and the cell says so. Kimi at every level, OpenHands below high, and Pi at medium and high have no native headless carrier, so scode carries them; OpenHands high, Antigravity low, and Droid read-only are carried by the harness's own default state; Aider low is carried by the stdin decline stream; Goose is carried by `GOOSE_MODE`. `codemux autonomy` prints the carrier class per cell.
 
 Aider's low row declines headless confirmations through its stdin: codemux feeds a repeating stream of `n` lines for the child's whole lifetime and never sends EOF while it lives, because aider reads EOF as acceptance of a yes-default confirmation prompt. The stream is bounded and paced: one pending write at a time, and at most one block of 64 lines every 10 ms. A child that stops reading does not grow codemux's memory, and a child that discards its stdin does not keep codemux busy. The child's exit or the run's own termination ends the feeding. Runs and session turns both behave this way.
 
@@ -49,9 +49,37 @@ Claude's subprocess environment hardening can reset its requested native mode to
 
 Persistent Claude and Z.AI sessions map autonomy with different flags by design: no web grants, medium keeps only the scoped edit grant (no shell grant), and high is `--permission-mode default` plus an explicit grant list rather than the bypass flag, so the session ceiling still answers every tool call. The meaning of each level is unchanged; the flags are not. `codemux autonomy` prints the session note per agent.
 
-For programmatic Claude and Z.AI requests, `web: false` denies both tools even when `autonomy` is omitted. A defined `web` value must be a boolean. Programmatic requests meet the CLI's Playwright option rules in the shared validators: `enablePlaywrightMcp: true` is refused without `sandboxed: true`, refused for an agent whose command builder never attaches the server, and refused with `hermetic: true` or `tools: "none"`; the unsandboxed interactive entry point refuses it outright.
+For programmatic Claude and Z.AI requests, `web: false` denies both tools even when `autonomy` is omitted. A defined `web` value must be a boolean. Programmatic requests meet the CLI's Playwright option rules in the shared validators: `enablePlaywrightMcp: true` is refused without `sandboxed: true`, refused for an agent whose command builder never attaches the server, and refused with `hermetic: true` (except on OpenHands and Droid, which require it) or `tools: "none"`; the unsandboxed interactive entry point refuses it outright.
 
-A Claude or Z.AI launch with `--enable-playwright-mcp` grants the server's tools on a headless `run` at every level (`mcp__playwright` in `--allowedTools`), because the default permission mode refuses an ungranted MCP tool. `read-only` and `low` deny the server's code-execution tools (every tool named `browser_run_code*`), which run code in the server's own process and would otherwise give those levels a shell. Its scode argv adds two allows: the launch's private socket directory under `/tmp`, removed when the launch ends, and the Playwright browser install directory when it exists, read-only at every trust level because it holds executables that run outside the sandbox at other times. The server's registry of running browsers, which Playwright writes at launch and keeps in the default cache directory, is moved into the socket directory. The server runs with `--isolated` and `--no-sandbox`: Chromium's own sandbox cannot nest inside scode's, so scode is the only boundary around the browser. A `--sandbox-block` that overlaps either directory is refused. See the [option's rules](cli.md).
+A Claude or Z.AI launch with `--enable-playwright-mcp` grants the server's tools on a headless `run` at every level (`mcp__playwright` in `--allowedTools`), because the default permission mode refuses an ungranted MCP tool. `read-only` and `low` deny the server's code-execution tools (every tool named `browser_run_code*`), which run code in the server's own process and would otherwise give those levels a shell. The same rule holds on every agent and on `run`, `tui` and `session`: below `medium` codemux's MCP tool filter runs in front of the server and removes those tools, and no agent refuses the option for the lack of a per-tool setting ([the rule](cli.md#shared-launch-options)). Its scode argv adds two allows: the launch's private socket directory under `/tmp`, removed when the launch ends, and the Playwright browser install directory when it exists, read-only at every trust level because it holds executables that run outside the sandbox at other times. The server's registry of running browsers, which Playwright writes at launch and keeps in the default cache directory, is moved into the socket directory. The server runs with `--isolated` and `--no-sandbox`: Chromium's own sandbox cannot nest inside scode's, so scode is the only boundary around the browser. A `--sandbox-block` that overlaps either directory is refused. See the [option's rules](cli.md).
+
+### Web fetch and search per level
+
+What a `run` can do on the web at each level, from live runs through codemux on 2026-12-24. "works" means a run at that level made the tool call and it returned content. Every other entry is a gap in the parity cells `run.web-fetch.<level>` and `run.web-search.<level>`, and the [Harness limitations](harnesses.md#harness-limitations) table gives each reason.
+
+| Harness | Tool | Read-only | Low | Medium | High |
+| --- | --- | --- | --- | --- | --- |
+| Claude, Z.AI | fetch, search | works | works | works | works |
+| Cursor | fetch, search | works | works | denied | works |
+| Kimi | fetch, search | works | works | works | works |
+| Copilot | fetch | works | works | works | works |
+| Copilot | search | no tool | no tool | no tool | no tool |
+| Qwen | fetch | works | works | works | works |
+| Qwen | search | no tool | no tool | no tool | no tool |
+| Cline | fetch | works | denied | works | works |
+| Cline | search | no tool | no tool | no tool | no tool |
+| Gemini | fetch, search | not shown | not shown | not shown | not shown |
+| Droid | fetch, search | not shown | not shown | not shown | not shown |
+| OpenHands, Aider | fetch, search | no tool | no tool | no tool | no tool |
+| OpenCode, Goose, Pi | fetch, search | not shown | not shown | not shown | not shown |
+| Codex, Antigravity | fetch, search | not probed | not probed | not probed | not probed |
+
+- Claude and Z.AI were shown on hermetic runs. A plain run was not probed here: under the strict sandbox the operator's own prompt hook could not be read and blocked the prompt.
+- Cursor at `medium` asks for approval of each web call and a headless run has no one to answer. Only `--force` allows a fetch, and `--force` removes the review that defines `medium`. At `low`, a run on an operator configuration that has allow rules (`Shell(ls)`) or MCP servers keeps Cursor's default approvals, so those rules work and the web calls are rejected; `--hermetic` runs do not use that configuration.
+- Cline at `low` asks for approval of every tool call on a terminal, and has one approval switch for all tools, so the fetch cannot be allowed alone.
+- Copilot, Gemini and Qwen needed a grant from codemux below `high`: Copilot's URL permission, a Gemini policy rule for `web_fetch` at `read-only` and `low`, and Qwen's `--allowed-tools` for the two web tools at `read-only`, `low` and `medium`. File changes and shell commands keep each level's own gate. A session that asks its caller at `low` gets no such grant: the caller decides.
+- "not shown" for Gemini and Droid: the tools are offered and the calls ran without a denial, but the result comes from the provider (Gemini) or from Factory (Droid), and the probes ran against a stand-in provider without those logins. For OpenCode, Goose and Pi no probe reached a tool call.
+- Kimi, Copilot, Qwen and Cline were shown on Linux against a stand-in model: the model's choice of tool was scripted, and the tool ran for real.
 
 ### Medium shell execution
 
@@ -66,7 +94,7 @@ Codemux maps read-only to scode `--ro` and other levels to `--rw`. Standard trus
 | Option | Effect |
 | --- | --- |
 | `--sandbox-trust standard` | Default scode trust policy. |
-| `--sandbox-strict` | Requires `--sandbox`. Deny-default filesystem access; keep project, system, scratch, detected harness state, and explicit grants. Overrides trusted's strict-off setting. External hooks can still fail, and most harnesses have no live strict certification; see [strict limitations](harnesses.md#harness-limitations). |
+| `--sandbox-strict` | Requires `--sandbox`. Deny-default filesystem access; keep project, system, scratch, detected harness state, and explicit grants. Overrides trusted's strict-off setting. Hook programs outside the project need the `sandboxAllowRo` list in the [configuration](configuration.md), and a strict TUI on macOS needs scode 0.7.1 or newer. Run, check, and session are certified live on every harness, and the TUI on every harness except droid, whose interactive launch asks for a Factory login no probe machine holds; see [strict limitations](harnesses.md#harness-limitations). |
 | `--sandbox-trust trusted` | Broader trust under scode's policy; independent of autonomy. |
 | `--sandbox-trust untrusted` | Scode's strict, no-network, scrubbed, read-only preset. Harness state is denied; persistent sessions refuse it. |
 | `--sandbox-no-net` | Add network denial. Remote providers will generally be unreachable. |
@@ -78,7 +106,7 @@ Codemux maps read-only to scode `--ro` and other levels to `--rw`. Standard trus
 
 Scode enforcement depends on the installed scode version and platform. The version check verifies the stated minimum, not every operating-system restriction; a prerelease of the minimum (for example `0.6.0-rc1` against the `0.6.0` floor) counts as below it, the same ordering harness versions follow. Harness-native enforcement also remains version-sensitive.
 
-With scode 0.6.7+, executable exceptions use exact-file `--allow-ro` grants. Strict and untrusted executable checks accept them, and strict can read executables behind nested `env` wrappers outside system roots. Older scode retains writable `--allow` exceptions and strict refusals. Caller blocks and refusals for writable state covering executable code remain in force. Under `--sandbox-strict`, scode 0.6.7+ also receives read-only runtime grants: the nearest `package.json` above the project, OpenCode's `~/.opencode` install directory (writable, and refused for an ordinary launch, on older scode), the Python virtual environment of Aider and OpenHands, the directory of Cursor's executable, and Kimi's `~/.agents`. Strict's writable runtime grants cover Claude's macOS scratch directory and OpenCode's and Goose's state directories. [Isolation](isolation.md) lists each grant and its conditions. `--print-sandbox` and `verify --show-scode` use the resolved scode version to select the policy. See [isolation](isolation.md#directory-and-login-requirements) for the remaining runtime limits.
+With scode 0.6.7+, executable exceptions use exact-file `--allow-ro` grants. Strict and untrusted executable checks accept them, and strict can read executables behind nested `env` wrappers outside system roots. Older scode has no read-only grant: a launch whose harness executable is inside a blocked operator store is refused with exit 64, because codemux never grants the executable writable, and strict refuses wrapped executables. Caller blocks and refusals for writable state covering executable code remain in force. Under `--sandbox-strict`, scode 0.6.7+ also receives read-only runtime grants: the nearest `package.json` above the project, OpenCode's `~/.opencode` install directory (a strict OpenCode launch from it is refused on older scode), the Python virtual environment of Aider and OpenHands, the directory of Cursor's executable, and Kimi's `~/.agents`. Strict's writable runtime grants cover Claude's macOS scratch directory, Goose's state directories, and the cache and state directory codemux keeps for strict OpenCode launches (never the operator's own). [Isolation](isolation.md) lists each grant and its conditions. `--print-sandbox` and `verify --show-scode` use the resolved scode version to select the policy. See [isolation](isolation.md#directory-and-login-requirements) for the remaining runtime limits.
 
 ### Conditional scode requirements
 
@@ -86,9 +114,10 @@ With scode 0.6.7+, executable exceptions use exact-file `--allow-ro` grants. Str
 | --- | --- |
 | Ordinary sandboxed launch | General scode minimum 0.2.0. |
 | Any sandboxed launch on macOS | Scode 0.6.11 or newer. It denies the Mach services a keychain or authorization dialog is requested through (`com.apple.authd`, the security agent names, and `com.apple.securityd.xpc`) whenever the login-store grant is not applied, so a sandboxed harness cannot make macOS show a keychain dialog. Older versions refuse before any harness process starts; see [private homes and the macOS default keychain](isolation.md#private-homes-and-the-macos-default-keychain). |
+| `tui --sandbox-strict` (or `--sandbox-trust untrusted`) on macOS | Scode 0.7.1 or newer. Through 0.7.0 the macOS strict profile refuses terminal control requests, so no TUI can set raw mode. An older scode refuses the launch with exit 64 before any harness process starts. Linux has no such floor. |
 | Native login-store policy | Scode 0.6.8+ receives `--login-store` when the grant is effective, otherwise `--no-login-store`. Older scode receives neither flag. The grant is off by default. |
 | Opted-in macOS launch with an existing `Library/Preferences/com.apple.security.plist` | Requires scode 0.6.7+ for `--allow-ro`. Older versions refuse the launch; codemux never falls back to a writable preference grant. |
-| `--sandbox-strict` | The flag exists in scode 0.2.0. Live runtime grants were checked against scode 0.6.5 and 0.7.0 on macOS; accepting the flag does not certify a harness or customization. Ordinary OpenCode (run, check, session) and Cursor (run, check) launches answered OK with 0.7.0. |
+| `--sandbox-strict` | The flag exists in scode 0.2.0. Live runtime grants were checked against scode 0.6.5 and 0.7.0 on macOS; accepting the flag does not certify a harness or customization. Ordinary OpenCode and Cursor launches (run, check, session) answered OK with 0.7.0. On 2026-12-09, run, check, and session answered OK with 0.7.0 for fourteen more harnesses, on Linux and macOS; [harness limitations](harnesses.md#harness-limitations) lists each probe and how it reached a model. |
 | Any sandboxed Antigravity headless run, including API-key/file-token login | Scode 0.6.0 or newer. |
 | Scrubbed launch whose injected environment carries its only credential, including provider overrides and Z.AI | A scode that documents `--keep-env` in help, introduced in 0.6.0. Missing support refuses before spawn. |
 | Scrubbed launch without a required injected credential | Use `--keep-env` if supported; otherwise omit the unsupported flag and preserve the older scrub behavior. A plain macOS Claude launch is in this row: the `CLAUDE_SECURESTORAGE_CONFIG_DIR` it injects selects a Keychain item and is not a credential, so scode older than 0.6.0 still runs it. Under `--sandbox-trust untrusted` the selector is neither exempted nor passed to the child, since that trust level never receives the login store. |
@@ -98,6 +127,18 @@ With scode 0.6.7+, executable exceptions use exact-file `--allow-ro` grants. Str
 The exemption covers names injected by the adapter, not every ambient credential. The same policy applies to run, TUI, and session spawns. A `--pass-env` variable is not automatically exempt from scode's credential-pattern scrub.
 
 Codemux removes ambient `SCODE_*` variables, except the accounting values it sets itself. It trust-checks both wrapper and harness executables and rejects known executable project configuration before launch. These checks do not make a same-user concurrent process or administrator-managed configuration untrusted to the operating system.
+
+### What codemux runs outside the sandbox
+
+Codemux itself runs as the operator, outside scode, and the working directory is writable by the sandboxed harness (and its content comes from the checkout). So codemux starts nothing there that the directory can steer:
+
+- It never runs git. A session's derived `file_change` events come from a walk that lists and stats files ([sessions](sessions.md#file-changes)).
+- Every probe (`<harness> --version`, `scode --version`, `scode --help`, `usagemux`) runs in `/`, not in the working directory, so a `bunfig.toml`, a `.env` or a version manager's project file there is not read by it. A harness started through a version manager's shim is therefore probed at the manager's global version, which can differ from the version the project file selects for the launch.
+- A harness executable is refused when the path it was found at, or any link on the way to the file, lies inside the working directory, also when the link points at a trusted program outside it (`bin/opencode -> /bin/sh` in a project directory on `PATH`). The same rule holds for Aider's console script and the Python interpreter it names, for the isolated entry point and for the helper that asks Aider's or OpenHands's litellm for an endpoint.
+- The litellm helper reads the files Aider itself would load from the working directory (`.aider.conf.yml`, `.env`, `.aider.model.settings.yml`) to name the run's endpoint. It parses them as data, with the network closed and Python started with `-I`; it starts no command they name.
+- The programs left are the harness under scode, fixed system tools by absolute path (`ps`, `mkfifo`, and on macOS `id`, `dscl`, `plutil`, `getconf`), the Playwright MCP server of the Aider tool loop, which runs under scode like the harness, and the experiment MCP server the operator's spec names, which runs in the working directory as the spec's own program and is refused when its executable is inside that directory.
+
+`tests/operator-exec-structure.test.ts` fails when a source file starts git or adds a captured command that runs in the working directory.
 
 [Isolation](isolation.md) covers customization loading and tool restrictions. [Authentication](authentication.md) covers writable harness credentials.
 
@@ -147,7 +188,7 @@ The provider list:
 
 | Harness | Reachable hosts (port 443) |
 |---|---|
-| Claude | `api.anthropic.com`, `platform.claude.com` |
+| Claude | `api.anthropic.com`, `platform.claude.com` (not `platform.claude.com` for a headless launch that shares the Keychain login on macOS: see [the refresh guard](authentication.md#automation-and-the-shared-claude-login)) |
 | Z.AI | `api.z.ai` |
 | Codex | `chatgpt.com`, `auth.openai.com`, `api.openai.com` |
 | Cursor | `api2.cursor.sh`, `api2direct.cursor.sh` |
@@ -166,8 +207,6 @@ Nine harnesses have no list of their own. For them the mode needs a
   `oauth2.googleapis.com` with the HTTP header `Host: www.google.com` was
   answered by `www.google.com`. The header is inside TLS, where the proxy
   cannot read it, so the proxy cannot keep such a run to the provider.
-  Antigravity takes no provider override, so the mode is not available for
-  it at all.
 - Copilot reaches its provider through `api.github.com`, which also serves
   the content of public repositories.
 - OpenCode, Pi, Goose, Aider, OpenHands, and Cline serve several providers,

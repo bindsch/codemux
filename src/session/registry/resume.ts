@@ -1,6 +1,8 @@
 // Resume guard bundle: resume probes and lookups, hold state, and the
 // entry judgment that decides whether a record may be resumed.
 // src/session/registry.ts owns the module surface.
+import { NATIVE_ID_AGENTS, PENDING_MOVE_AGENTS } from "../rebind-state.js";
+import { readNativeSession, writeNativeSession } from "./native-ids.js";
 import type { AutonomyLevel } from "../../types.js";
 import { currentProcessIdentity, processIdentityAlive, resolveRegistryPath } from "../registry-io.js";
 import { canonicalSandboxBlockPath, readRegistry, AUTONOMY_REACH_BY_AGENT, STRICT_AUTONOMY_REACH, TRUST_RANK, type RegistryFile, type SandboxTrust, type SessionRecord } from "./format.js";
@@ -58,7 +60,11 @@ export interface ResumeProbe {
 }
 
 export type ResumeLookup =
-  | { outcome: "ok"; entry: SessionRecord }
+  /** `native` is set by the claim, for the NATIVE_ID_AGENTS only: the
+   * harness's own id when a past move changed it, whether the harness
+   * has yet to make a recorded move, and, only while it has not, the
+   * directory its session is in (registry/native-ids.ts). */
+  | { outcome: "ok"; entry: SessionRecord; native?: { id: string | null; movePending: boolean; cwd?: string } }
   | { outcome: "not_found" }
   | { outcome: "refused"; reason: string }
   | { outcome: "untrusted"; reason: string }
@@ -196,8 +202,26 @@ export function claimForResume(path: string, id: string, probe: ResumeProbe): Re
       // lands (a busy lock) must not leave the old directory resumable
       // without the flag. The caller gets the entry as judged, which still
       // names the recorded directory.
-      if (probe.rebindCwd === true && entry.cwd !== probe.cwd) {
-        verdict = { outcome: "ok", entry: { ...entry } };
+      const moving = probe.rebindCwd === true && entry.cwd !== probe.cwd;
+      let native: { id: string | null; movePending: boolean; cwd?: string } | undefined;
+      if (NATIVE_ID_AGENTS.has(entry.agent)) {
+        const copies = PENDING_MOVE_AGENTS.has(entry.agent);
+        // The directory the harness's session is in goes into the
+        // native-session file before the record gets the new one: the move
+        // is pending while the two differ, whichever write a crash loses.
+        const known = readNativeSession(path, id);
+        const failure = !known.ok ? known.error : known.entry === null && moving && copies
+          ? writeNativeSession(path, id, { cwd: entry.cwd }, new Set(file.sessions.map((session) => session.id))) : null;
+        if (!known.ok || failure !== null) {
+          verdict = { outcome: "untrusted", reason: failure ?? "the native-session file did not read" };
+          return verdict.reason;
+        }
+        const held = known.entry?.cwd ?? entry.cwd;
+        const movePending = copies && held !== (moving ? probe.cwd : entry.cwd);
+        native = { id: known.entry?.native_id ?? null, movePending, ...(movePending ? { cwd: held } : {}) };
+      }
+      verdict = { outcome: "ok", entry: moving ? { ...entry } : entry, ...(native !== undefined ? { native } : {}) };
+      if (moving) {
         entry.sandbox_block = [...new Set([...movedBlockPaths(entry, probe), ...probe.sandboxBlock])].sort();
         entry.cwd = probe.cwd;
       }
@@ -266,6 +290,11 @@ function judgeResumeEntry(
       reason: `session ${id} belongs to agent ${entry.agent}, not ${probe.agent}`,
     };
   }
+  // Before the home rule: a strict Kimi or Qwen session lives in a private
+  // home, so a strict change also changes the home, and this is the cause.
+  if ((entry.sandbox_strict === true) !== (probe.sandboxStrict === true)) {
+    return { outcome: "refused", reason: `session ${id} cannot gain or lose --sandbox-strict on resume` };
+  }
   if (entry.harness_home !== probe.harnessHome) {
     return {
       outcome: "refused",
@@ -293,9 +322,6 @@ function judgeResumeEntry(
       outcome: "refused",
       reason: `session ${id} was created under scode and cannot resume unsandboxed`,
     };
-  }
-  if ((entry.sandbox_strict === true) !== (probe.sandboxStrict === true)) {
-    return { outcome: "refused", reason: `session ${id} cannot gain or lose --sandbox-strict on resume` };
   }
   if (entry.sandboxed && TRUST_RANK[probe.sandboxTrust] > TRUST_RANK[entry.sandbox_trust]) {
     return {

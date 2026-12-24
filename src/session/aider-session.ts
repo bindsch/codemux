@@ -16,7 +16,7 @@ import { featureFloor } from "../harness-contracts.js";
  * codemux-minted UUID (aider has none of its own), the history file
  * lives in a per-session directory under `~/.aider/.codemux/sessions/`,
  * and every turn runs `aider --chat-history-file <that file>
- * --restore-chat-history --message=<prompt>` — so what "state" means
+ * --restore-chat-history --message-file <prompt file>` — so what "state" means
  * here is aider's own chat history: the full user/assistant transcript
  * the next turn's prompt is rebuilt from, plus aider's own /undo and
  * summarization behavior on top of it, all carried by that one file.
@@ -24,8 +24,8 @@ import { featureFloor } from "../harness-contracts.js";
  * Wire facts pinned against the installed 0.86.2 (the adapter,
  * src/adapters/aider.ts, and its pinned flags): the headless negatives
  * ("n\n" × 64) must reach stdin because EOF means acceptance, the
- * prompt rides argv (`--message=`) so the run path's 32 KiB argv bound
- * applies per turn, and `--restore-chat-history` replays the file into
+ * prompt rides a private file (`--message-file`, the run path's carrier)
+ * under a 32 KiB per-turn cap, and `--restore-chat-history` replays the file into
  * the model's context before the new exchange.
  */
 
@@ -39,6 +39,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { aiderBaseFlags, AIDER_NO_TOOLS_FLAGS } from "../adapters/aider.js";
+import { aiderSessionAsks } from "./aider-ask.js";
 import type { AutonomyLevel, ReasoningEffort, ToolSelection } from "../types.js";
 import type { SessionCapabilities } from "./protocol.js";
 import type { SessionHold } from "./registry.js";
@@ -57,7 +58,8 @@ export const AIDER_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f]{
 /**
  * Capability flags for aider sessions (§3.4): live input yes (one caller
  * input, one aider process). Interrupt stops that child and removes its
- * unfinished history delta. There is no steering, permission round-trip,
+ * unfinished history delta. At --auto low the driver forwards aider's
+ * own confirmations to the caller (aider-ask.ts). There is no steering,
  * delta stream, or file-change stream. Local analytics report output tokens
  * and known cost at turn completion; history carries resume state.
  */
@@ -67,7 +69,7 @@ export function aiderSessionCapabilities(): SessionCapabilities {
     user_during_turn: false,
     steer: false,
     interrupt: true,
-    permissions: false,
+    permissions: true,
     deltas: false,
     file_changes: false,
     usage_stream: false,
@@ -93,6 +95,12 @@ export function aiderSessionAutonomyFlags(level: AutonomyLevel): string[] {
   }
 }
 
+/** The flag that carries a session turn's prompt. It names a private
+ * file, as the run path's does (src/adapters/aider.ts), so the prompt text
+ * is not in the process list. docs/session-protocol.md states this carrier
+ * and tests/session-prompt-carrier-docs.test.ts compares the two. */
+export const AIDER_SESSION_PROMPT_FLAG = "--message-file";
+
 export interface AiderSessionCommand {
   autonomy: AutonomyLevel;
   /** The `--model` value (already `openai/`-prefixed under a provider
@@ -110,14 +118,19 @@ export interface AiderSessionCommand {
   modelSettingsPath?: string;
   /** The per-session chat history file every turn appends to. */
   historyPath: string;
-  /** The turn's prompt (the `--message=` value, author prefix applied). */
-  prompt: string;
+  /** The private file that holds the turn's prompt, author prefix
+   * applied (aider-prompt-file.ts). The prompt text never enters argv. */
+  promptPath: string;
   /** The env(1) assignments a HERMETIC session turn is wrapped in (the
    * run path's HOME redirect, src/aider-hermetic.ts): when present the
    * command is wrapped, so session turns and hermetic runs cannot
    * drift. */
   hermeticEnvAssignments?: readonly string[];
   callerHome?: CallerHarnessHome;
+  /** The command words that start aider and the flags of the project's
+   * own settings (aiderRunStart, aider-launcher.ts); plain `aider` when
+   * absent. */
+  start?: { entry: readonly string[]; flags: readonly string[] };
 }
 
 /**
@@ -136,8 +149,8 @@ export function aiderSessionHermeticAssignments(home: string): string[] {
  * The per-turn spawn command: the shared headless flags with the session
  * history file, `--restore-chat-history` to replay it, then the run
  * adapter's flag order (model, weak model, autonomy, effort) and the
- * prompt as `--message=` — argv, so the run path's argv byte bound is
- * the per-turn cap the driver enforces before the ack. A hermetic turn
+ * prompt file as `--message-file`. The driver enforces the 32 KiB
+ * per-turn cap before the ack. A hermetic turn
  * wraps the command in the run path's env(1) shape.
  */
 export function buildAiderSessionCommand(command: AiderSessionCommand): string[] {
@@ -146,7 +159,8 @@ export function buildAiderSessionCommand(command: AiderSessionCommand): string[]
   // yes-always is store_true, not BooleanOptionalAction. Its false env
   // setting suppresses an inherited grant; the live stdin feeder denies.
   if (command.permissionPolicy === "deny") assignments.push("AIDER_YES_ALWAYS=false");
-  const argv = assignments.length === 0 ? ["aider"] : ["env", ...assignments, "aider"];
+  const entry = command.start?.entry ?? ["aider"];
+  const argv = assignments.length === 0 ? [...entry] : ["env", ...assignments, ...entry];
   const baseFlags = aiderBaseFlags(command.historyPath);
   const callerConfigFlags = new Set(["--config", "--env-file", "--model-settings-file", "--model-metadata-file"]);
   argv.push(...baseFlags.filter((flag, index) => !command.callerHome ||
@@ -173,7 +187,11 @@ export function buildAiderSessionCommand(command: AiderSessionCommand): string[]
     argv.push("--reasoning-effort", command.effort);
   }
   if (command.tools === "none") argv.push(...AIDER_NO_TOOLS_FLAGS);
-  argv.push(`--message=${command.prompt}`);
+  // An asking turn reads each question from stdout (aider-ask.ts). Without this flag aider 0.86.2 asks through
+  // prompt_toolkit even on a pipe, which ends the question with a newline before it reads the answer; with it,
+  // confirm_ask calls input(), whose question stays the unterminated end of the output while the process waits.
+  if (aiderSessionAsks(command)) argv.push("--no-fancy-input");
+  argv.push(...(command.start?.flags ?? []), AIDER_SESSION_PROMPT_FLAG, command.promptPath);
   return argv;
 }
 

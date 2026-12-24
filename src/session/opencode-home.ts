@@ -13,6 +13,7 @@ import type { CallerHarnessHome } from "./harness-home.js";
 import type { ProviderOverride } from "../provider-override.js";
 import type { RunContext } from "../run-context.js";
 import { writeOpencodeProviderConfig } from "../opencode-provider.js";
+import { ownDirectoryUnder } from "../own-directory.js";
 
 /** Provider overlays merge with caller settings and live beneath the caller root. */
 export function prepareOpenCodeCallerTurnContext(
@@ -31,6 +32,11 @@ export function prepareOpenCodeCallerTurnContext(
   }
   if (!printOnly) home.verify();
   const data = join(home.dir, ".local", "share", "opencode");
+  // The caller home was writable by an earlier turn's child, and verify()
+  // stops at the data root: the configuration (it holds the provider key)
+  // is written by path, so each directory down to OpenCode's own must be
+  // the home's own, never a link (src/own-directory.ts).
+  if (!printOnly) ownDirectoryUnder(home.dir, [".local", "share", "opencode"], "the OpenCode caller home");
   const config = printOnly
     ? { path: join(data, ".codemux", "provider-preview", "opencode.json"), finalize() {} }
     : writeOpencodeProviderConfig(data,

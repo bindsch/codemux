@@ -7,7 +7,8 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 test("hermetic session help states Qwen's native-store exception", () => {
   const command = new Command();
   registerSessionOptions(command, "claude");
-  expect(command.helpInformation()).toContain("Qwen keeps its native state store");
+  // The help wraps at the terminal width, so the sentence is compared with its line breaks folded.
+  expect(command.helpInformation().replace(/\s+/g, " ")).toContain("Qwen keeps its native state store");
 });
 
 test("Agy effort documentation leaves model suffix compatibility to the harness", () => {

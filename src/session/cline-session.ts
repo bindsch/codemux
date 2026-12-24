@@ -11,7 +11,7 @@ export const CLINE_SESSION_ID_PATTERN = sessionIdPattern(/^\d{13,}_[A-Za-z0-9_-]
 
 export function clineSessionCapabilities(): SessionCapabilities {
   return { live_input: true, user_during_turn: false, steer: false, interrupt: true,
-    permissions: false, deltas: true, file_changes: false, usage_stream: false, resume: true };
+    permissions: true, deltas: true, file_changes: false, usage_stream: false, resume: true };
 }
 
 /** ACP dispatch happens before --data-dir handling, so the launcher must

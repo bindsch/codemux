@@ -86,7 +86,7 @@ test("a replaced nested Playwright executable is rejected before the fake child 
     const checks = trustCheckedCommandChecks(command);
     writeFileSync(binary, "#!/bin/sh\nexit 23\n", { mode: 0o700 });
     await expect(spawnModule.spawnSessionChild([process.execPath, "-e", "process.exit(0)"], { PATH: process.env.PATH ?? "" }, {
-      cwd, sandboxed: false, autonomy: "read-only", extraExecutableChecks: checks,
+      cwd, agentId: "codex", sandboxed: false, autonomy: "read-only", extraExecutableChecks: checks,
     }, { onLine() {}, onFatal() {} })).rejects.toThrow("changed");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

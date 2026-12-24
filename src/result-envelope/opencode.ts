@@ -1,5 +1,5 @@
 import type { CodemuxResultBlock, RunRequest, RunResult } from "../types.js";
-import { appendDiagnostic, boundResultEnvelope, emptyUsage } from "./common.js";
+import { appendDiagnostic, boundResultEnvelope, emptyUsage, nativeRunId } from "./common.js";
 import { opencodeVerdict, type OpenCodeResultData } from "../plain-unwrap.js";
 
 /**
@@ -66,7 +66,7 @@ export function opencodeResult(
     model: servedModel ?? selectedModel,
     served_model: servedModel,
     usage,
-    session_id: null,
+    session_id: nativeRunId(data.sessionId),
     recording,
     failure_code: null,
     // The reply already joins every step's text (lane AN1); the last

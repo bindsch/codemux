@@ -55,7 +55,8 @@ function fixture(agent: Agent) {
       'printf "BEGIN\\n" >> "$CODEMUX_TEST_SCODE_ARGV"\nprintf "%s\\n" "$@" >> "$CODEMUX_TEST_SCODE_ARGV"\n' +
       'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\n[ "$#" -gt 0 ] || exit 99\nshift\nexec "$@"',
   };
-  const args = (flags: string[]) => ["-a", agent, "-s", "--auto", "low", "--cwd", cwd, "--timeout", "5",
+  // Kimi and OpenCode at medium: their print launchers are under test, and at low a turn runs over ACP (tests/session-acp-print-bridge.test.ts).
+  const args = (flags: string[]) => ["-a", agent, "-s", "--auto", agent === "kimi" || agent === "opencode" ? "medium" : "low", "--cwd", cwd, "--timeout", "5",
     "--shutdown-grace", "0.1", "--no-author-prefix", "--pass-env", "FAKE_STATE_DIR,FAKE_NATIVE_AGENT,CODEMUX_TEST_SCODE_ARGV", ...flags];
   const setup = () => {
     const mocks = [spyOn(processTable, "readProcessTable").mockReturnValue(new Map()),
@@ -145,7 +146,9 @@ test("OpenCode CLI provider overrides merge with caller customization each turn"
     expect(new Set(observations.map((value) => value.providerPath)).size).toBe(2);
     for (const observation of observations) {
       expect(observation.providerPath.startsWith(`${s.caller}/`)).toBe(true);
-      expect(observation.provider).toContain("provider.invalid");
+      // The session's meter stands in front of the override's endpoint and reads the answer's deltas (src/session/meter.ts).
+      expect(observation.provider).toMatch(/"baseURL": "http:\/\/127\.0\.0\.1:\d+\/[^"]*v1"/);
+      expect(observation.provider).not.toContain("provider.invalid");
       expect(observation.providerKey).toBe(true);
       expect(observation.config).toBe(s.contents);
       expect(observation.provider).not.toContain("synthetic-provider-key");

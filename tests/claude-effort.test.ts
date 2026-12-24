@@ -1,12 +1,19 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { ZaiAdapter } from "../src/adapters/zai.js";
-import { CLAUDE_NONE_MODELS, claudeEffortFlags, validateClaudeEffort } from "../src/claude-effort.js";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CLAUDE_NONE_MODELS, claudeEffortFlags, claudeModelOverridesFile, claudeSettingsFiles, validateClaudeEffort } from "../src/claude-effort.js";
+import { RUN_DECLARATIONS } from "../src/parity/declarations-run.js";
 import { claudeProviderPickerSettings } from "../src/claude-family.js";
 import { buildClaudeSessionCommand } from "../src/session/claude-session.js";
 
 const MESSAGE = "requires a verified thinking-disable model";
 const MODEL = "claude-sonnet-5";
+// A directory without Claude settings; the adapters below get a HOME without any either.
+mkdirSync(join(import.meta.dir, "../scratch"), { recursive: true });
+const CLEAN = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/claude-effort-")));
+afterAll(() => rmSync(CLEAN, { recursive: true, force: true }));
 
 describe("Claude native thinking disable", () => {
   test("maps native none independently of the token budget and preserves other effort flags", () => {
@@ -54,12 +61,20 @@ describe("Claude native thinking disable", () => {
   });
 
   for (const agent of ["claude", "zai"] as const) {
-    const adapter = agent === "claude" ? new ClaudeAdapter({ MAX_THINKING_TOKENS: "12000" })
-      : new ZaiAdapter({ ZAI_API_KEY: "synthetic-key", MAX_THINKING_TOKENS: "12000" });
-    test(`${agent} keeps public none closed while its owned builders carry the native mode`, () => {
-      expect(adapter.capabilities().effortLevels).not.toContain("none");
-      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "none" })).toThrow("does not support reasoning effort");
-      expect(() => adapter.validateTuiRequest(MODEL, undefined, undefined, "none")).toThrow("does not support reasoning effort");
+    const adapter = agent === "claude" ? new ClaudeAdapter({ MAX_THINKING_TOKENS: "12000", HOME: CLEAN })
+      : new ZaiAdapter({ ZAI_API_KEY: "synthetic-key", MAX_THINKING_TOKENS: "12000", HOME: CLEAN });
+    // Live on 2026-12-11 (Linux, Claude Code 2.1.317, provider override on a
+    // stand-in that recorded the requests): `--effort none` sent thinking
+    // type disabled (claude with claude-sonnet-5, zai with glm-5.3); without it, and with `--effort high`, adaptive.
+    test(`${agent} declares native none and its builders carry the native mode`, () => {
+      expect(adapter.capabilities().effortLevels).toContain("none");
+      expect(RUN_DECLARATIONS[agent]["run.effort.none-native"].state).toBe("supported");
+      // The adapter refuses an unverified direct request; the CLI never sends
+      // one (nativeNoneFallback, tests/effort-none-native-cli.test.ts).
+      expect(adapter.nativeNoneFallback(MODEL, undefined, CLEAN)).toBeNull();
+      expect(adapter.nativeNoneFallback("claude-opus-5-5", undefined, CLEAN)).toBe("thinking could not be turned off on model 'claude-opus-5-5'");
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "none", cwd: CLEAN })).not.toThrow();
+      expect(() => adapter.validateTuiRequest(MODEL, CLEAN, undefined, "none")).not.toThrow();
       const commands = [{}, { hermetic: true }, { resultJson: true }].map((extra) =>
         adapter.buildRunCommand({ agent, prompt: "x", model: MODEL, effort: "none", ...extra }));
       commands.push(adapter.buildTuiCommand(MODEL, undefined, "none"));
@@ -74,14 +89,39 @@ describe("Claude native thinking disable", () => {
     });
 
     test(`${agent} refuses invalid none before direct builds or request validation`, () => {
-      expect(() => adapter.validateRunRequest({ agent, prompt: "x", effort: "none" })).toThrow("does not support reasoning effort");
-      expect(() => adapter.validateTuiRequest(undefined, undefined, undefined, "none")).toThrow("does not support reasoning effort");
+      // The default is an alias on both (zai's `opus` maps to a GLM model the endpoint picks).
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", effort: "none", cwd: CLEAN })).toThrow(MESSAGE);
+      expect(() => adapter.validateTuiRequest(undefined, CLEAN, undefined, "none")).toThrow(MESSAGE);
       expect(() => adapter.buildRunCommand({ agent, prompt: "x", effort: "none" })).toThrow(MESSAGE);
       expect(() => adapter.buildTuiCommand(undefined, undefined, "none")).toThrow(MESSAGE);
-      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "none",
-        passthroughEnv: ["CLAUDE_CODE_EXTRA_BODY"] })).toThrow("does not support reasoning effort");
-      expect(() => adapter.validateTuiRequest(MODEL, undefined, undefined, "none", ["CLAUDE_CODE_USE_VERTEX"]))
-        .toThrow("does not support reasoning effort");
+      // A GLM id rides codemux's own picker settings, so zai takes none on it.
+      if (agent === "zai") {
+        expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: "glm-5.3", effort: "none", cwd: CLEAN })).not.toThrow();
+        expect(adapter.buildRunCommand({ agent, prompt: "x", model: "glm-5.3", effort: "none" }).join(" ")).toContain("--thinking disabled");
+      }
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: "claude-opus-5-5", effort: "none", cwd: CLEAN })).toThrow(MESSAGE);
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "none", cwd: CLEAN,
+        passthroughEnv: ["CLAUDE_CODE_EXTRA_BODY"] })).toThrow("--pass-env CLAUDE_CODE_EXTRA_BODY");
+      expect(() => adapter.validateTuiRequest(MODEL, CLEAN, undefined, "none", ["CLAUDE_CODE_USE_VERTEX"]))
+        .toThrow("--pass-env CLAUDE_CODE_USE_VERTEX");
+    });
+
+    test(`${agent} refuses none when a settings file the launch may load remaps model ids`, () => {
+      const project = mkdtempSync(join(CLEAN, "remap-"));
+      mkdirSync(join(project, ".claude"));
+      const file = join(project, ".claude", "settings.local.json");
+      writeFileSync(file, JSON.stringify({ modelOverrides: { [MODEL]: "claude-opus-5-5" } }));
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "none", cwd: project }))
+        .toThrow(`${agent} --effort none cannot be verified: ${file} sets modelOverrides`);
+      expect(() => adapter.validateTuiRequest(MODEL, project, undefined, "none")).toThrow("sets modelOverrides");
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "high", cwd: project })).not.toThrow();
+      // An empty map and an unparsable file remap nothing.
+      writeFileSync(file, JSON.stringify({ modelOverrides: {} }));
+      writeFileSync(join(project, ".claude", "settings.json"), "{ not json");
+      expect(() => adapter.validateRunRequest({ agent, prompt: "x", model: MODEL, effort: "none", cwd: project })).not.toThrow();
+      expect(claudeSettingsFiles({ HOME: "/h", CLAUDE_CONFIG_DIR: "/c" }, "/w").slice(0, 4))
+        .toEqual(["/c/settings.json", "/h/.claude/settings.json", "/w/.claude/settings.json", "/w/.claude/settings.local.json"]);
+      expect(claudeModelOverridesFile([join(project, "absent.json"), file])).toBeNull();
     });
 
     test(`${agent} keeps omitted effort unchanged and carries an owned provider picker`, () => {

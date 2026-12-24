@@ -9,12 +9,13 @@ import { CatalogDelivery } from "./experiment-relay-catalog.js";
 import { ExperimentFailure, ExperimentFailureCode, experimentFailure, ExperimentRecording, resultContentSha256, type ExperimentRecord } from "./experiment-records.js";
 import { ExperimentServer, MAX_EXPERIMENT_MESSAGE_BYTES, type JsonObject } from "./experiment-server.js";
 import { PIPE_GIVE_UP_MS } from "./process-runner.js";
+import { asRunSecret } from "./run-secrets.js";
 import { ExperimentRelayResponse, RELAY_SSE_KEEPALIVE_MS, RELAY_SSE_SWITCH_MS } from "./experiment-relay-response.js";
 import { MAX_NATIVE_CALL_ID_CHARS, nativeCallIdBytes,
   parseRelayMessage,
   readRelayBody,
   rejectRelayOversized,
-  relayDeclaresBody,
+  relayDeclaresBody, relayErrorFailure,
   RelayRequestOversized,
   respondRelay,
 } from "./experiment-relay-respond.js";
@@ -33,7 +34,7 @@ type ForwardedResponse = { reply?: JsonObject; call?: ExperimentRelayCall; dispa
 /** The experiment server stays outside the harness sandbox. Only this
  * authenticated loopback endpoint is passed to the harness's MCP client. */
 export class ExperimentHttpRelay {
-  readonly token = randomBytes(32).toString("hex");
+  readonly token = asRunSecret(randomBytes(32).toString("hex")); // in the child's environment or a settings file, by harness
   readonly calls: ExperimentRelayCall[] = [];
   resolveCallId?: (call: ExperimentRelayCall, request: JsonObject) => Promise<string>;
   validateResult?: (result: JsonObject) => void;
@@ -219,10 +220,8 @@ export class ExperimentHttpRelay {
           result_sha256: resultContentSha256(call.result.content) });
         this.callsDelivered++;
       }
-      if (reply?.error !== undefined && !expected_error) {
-        const detail = typeof reply.error?.message === "string" ? `: ${reply.error.message}` : "";
-        this.fail(new ExperimentFailure(ExperimentFailureCode.ServerError, `experiment MCP ${message.method} returned a JSON-RPC error${detail}`));
-      }
+      const failure = expected_error ? null : relayErrorFailure(this.record, message, reply);
+      if (failure) this.fail(failure);
     } catch (error) {
       if (error instanceof RelayRequestOversized) {
         // The client's upload fit the bound; the relay's own framing did

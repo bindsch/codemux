@@ -12,8 +12,12 @@ Upgrade from 2.0.3: codemux previously read the Keychain and copied a short-live
 
 ## What it does
 
-- Launches 16 harnesses with normalized options and autonomy; 15 adapters
-  (every harness but Aider) also return structured `--result-json` results.
+- Launches 16 harnesses with normalized options and autonomy; every adapter
+  also returns structured `--result-json` results.
+- `--events-out <path>` saves a run's event stream while it goes: normalized
+  events (messages, tool calls, tool results, usage) in one file and the
+  harness's own lines in `<path>.native`
+  ([events-out](https://github.com/bindsch/codemux/blob/main/docs/events-out.md)).
 - Hermetic runs keep the operator's settings, memory, skills, and hooks out
   of a launch — a project's own rules are suppressed too; only
   `--experiment-project-settings` loads them back
@@ -113,8 +117,10 @@ lists options, defaults, incompatibilities, and exit codes.
 - Hermetic mode suppresses specified automatic customization loading. It does
   not make a result reproducible from a prompt alone. See
   [isolation and persistence](https://github.com/bindsch/codemux/blob/main/docs/isolation.md).
-- Some adapters place the prompt in process arguments, including Kimi even when
-  input comes from a file or stdin. See
+- Two carriers place the prompt in process arguments, where process inspection
+  can read it: Kimi for an inline `-p` prompt of at most 32 KiB, and the legacy
+  `qwen-coder` fallback. A Kimi prompt read from a file or stdin is sent on
+  stdin at any size. See
   [prompt transport](https://github.com/bindsch/codemux/blob/main/docs/cli.md#prompt-input).
 - A run's null codemux session ID is not a guarantee that the upstream harness
   retained no state. Resume requires a trustworthy registry entry and usable

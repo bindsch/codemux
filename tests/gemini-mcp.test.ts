@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -25,7 +26,8 @@ describe("Gemini native MCP settings", () => {
       const context = adapter.prepareRun(request);
       expect(context.playwrightMcpCheck).not.toBeNull();
       const settings = JSON.parse(readFileSync(join(context.geminiHermeticHome!.geminiDir, "settings.json"), "utf8"));
-      expect(settings.mcpServers.playwright).toEqual({ command: realpathSync(binary), args: [] });
+      // Review 22: the request states no level, so codemux's tool filter is in front of the server and the code-execution tools are excluded.
+      expect(ownServerEntry(settings.mcpServers.playwright)).toEqual({ command: realpathSync(binary), args: [], excludeTools: ["browser_run_code_unsafe", "browser_run_code"], filtered: true });
       expect(adapter.buildRunCommand(request, context)[1]).toBe(`GEMINI_CLI_HOME=${context.geminiHermeticHome!.home}`);
       expect(() => adapter.getRunEnv(request)).toThrow(/was not prepared/);
       adapter.cleanupRunSync(context);

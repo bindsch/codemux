@@ -35,6 +35,10 @@ export class KimiWireParser {
   private verified?: Step[];
   private assistants: JsonObject[] = [];
   private inventorySeen = false;
+  /** The wire log's own protocol version, from its metadata record. */
+  private protocol?: string;
+  /** Whether the log holds any `agent.message.appended` record. */
+  private messagesSeen = false;
 
   constructor(private readonly server: string, private readonly toolNames: () => ReadonlySet<string>,
     private readonly record: ExperimentRecord, private readonly toolDefinitions: () => readonly JsonObject[] | undefined,
@@ -67,6 +71,7 @@ export class KimiWireParser {
 
   accept(line: JsonObject): void {
     if (line.agentId !== undefined && line.agentId !== "main") throw new ExperimentFailure(Code.Protocol, "Unexpected Kimi subagent wire evidence");
+    if (line.type === "metadata" && typeof line.protocol_version === "string") this.protocol ??= line.protocol_version;
     if (line.type === "llm.tools_snapshot") {
       const expected = this.names();
       const actual = Array.isArray(line.tools) ? line.tools.map((tool: unknown) => kimiObject(tool)?.name) : [];
@@ -142,6 +147,7 @@ export class KimiWireParser {
         this.record("tool_result_delivered", toolResultDeliveredRecord(call.callId, timestamp(line.time)));
       }
     } else if (line.type === "agent.message.appended") {
+      this.messagesSeen = true;
       const entry = kimiObject(line.message), message = kimiObject(entry?.message);
       if (!entry || !message) throw new ExperimentFailure(Code.Protocol, "Invalid Kimi agent.message.appended");
       if (message.role === "assistant") this.assistants.push(entry);
@@ -259,6 +265,7 @@ export class KimiWireParser {
         (step.usageRecords !== 1 && !(isTimedOutFinal(step) && step.usage === undefined))))) {
       throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi wire log requires a completed step and exactly one usage record per turn");
     }
+    if (this.loopOnly()) { this.finishLoopOnly(); this.verified = completed; return; }
     if (completed.length !== this.assistants.length) throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi assistant message count does not match completed steps");
     for (const [index, step] of completed.entries()) {
       const entry = this.assistants[index]!, message = entry.message, meta = kimiObject(entry.meta);
@@ -309,6 +316,42 @@ export class KimiWireParser {
       }
     }
     this.verified = completed;
+  }
+
+  /**
+   * Kimi's wire protocol 1.5 (Kimi Code 2.10.0, read live on 2026-12-13)
+   * writes no `agent.message.appended` record: the assistant message and
+   * the tool message exist only as loop events (`content.part`,
+   * `tool.call` with `argsRaw`, `tool.result`). Such a log is read from
+   * the loop events alone. A log of an earlier protocol, or one that holds
+   * any message record, keeps the message checks.
+   */
+  private loopOnly(): boolean {
+    const [major, minor] = (this.protocol ?? "").split(".").map(Number);
+    return !this.messagesSeen && Number.isInteger(major) && Number.isInteger(minor) && (major! > 1 || (major === 1 && minor! >= 5));
+  }
+
+  /** The tool message of each call, as Kimi builds it from the loop
+   * result: the raw output parts, which the earlier protocol's tool
+   * message had to equal, and the projection the provider receives. */
+  private finishLoopOnly(): void {
+    for (const call of this.calls) {
+      if (!call.result) continue;
+      const parts = kimiOutputParts(call.result.output) as unknown[];
+      if (parts.some((part) => !kimiObject(part) || (kimiObject(part)?.type === "text" && typeof kimiObject(part)?.text !== "string"))) {
+        throw new ExperimentFailure(Code.Protocol, "Malformed Kimi tool.result output");
+      }
+      call.wireContent = parts as JsonObject[];
+      const projected = kimiProjectedResult(call.wireContent, call.result);
+      call.content = projected.content;
+      call.header = projected.header;
+      this.record("model_tool_result", { call_id: call.callId, content: call.content, output: call.content,
+        wire_content: call.wireContent, item: { type: "codemux.loop_projection", protocol_version: this.protocol } });
+      if (call.harnessRejectedArgs) {
+        if (typeof call.item.argsRaw !== "string") throw new ExperimentFailure(Code.Protocol, "Kimi rejected tool.call carries no raw arguments");
+        call.nativeArguments = call.item.argsRaw;
+      }
+    }
   }
 }
 

@@ -7,6 +7,7 @@ import { registerCallsCommand } from "./calls-command.js";
 import { registerCompleteCommand } from "./complete/command.js";
 import { registerSessionCommand } from "./session/cli.js";
 import { registerRunCommand } from "./run-command.js";
+import { guardSessionOutput, guardStderr } from "./run-secrets.js";
 import { registerTuiCommand } from "./tui-command.js";
 
 let configError: Error | undefined;
@@ -41,6 +42,11 @@ program
       (error.message.includes("--label") || error.message.includes("--by"));
     process.exit(missingLabelArgument ? 64 : error.exitCode);
   });
+
+// Secrets codemux gives a child (src/run-secrets.ts) never appear in its own
+// stderr lines, nor in the event lines a session writes to stdout.
+guardStderr();
+program.hook("preAction", (_program, action) => { if (action.name() === "session") guardSessionOutput(); });
 
 registerRunCommand(program, config, requireValidConfig);
 registerTuiCommand(program, config, requireValidConfig);

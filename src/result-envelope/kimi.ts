@@ -1,12 +1,14 @@
 import { join } from "node:path";
 import type { RunContext } from "../run-context.js";
 import type { CodemuxResultBlock, RunRequest, RunResult } from "../types.js";
-import { findKimiWireLog, kimiWireUsage, MAX_KIMI_WIRE_BYTES, readBoundedKimiFile } from "../kimi-wire-log.js";
+import { kimiAcpTurnFailure } from "../kimi-acp-home.js";
+import { KimiAcpRun } from "../kimi-acp-run.js";
+import { findKimiWireLog, kimiWireLengthStop, kimiWireUsage, MAX_KIMI_WIRE_BYTES, readBoundedKimiFile } from "../kimi-wire-log.js";
 import { appendDiagnostic, emptyUsage, envelopeBoundLine } from "./common.js";
 import { experimentFailure, type ExperimentFailure } from "../experiment-records.js";
 import { MAX_CAPTURE_BYTES, OUTPUT_LIMIT_EXIT_CODE } from "../process-runner.js";
 import { kimiWireShapedLine, parseKimiStreamLine } from "../session/kimi-session.js";
-import { AnswerCollector, answerBlockFields, assembleAnswer, type AnswerTranscript } from "../answer-complete.js";
+import { AnswerCollector, answerBlockFields, assembleAnswer, withTruncationNotice, type AnswerTranscript } from "../answer-complete.js";
 
 function parseEvents(stdout: string): { events: Record<string, unknown>[]; error?: string } {
   const events: Record<string, unknown>[] = [];
@@ -155,9 +157,17 @@ export function kimiResult(result: RunResult, request: RunRequest, brandHome: st
       throw new Error(`kimi stream-json has no session.resume_hint session id; cannot read ${join(brandHome, "sessions", "*", "session_<id>", "agents", "main", "wire.jsonl")}`);
     }
     if (hints.some((hint) => hint.session_id !== sessionId)) throw new Error("kimi stream-json contains conflicting session ids");
+    // The hint is written after the turn completes (session/kimi-session.ts),
+    // so it is the turn's terminal line. Informational meta lines carry no
+    // answer; an assistant or tool line after it is outside the completed turn.
+    const late = events.slice(events.indexOf(hints[0]!) + 1).find((event) => event.role === "assistant" || event.role === "tool");
+    if (late !== undefined) throw new Error(`kimi stream-json carries ${late.role === "tool" ? "a tool" : "an assistant"} line after its session.resume_hint`);
     const path = context?.experimentKimi?.evidence.wireLogPath ?? findKimiWireLog(brandHome, sessionId);
     if (context) context.kimiWireLogPath = path;
     usage = kimiWireUsage(path);
+    // The stream names no stop reason; the wire log's last step does.
+    if (kimiWireLengthStop(path)) { transcript.truncated = true; result = withTruncationNotice(result, "kimi", transcript); }
+    if (context?.stdoutSink instanceof KimiAcpRun) outputFailure ??= kimiAcpTurnFailure(path);
     if (request.experimentMcp) wireSurface = readBoundedKimiFile(path, MAX_KIMI_WIRE_BYTES);
     outputFailure ??= !reply.trim() ? "kimi printed no assistant reply in stream-json" : null;
   } catch (error) {
@@ -173,12 +183,12 @@ export function kimiResult(result: RunResult, request: RunRequest, brandHome: st
   const block: CodemuxResultBlock = {
     agent: "kimi", labels: request.labels ?? null, model: request.model ?? null,
     model_alias: request.modelAlias ?? null,
-    // No provider-reported evidence exists: the pinned stream-json lines
-    // (assistant, tool, meta resume hints) and the wire log's records
-    // (loop events, agent.message.appended, usage.record) carry no model
-    // field, so `model` above is codemux's own selection.
+    // No provider-reported evidence exists here: the stream-json lines
+    // (assistant, tool, meta resume hints) carry no model field. On Kimi's
+    // own login the adapter fills this from the wire log's `turn.ended`
+    // record afterwards (src/adapters/kimi-spend.ts).
     served_model: null,
-    usage, session_id: null, recording: context?.experimentRecording ?? null,
+    usage, session_id: sessionId, recording: context?.experimentRecording ?? null,
     failure_code: failure?.code ?? context?.experimentKimi?.relay.failureCode ?? null,
     ...answerBlockFields(transcript),
   };

@@ -23,6 +23,7 @@ import { recordSessionBeforeSpawn } from "./cli-record.js";
 import { resolveSessionRequest } from "./cli-request.js";
 import { resolveSessionContext, settleResumeClaim } from "./cli-resume.js";
 import { prepareSessionLaunch } from "./cli-launch.js";
+import { endSessionMeter } from "./session-spend.js";
 import { prepareSessionChild } from "./cli-spawn-prep.js";
 import { createSessionDriver } from "./cli-drivers.js";
 import { frameCallerStdin } from "./stdin-frame.js";
@@ -83,6 +84,8 @@ export function registerSessionCommand(
       };
       // Dispose driver signal handlers on any pre-spawn exit.
       let builtDriver: SessionDriver | null = null;
+      // The session's provider meter (session-meter.ts): closed on every way out, where it records the spend.
+      let endMeter = async (): Promise<void> => {};
       /** Aborting removes only a FRESH private directory (its record was
        * never confirmed); a resumed one stays — that removal is the end
        * path's (round 17, edges 1), the codex/kimi/agy home included. */
@@ -97,30 +100,9 @@ export function registerSessionCommand(
         requireValidConfig();
         assertSessionOptionsSupported(options);
         const {
-          agentId,
-          sessionSupport,
-          adapter,
-          override,
-          requestedAutonomy,
-          passthroughEnv,
-          enablePlaywrightMcp,
-          hermetic,
-          experimentProjectSettings,
-          sandboxOptions,
-          sandboxTrust,
-          sandboxNoNet,
-          sandboxScrubEnv,
-          sandboxBlock,
-          sessionTimeoutMs,
-          turnTimeoutMs,
-          permissionTimeoutMs,
-          shutdownGraceMs,
-          model,
-          modelAlias,
-          autonomy,
-          effort,
-          workdir,
-          runLike,
+          agentId, sessionSupport, adapter, override, requestedAutonomy, passthroughEnv, enablePlaywrightMcp,
+          hermetic, experimentProjectSettings, sandboxOptions, sandboxTrust, sandboxNoNet, sandboxScrubEnv, sandboxBlock,
+          sessionTimeoutMs, turnTimeoutMs, permissionTimeoutMs, shutdownGraceMs, model, modelAlias, autonomy, effort, workdir, runLike, maxBudgetUsd,
         } = resolveSessionRequest(options, config, command);
         const {
           registryPath,
@@ -131,7 +113,9 @@ export function registerSessionCommand(
           harnessHome,
           providerBaseUrl,
           resumeProbe,
+          sessionMeter,
         } = resolveSessionContext({
+          adapter, model, maxBudgetUsd, runLike,
           options,
           agentId,
           sessionSupport,
@@ -149,6 +133,7 @@ export function registerSessionCommand(
           sandboxBlock,
           workdir,
         });
+        endMeter = async () => { endMeter = async () => {}; await endSessionMeter(sessionMeter); };
         // The same --final predicate the driver options carry
         // (cli-drivers.ts): the end path alone stamps the record final,
         // and only after the removal (review round 10, edges 4; round
@@ -269,7 +254,7 @@ export function registerSessionCommand(
           turnAgentFreshHome: freshTurnHome,
         } =
           createSessionDriver({
-            harnessVersion: launch.harnessVersion,
+            harnessVersion: launch.harnessVersion, sessionMeter,
             options,
             agentId,
             adapter,
@@ -318,7 +303,7 @@ export function registerSessionCommand(
           sessionPrivateHome = aiderPrivateHome;
         }
         turnAgentFreshHome = freshTurnHome;
-        builtDriver = driver;
+        builtDriver = driver; sessionMeter?.onLimit?.((message) => driver.handleFatal({ kind: "spend-limit", error: message, bytes: 0 }));
         if (resumeId !== undefined) {
           // The claim was taken ahead of the launch preparation (see
           // above); the driver, built only now, is told about it so its
@@ -370,10 +355,9 @@ export function registerSessionCommand(
             const { env, longLivedSandboxOptions, validateBeforeSpawn } = buildLongLivedEnvironment();
             if (env === null) throw new Error("the long-lived session child has no environment");
             const loginStoreDenied = Boolean(options.sandbox) && sandboxLoginUnavailable(longLivedSandboxOptions, env);
-            claudeDriver?.setSandboxLoginStoreDenied(loginStoreDenied);
-            agyDriver?.setSandboxLoginStoreDenied(loginStoreDenied);
-            proc = await spawnSessionChild(argv, env, {
-              cwd: workdir,
+            claudeDriver?.setSandboxLoginStoreDenied(loginStoreDenied); agyDriver?.setSandboxLoginStoreDenied(loginStoreDenied);
+            const spawnChild = (command: string[]): Promise<SessionProcess> => spawnSessionChild(command, env, {
+              cwd: workdir, agentId,
               sandboxed: Boolean(options.sandbox),
               autonomy: requestedAutonomy,
               sandboxOptions: longLivedSandboxOptions,
@@ -398,6 +382,8 @@ export function registerSessionCommand(
               onLine: (line) => driver.handleHarnessLine(line),
               onFatal: (fatal) => driver.handleFatal(fatal),
             });
+            proc = await spawnChild(argv);
+            agyDriver?.setRespawn(argv, spawnChild, () => adapter.validateRunRequest(runLike));
           } catch (error) {
             // No child came: release the late-child hold or the end path
             // never exits (round 18, edges 1).
@@ -481,7 +467,7 @@ export function registerSessionCommand(
         process.exitCode = finalRemovalFailed ? Math.max(code, 1) : code;
       } catch (error) {
         // handleSessionAbort exits synchronously, so cleanup must precede it.
-        await cleanupAgyRun();
+        await cleanupAgyRun(); await endMeter();
         removeFinalProjectDir(codexSessionCatalog);
         handleSessionAbort(error, {
           spawnBegan: spawnBegan.value,
@@ -491,7 +477,7 @@ export function registerSessionCommand(
           builtDriver,
         });
       } finally {
-        await cleanupAgyRun();
+        await cleanupAgyRun(); await endMeter();
         finalizePlaywrightSocketDir(playwrightSockets);
         if (!removeFinalProjectDir(codexSessionCatalog)) process.exitCode = Math.max(Number(process.exitCode ?? 0), 1);
       }

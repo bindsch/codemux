@@ -153,14 +153,17 @@ export function usageFromAnthropic(usage: unknown): CompletionUsage {
   };
 }
 
-/** The OpenAI `usage` object a translated Anthropic answer carries. */
+/** The OpenAI `usage` object a translated Anthropic answer carries. A
+ * count the endpoint did not state is null, never zero: the caller must
+ * be able to tell "no tokens" from "not reported" (review 27). */
 export function openAIUsage(usage: CompletionUsage): Json {
+  const inputKnown = usage.inputKnown !== false, outputKnown = usage.outputKnown !== false;
   const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
   return {
-    prompt_tokens: prompt,
-    completion_tokens: usage.output,
-    total_tokens: prompt + usage.output,
-    prompt_tokens_details: { cached_tokens: usage.cacheRead },
+    prompt_tokens: inputKnown ? prompt : null,
+    completion_tokens: outputKnown ? usage.output : null,
+    total_tokens: inputKnown && outputKnown ? prompt + usage.output : null,
+    prompt_tokens_details: { cached_tokens: inputKnown ? usage.cacheRead : null },
   };
 }
 

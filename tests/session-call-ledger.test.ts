@@ -141,10 +141,10 @@ describe("the session ledger", () => {
         expect(turn.cwd).toBe(workDir);
         expect(turn.duration_ms).toBeGreaterThanOrEqual(0);
         expect(turn.usage).toEqual({
-          input_tokens: 60,
+          input_tokens: 100,
           output_tokens: 20,
           cached_input_tokens: 40,
-          total_tokens: 120,
+          total_tokens: 160,
           cost_usd: null,
         });
       }
@@ -160,10 +160,10 @@ describe("the session ledger", () => {
       // The cumulative usage session_ended reports, from the same fold:
       // two identical turns summed field-wise, cost still null.
       expect(session!.usage).toEqual({
-        input_tokens: 120,
+        input_tokens: 200,
         output_tokens: 40,
         cached_input_tokens: 80,
-        total_tokens: 240,
+        total_tokens: 320,
         cost_usd: null,
       });
     } finally {

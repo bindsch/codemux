@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { getDefaultConfig } from "../src/config.js";
 import { registerRunCommand } from "../src/run-command.js";
 import { agentsSupporting } from "../src/parity/index.js";
+import { AGENT_IDS } from "../src/adapters/index.js";
 import { createFakeBinaryEnv, READS_PROMPT } from "./helpers/cli.js";
 import { ENVELOPE } from "./helpers/call-ledger.js";
 
@@ -387,13 +388,12 @@ exit 0`;
     expect(outcome.stderr).toContain("--enable-playwright-mcp requires --sandbox");
   });
 
-  test("--no-web on a harness that keeps its own web tools is refused", async () => {
-    // agy keeps its web tools (a declared limitation); the list is the table's.
-    const outcome = await runCommand(["run", "-a", "agy", "--no-web", "-p", "test"]);
+  test("--no-web is carried by every harness; agy needs the sandbox for it", async () => {
+    // agy's carrier is an agent file in the private home a sandboxed launch owns.
+    expect([...agentsSupporting("run.no-web")].sort()).toEqual([...AGENT_IDS].sort());
+    const outcome = await runCommand(["run", "-a", "agy", "--no-sandbox", "--auto", "high", "--no-web", "-p", "test"]);
     expect(outcome.exitCode).toBe(64);
-    expect(outcome.stderr).toContain(
-      `--no-web applies to the ${agentsSupporting("run.no-web").join(", ")} agents only; agy keeps its own web tools`
-    );
+    expect(outcome.stderr).toContain("agy --no-web requires --sandbox");
   });
 });
 

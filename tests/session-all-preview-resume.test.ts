@@ -26,7 +26,7 @@ for (const agent of AGENT_IDS) {
           const old = new Date(Date.now() - 4 * 86_400_000); utimesSync(stale, old, old);
         }
         const before = treeSnapshot(f.home);
-        if (state === "directory" || agent === "cursor" || agent === "qwen") {
+        if (state === "directory" || agent === "qwen") {
           expect((await f.prepare(f.id)).child.printedSandbox).toBe(true);
         } else {
           await expect(f.prepare(f.id)).rejects.toThrow(state === "missing" ? "so it cannot resume" : /directory|symlink/);

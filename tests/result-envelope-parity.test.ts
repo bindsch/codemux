@@ -35,7 +35,7 @@ describe("gemini --result-json", () => {
     expect(RESULT_ANSWER_FIELD.copilot).toBe("content");
     expect(RESULT_ANSWER_FIELD.goose).toBe("content");
     expect(RESULT_ANSWER_FIELD.openhands).toBe("llm_message");
-    expect(RESULT_ANSWER_FIELD.aider).toBeUndefined();
+    expect(RESULT_ANSWER_FIELD.aider).toBe("reply"); // codemux builds Aider's envelope
   });
 
   test("parses the envelope: response, session id, stats arithmetic", () => {

@@ -6,7 +6,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { opencodeRealDataDir } from "../adapters/opencode.js";
 import { usageError } from "./cli-usage.js";
-import { turnAgentStateRoot } from "./turn-driver-homes.js";
+import { UsageRefusalError } from "../validation.js";
+import { turnAgentSessionStore, turnAgentStateRoot } from "./turn-driver-homes.js";
 import type { TurnAgentId } from "./turn-driver-core.js";
 
 /** The harness state home this session runs against (§4.5): the
@@ -127,20 +128,40 @@ export function codexHarnessHome(passthroughEnv: string[]): string {
   return join(homedir(), ".codex");
 }
 
-/** The harness home for the seven second-wave session agents (§4.5,
- * turn-driver-homes.ts turnAgentStateRoot): the brand state root the
- * agent's own store lives under — the plain session's recorded home
- * and every resume guard's comparison. A HERMETIC session records its
- * settled private home instead (the driver's settle), and the resume
- * path computes the session-keyed spelling from this root
- * (cli-resume.ts, the codex/kimi rule). PI_CODING_AGENT_DIR is
- * honored exactly when it is being passed through (the adapter's own
- * resolution rule); GEMINI_CLI_HOME and COPILOT_HOME never route a
- * session — their adapters refuse the pass-through outright, so there
- * is no redirect to honor. */
+/** The harness home of a PLAIN session of the second-wave session agents
+ * (§4.5): the store the harness process itself resolves from the
+ * environment it receives (turn-driver-homes.ts turnAgentSessionStore,
+ * src/harness-state-roots.ts) — the recorded home and every resume
+ * guard's comparison. Every redirect the child receives moves it, so a
+ * redirect that differs between two invocations refuses the resume. A
+ * redirect codemux cannot resolve to one directory is a usage error.
+ * `cwd` is the session's working directory (Qwen resolves a relative
+ * redirect against it). */
 export function turnAgentHarnessHome(
+  agent: TurnAgentId,
+  passthroughEnv: string[],
+  cwd?: string
+): string {
+  try {
+    return turnAgentSessionStore(agent, passthroughEnv, cwd);
+  } catch (error) {
+    if (error instanceof UsageRefusalError) usageError(error.message);
+    throw error;
+  }
+}
+
+/** The parent of a HERMETIC session's private homes: `.codemux-hermetic`
+ * under the agent's brand root (turnAgentStateRoot). The session records
+ * its settled private home, and the resume path computes the session-keyed
+ * spelling from this parent (cli-resume.ts, the codex/kimi rule). */
+export function turnAgentHermeticParent(
   agent: TurnAgentId,
   passthroughEnv: string[]
 ): string {
-  return turnAgentStateRoot(agent, passthroughEnv);
+  try {
+    return join(turnAgentStateRoot(agent, passthroughEnv), ".codemux-hermetic");
+  } catch (error) {
+    if (error instanceof UsageRefusalError) usageError(error.message);
+    throw error;
+  }
 }

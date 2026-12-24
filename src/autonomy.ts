@@ -132,14 +132,14 @@ export const AUTONOMY_EQUIVALENCE: Record<AgentId, AutonomyMapping> = {
   },
   cursor: {
     byLevel: {
-      "read-only": "--mode plan + required scode",
-      low: "default approvals (print mode rejects a command that needs approval)",
+      "read-only": "--mode plan with --force and an --allowed-tools list of read and web tools (no shell, edit or MCP tool) + required scode",
+      low: "--force with an --allowed-tools list of read, edit and web tools (no shell or MCP tool)",
       medium: "--auto-review",
       high: "--force",
     },
     carrier: {
       "read-only": "native",
-      low: "default",
+      low: "native",
       medium: "native",
       high: "native",
     },
@@ -174,6 +174,7 @@ export const AUTONOMY_EQUIVALENCE: Record<AgentId, AutonomyMapping> = {
       medium: "env",
       high: "env",
     },
+    sessions: "a session turn at low runs over `goose acp`, where the approve mode asks the caller before every tool call; `goose run` has nobody to ask and refuses the call",
     notes: "mapped via env wrapper",
   },
   gemini: {
@@ -204,7 +205,7 @@ export const AUTONOMY_EQUIVALENCE: Record<AgentId, AutonomyMapping> = {
       medium: "scode",
       high: "scode",
     },
-    sessions: "sessions pass no autonomy flags, like headless runs",
+    sessions: "sessions pass no autonomy flags, like headless runs; a session turn at low runs over `kimi acp` in its default mode, which asks before a shell command and runs a file write in the working directory by itself",
     notes:
       "interactive only: --prompt rejects --plan, --yolo, --auto and the hidden yolo aliases --yes and --auto-approve (2.5.2), so headless autonomy rests on scode",
   },
@@ -221,6 +222,7 @@ export const AUTONOMY_EQUIVALENCE: Record<AgentId, AutonomyMapping> = {
       medium: "scode",
       high: "default",
     },
+    sessions: "a session turn at low runs over `openhands acp` in its always-ask mode, which asks the caller before the agent's actions; the other levels run headless",
     notes:
       "--headless auto-approves (textual_app.py selects NeverConfirm whenever --headless is set, 1.16.0), so headless autonomy rests on scode; " +
       "--llm-approve is never emitted; high is the headless default state",
@@ -238,7 +240,7 @@ export const AUTONOMY_EQUIVALENCE: Record<AgentId, AutonomyMapping> = {
       medium: "native",
       high: "native",
     },
-    sessions: "same flags as run",
+    sessions: "same flags as run; a session turn at low runs over `opencode acp` with the build agent, which sends OpenCode's own permission questions to the caller",
     notes: "read-only requires scode because plan may write plan artifacts",
   },
   pi: {

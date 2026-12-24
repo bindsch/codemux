@@ -1,5 +1,6 @@
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
 import { copilotProviderConfiguration } from "../copilot-provider.js";
+import { routedBaseUrl } from "../provider-meter/route.js";
 import type { RunRequest } from "../types.js";
 import type { TurnCommandInput } from "./turn-driver-types.js";
 import type { CopilotRpcSessionConfig } from "./copilot-rpc-control.js";
@@ -24,7 +25,10 @@ export function buildCopilotRpcLaunch(input: {
   const binary = command.indexOf("copilot");
   if (binary < 0) throw new Error("Copilot RPC needs a Copilot adapter command");
   const mcp = command.indexOf("--additional-mcp-config");
-  const provider = adapter.providerOverride();
+  // The meter's URL while this run's provider meter is up (a result-JSON
+  // run): the runtime names it for each model request codemux performs.
+  const own = adapter.providerOverride();
+  const provider = own === null ? null : { ...own, baseUrl: routedBaseUrl(adapter.meterRouteKey(), adapter.id, own.baseUrl) };
   const project = request.experimentProjectSettings === true;
   const isolated = request.hermetic === true || turn.hermeticHome !== null;
   const discover = !isolated || project;

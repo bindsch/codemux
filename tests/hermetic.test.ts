@@ -125,9 +125,12 @@ describe("hermetic runs: the other harnesses refuse", () => {
   // declaration says so. Agy keeps its explicit read-only arm below.
   const supportedHermetic = new Set<string>(agentsSupporting("run.hermetic"));
   const supportedTools = new Set<string>(agentsSupporting("run.tools-none"));
-  test("at least one harness still refuses each feature", () => {
-    expect(AGENT_IDS.filter((id) => !supportedHermetic.has(id)).length).toBeGreaterThan(0);
-    expect(AGENT_IDS.filter((id) => !supportedTools.has(id)).length).toBeGreaterThan(0);
+  test("every harness has a hermetic mode and removes its tools on some run", () => {
+    // Cursor was the last without a hermetic mode (tests/cursor-hermetic.test.ts).
+    expect(AGENT_IDS.filter((id) => !supportedHermetic.has(id))).toEqual([]);
+    // Every harness removes its tools on some run since OpenHands gained
+    // its hermetic-only carrier (tests/openhands-no-tools.test.ts).
+    expect(AGENT_IDS.filter((id) => !supportedTools.has(id))).toEqual([]);
   });
   for (const agentId of AGENT_IDS) {
     if (agentId !== "agy" && supportedHermetic.has(agentId) && supportedTools.has(agentId)) continue;

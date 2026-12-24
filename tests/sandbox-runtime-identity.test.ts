@@ -29,21 +29,25 @@ for (const agent of ["claude", "zai", "opencode"] as const) {
   const env = { ...fake.env, HOME: home, PATH: `${bin}:${fake.env.PATH}`, ZAI_API_KEY: "synthetic",
     XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"),
     XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache") };
+  // A strict OpenCode launch takes its own cache and state, never the operator's (review 20).
+  const strictDir = join(home, ".local/share/opencode/.codemux-strict");
   const expected = agent === "opencode"
-    ? [join(home, ".opencode"), join(home, ".local/state/opencode"), join(home, ".cache/opencode")]
+    ? [join(strictDir, ".local/state/opencode"), join(strictDir, ".cache/opencode")]
     : process.platform === "darwin" ? [`/private/tmp/claude-${process.getuid!()}`] : [];
 
   test(`${agent} runtime grants survive native version symlink resolution and policy copying`, () => {
     const adapter = getAdapter(agent, env);
-    const command = resolveTrustedCommand(adapter.buildRunCommand({ agent, prompt: "unused", sandboxed: true, cwd }),
-      adapter.id, cwd, env.PATH);
-    expect(command[0]).toBe(target);
+    const request = { agent, prompt: "unused", sandboxed: true, cwd };
+    const context = agent === "opencode" ? adapter.prepareRun(request, "standard", { strict: true }, { printOnly: true }) : undefined;
+    const command = resolveTrustedCommand(adapter.buildRunCommand(request, context), adapter.id, cwd, env.PATH);
+    expect(command.filter((argument) => argument.startsWith("/") && !argument.startsWith("/usr/bin/env"))).toEqual([target]);
     for (const trust of ["standard", "trusted", "untrusted"] as const) {
       const options = structuredClone(resolveSandboxOptionsForAgent(adapter.id, "low", { strict: true, trust }));
-      expect(grants(buildScodeCommand(command, cwd, "low", options, "scode", env)))
+      // OpenCode's install directory needs scode's read-only grants.
+      expect(grants(buildScodeCommand(command, cwd, "low", options, "scode", env, agent === "opencode")))
         .toEqual(trust === "untrusted" ? [] : expected);
     }
-    expect(strictRuntimeGrants(agent, command, env, "darwin", 1234)).toEqual(
+    expect(strictRuntimeGrants(agent, command, env, "darwin", 1234, agent === "opencode")).toEqual(
       agent === "opencode" ? expected : ["/private/tmp/claude-1234"]);
   });
 
@@ -55,7 +59,7 @@ for (const agent of ["claude", "zai", "opencode"] as const) {
       const argv = result.stdout.trimEnd().split("\n");
       expect(argv).toContain(target);
       // The preview's scode has read-only grants, which take OpenCode's install directory.
-      expect(grants(argv)).toEqual(agent === "opencode" ? expected.slice(1) : expected);
+      expect(grants(argv)).toEqual(expected);
       const readOnly = argv.slice(0, argv.indexOf("--")).flatMap((value, index) => value === "--allow-ro" ? [argv[index + 1]!] : []);
       expect(readOnly.includes(join(home, ".opencode"))).toBe(agent === "opencode");
       expect(result.stderr).not.toContain("unexpected harness launch");

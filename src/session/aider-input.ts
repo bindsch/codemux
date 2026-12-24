@@ -11,15 +11,22 @@ import {
   applyAuthorPrefix,
   buildUserMessage,
   parseInputLine,
+  type InputMessage,
 } from "./protocol.js";
 import { AiderTurns } from "./aider-turns.js";
 
 export abstract class AiderCallerInput extends AiderTurns {
   private stdinClosed = false;
 
+  /** The permission requests a decision may name; the driver's asking sessions have some (aider-ask.ts). */
+  protected pendingPermissionIds(): Set<string> { return new Set<string>(); }
+  protected decidePermission(inputSeq: number, _message: Extract<InputMessage, { type: "permission_decision" }>): void {
+    this.ack(inputSeq, false, "unknown_request");
+  }
+
   /** One framed line from the caller's stdin. Never throws. The honest
    * capability matrix has already narrowed the reachable cases to
-   * `user` and `shutdown`. */
+   * `user`, `interrupt`, `permission_decision` and `shutdown`. */
   handleCallerLine(line: string): void {
     if (line.trim() === "") return;
     if (this.finished) {
@@ -33,7 +40,7 @@ export abstract class AiderCallerInput extends AiderTurns {
     const parsed = parseInputLine(line, {
       capabilities: this.capabilities,
       hasActiveTurn: this.fsm.state === "turn_active",
-      pendingRequestIds: new Set<string>(),
+      pendingRequestIds: this.pendingPermissionIds(),
       shuttingDown:
         this.stdinClosed ||
         this.fsm.state === "shutting_down" ||
@@ -56,8 +63,9 @@ export abstract class AiderCallerInput extends AiderTurns {
           message.author,
           this.options.authorPrefix
         );
-        // The prompt rides argv (`--message=`), so the run path's argv
-        // bound is the per-turn cap — checked BEFORE the ack, the same
+        // The prompt rides a private file (`--message-file`). The run
+        // path's 32 KiB bound stays the per-turn cap (the documented
+        // limit) — checked BEFORE the ack, the same
         // deliverability rule every driver applies to what it is about to
         // send (an accepted line that cannot reach the harness would hang
         // its turn open).
@@ -72,7 +80,7 @@ export abstract class AiderCallerInput extends AiderTurns {
         // delivered: the recorded autonomy must bound what caller text
         // can do (review D10, security; the run path's twin is
         // AiderAdapter.validateRunRequest). Judged on harnessText: the
-        // text about to ride argv is what aider dispatches, and an author
+        // text about to reach aider is what aider dispatches, and an author
         // prefix (`[author] …`) sits ahead of it and neutralizes the
         // dispatch — the line is model prompt text then, never a command.
         if (aiderPromptIsCommand(harnessText)) {
@@ -115,6 +123,10 @@ export abstract class AiderCallerInput extends AiderTurns {
         // path no longer owns.
         if (this.finished) return;
         void this.startTurn(harnessText);
+        return;
+      }
+      case "permission_decision": {
+        this.decidePermission(inputSeq, message);
         return;
       }
       case "shutdown": {

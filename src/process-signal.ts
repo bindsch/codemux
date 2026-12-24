@@ -57,16 +57,27 @@ function groupAddressSafe(target: TerminationTarget, table: ProcessTable): boole
 export function signalProcess(
   target: TerminationTarget,
   signal: NodeJS.Signals,
-  scope: "process" | "tree"
+  scope: "process" | "tree",
+  /** Set by signalTreeFromMemory (src/process-tree-watch.ts), which calls
+   * only while the child lives: no table is read, and only the child's
+   * group and its handle are signaled here. Neither can name a stranger
+   * (the group is the living child's own, the handle is the child). The
+   * remembered descendants are left to the caller, which signals each
+   * only after confirming its identity. `leaderInGroup` says the last
+   * sample saw the child in its own group, so a delivered group signal
+   * has reached it and the handle is not signaled a second time. */
+  fromMemory?: { leaderInGroup: boolean }
 ): void {
   const { proc, processGroup } = target;
   if (process.platform !== "win32") {
     // One table read serves the descendant walk and the group-address
     // check, so the two never disagree about the same moment.
-    const table = readProcessTable();
+    const table: ProcessTable = fromMemory ? new Map() : readProcessTable();
     const groupSignaled = processGroup && scope === "tree" ? proc.pid : null;
     let leftToGroup: number[] = [];
-    if (scope === "tree") {
+    if (fromMemory) {
+      // Nothing here: no remembered pid is signaled without an identity check.
+    } else if (scope === "tree") {
       leftToGroup = signalDescendants(target, signal, groupSignaled, table);
     } else {
       // Remember the descendants a process-scoped send leaves alive, so
@@ -88,7 +99,7 @@ export function signalProcess(
         process.kill(-proc.pid, signal);
         // A child can leave its original group. Only skip its handle when
         // the snapshot confirms membership (the handle guards pid reuse).
-        if (target.childExited || table.get(proc.pid)?.pgid === proc.pid) return;
+        if (target.childExited || fromMemory?.leaderInGroup || table.get(proc.pid)?.pgid === proc.pid) return;
       } catch (error) {
         // The group signal did not go out. ESRCH means the group is gone
         // (the child exited between the timer and delivery); anything else

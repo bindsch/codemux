@@ -11,6 +11,7 @@ import { statEntryPresent } from "../file-io.js";
 import { UsageRefusalError } from "../validation.js";
 import { buildSandboxEnv, type SandboxOptions } from "../sandbox.js";
 import { compareVersions } from "../harness-compatibility.js";
+import { runScodeVersionProbe, SCODE_VERSION_TIMEOUT_MS, SCODE_VERSION_TIMEOUTS_MS } from "./scode-version-probe.js";
 
 export const SCODE_MINIMUM_VERSION = "0.2.0";
 export const SCODE_NO_CREDENTIAL_SYNC_MINIMUM_VERSION = "0.4.0";
@@ -24,7 +25,7 @@ export const SCODE_NO_LOGIN_STORE_MINIMUM_VERSION = "0.6.8";
  * is refused too: it also denied com.apple.SecurityServer, and Codex could
  * not load the root certificates (every HTTPS request failed). */
 export const SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION = "0.6.11";
-export const SCODE_VERSION_TIMEOUT_MS = 30_000; // as a harness version probe: 5 s refused launches on a loaded machine
+export { SCODE_VERSION_TIMEOUT_MS, SCODE_VERSION_TIMEOUTS_MS }; // the waits and the retry: scode-version-probe.ts
 
 /** The one comparison every scode capability gate uses. Build metadata
  * (`+build.1`) does not order versions (semver §10), so it is dropped
@@ -161,15 +162,11 @@ export async function assertCompatibleScode(
   workdir: string,
   extraEnv?: Record<string, string>,
   callerMinimum = SCODE_MINIMUM_VERSION,
-  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutMs = SCODE_VERSION_TIMEOUT_MS
+  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutsMs = SCODE_VERSION_TIMEOUTS_MS
 ): Promise<string> {
   const minimumVersion = scodeLaunchFloor(callerMinimum, platform);
-  const result = await runOutputProbe([scode, "--version"], {
-    cwd: workdir,
-    env: buildSandboxEnv(extraEnv),
-    timeoutMs, scodeProbe: true,
-  }, versionAnswer(SCODE_VERSION_TOKEN));
-  const output = `${result.stdout}\n${result.stderr}`.trim().replace("Error: agent timed out after", "`scode --version` did not answer within");
+  // A probe killed by its timeout is run once more with a longer one.
+  const { result, output } = await runScodeVersionProbe(scode, workdir, buildSandboxEnv(extraEnv), versionAnswer(SCODE_VERSION_TOKEN), timeoutsMs);
   if (!result.success) {
     throw new Error(`could not verify scode version (requires ${minimumVersion} or newer)${output ? `: ${output}` : ""}`);
   }
@@ -204,11 +201,10 @@ export async function assertCompatibleScode(
 // only when accounting is requested, so unsandboxed-feature runs pay nothing.
 export async function assertScodeSupportsAccounting(
   scode: string,
-  workdir: string,
+  _workdir: string, // not the probe's directory: output-probe.ts PROBE_CWD
   extraEnv?: Record<string, string>
 ): Promise<void> {
   const result = await runOutputProbe([scode, "--help"], {
-    cwd: workdir,
     env: buildSandboxEnv(extraEnv),
     timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
   }, helpAnswer(["SCODE_ACCOUNT_FILE"]));
@@ -232,11 +228,10 @@ export async function assertScodeSupportsAccounting(
 // guessed from a version, and only when something asked to be kept.
 export type ScodeKeepEnvSupport = "supported" | "unsupported" | "unprobeable";
 
-async function probeScodeKeepEnvSupportOnce(scode: string, workdir: string, extraEnv?: Record<string, string>): Promise<ScodeKeepEnvSupport> {
+async function probeScodeKeepEnvSupportOnce(scode: string, _workdir: string, extraEnv?: Record<string, string>): Promise<ScodeKeepEnvSupport> {
   let result;
   try {
     result = await runOutputProbe([scode, "--help"], {
-      cwd: workdir,
       env: buildSandboxEnv(extraEnv),
       timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
     }, helpAnswer(["--keep-env"]));

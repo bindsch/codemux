@@ -79,6 +79,8 @@ export interface TurnHomeObservation {
   geminiHome: string | null;
   copilotHome: string | null;
   gooseRoot: string | null;
+  /** QWEN_HOME as the turn's process saw it. */
+  qwenHome?: string | null;
   redirected: string;
   mode: number | null;
   previous: string | null;

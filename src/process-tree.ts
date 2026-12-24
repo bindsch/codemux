@@ -66,6 +66,11 @@ export interface TerminationTarget {
   /** Set once `proc.exited` resolves. Tracked here rather than read from
    * `proc.exitCode`, which stays null after a death by signal. */
   childExited: boolean;
+  /** When a periodic sample last recorded this tree (`performance.now()`);
+   * unset until the first one (src/process-tree-watch.ts). */
+  sampledAt?: number;
+  /** The child's own process group in that sample; unset when the sample did not list the child. */
+  sampledGroup?: number;
 }
 
 export function createTerminationTarget(

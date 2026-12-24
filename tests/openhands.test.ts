@@ -55,11 +55,11 @@ describe("OpenHandsAdapter", () => {
     expect(adapter.getRunEnv({ agent: "openhands", prompt: "x" })).toEqual({});
   });
 
-  test("passes the task as argv and advertises no effort control", () => {
+  test("passes the task as argv and advertises its effort levels", () => {
     expect(adapter.getStdinInput({ agent: "openhands", prompt: "x" })).toBeNull();
     const cmd = adapter.buildRunCommand({ agent: "openhands", prompt: "hello" });
     expect(cmd.slice(-2)).toEqual(["--task", "hello"]);
-    expect(adapter.capabilities().supportsEffort).toBe(false);
+    expect(adapter.capabilities().supportsEffort).toBe(true);
   });
 
   test("a settings-missing exit 0 is a failed run, not a reply (live matrix 2026-11-07)", () => {
@@ -112,13 +112,16 @@ describe("OpenHandsAdapter run parity", () => {
     CODEMUX_OPENHANDS_PROVIDER_MODEL: "gpt-x",
   } as const;
 
-  test("the parity capabilities: hermetic, result json, provider override; effort stays refused", () => {
+  test("the parity capabilities: hermetic, result json, provider override, effort", () => {
     const caps = adapter.capabilities();
     expect(caps.supportsHermetic).toBe(true);
     expect(caps.supportsResultJson).toBe(true);
     expect(caps.supportsProviderOverride).toBe(true);
-    expect(caps.supportsEffort).toBe(false);
-    expect(caps.supportsToolSelection ?? false).toBe(false);
+    expect(caps.supportsEffort).toBe(true);
+    // Tool removal is a private settings file (tests/openhands-no-tools.test.ts,
+    // tests/openhands-plain-settings.test.ts).
+    expect(caps.supportsToolSelection).toBe(true);
+    expect(caps.toolsNoneRequiresHermetic).toBeUndefined();
   });
 
   test("a hermetic run refuses to launch without the provider override", () => {

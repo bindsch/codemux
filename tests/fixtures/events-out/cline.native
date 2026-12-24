@@ -1,0 +1,11 @@
+{"ts":"2026-12-24T10:52:16.687Z","type":"hook_event","hookEventName":"agent_start","agentId":"agent_7e2aee0b-414a-4b4d-a8b7-db6084f78a94","taskId":"conv_1798109536665_i20kp44","parentAgentId":null}
+{"ts":"2026-12-24T10:52:16.692Z","type":"agent_event","event":{"type":"iteration_start","iteration":1}}
+{"ts":"2026-12-24T10:52:19.316Z","type":"agent_event","event":{"type":"usage","inputTokens":5,"outputTokens":3,"totalInputTokens":5,"totalOutputTokens":3,"totalCost":0}}
+{"ts":"2026-12-24T10:52:19.322Z","type":"agent_event","event":{"type":"content_start","contentType":"tool","toolName":"run_commands","toolCallId":"call_standin_1","input":{"commands":["printf alpha > alpha.txt"]}}}
+{"ts":"2026-12-24T10:52:19.325Z","type":"agent_event","event":{"type":"content_update","contentType":"tool","toolName":"run_commands","toolCallId":"call_standin_1","update":{"stream":"stdout","chunk":"","executionId":"98f8fdf2-8d57-4d8b-a6e4-8947662ccc9c","detachable":false,"commandIndex":0,"query":"printf alpha > alpha.txt"}}}
+{"ts":"2026-12-24T10:52:19.329Z","type":"agent_event","event":{"type":"content_end","contentType":"tool","toolName":"run_commands","toolCallId":"call_standin_1","output":[{"query":"printf alpha > alpha.txt","result":"","success":true}],"durationMs":6}}
+{"ts":"2026-12-24T10:52:19.329Z","type":"agent_event","event":{"type":"iteration_end","iteration":1,"hadToolCalls":true,"toolCallCount":1}}
+{"ts":"2026-12-24T10:52:21.848Z","type":"agent_event","event":{"type":"content_start","contentType":"text","text":"DO","accumulated":"DO"}}
+{"ts":"2026-12-24T10:52:22.353Z","type":"agent_event","event":{"type":"content_end","contentType":"text","text":"DONE"}}
+{"ts":"2026-12-24T10:52:22.361Z","type":"agent_event","event":{"type":"done","reason":"completed","text":"DONE","iterations":2,"usage":{"inputTokens":10,"outputTokens":6,"totalCost":0}}}
+{"ts":"2026-12-24T10:52:22.499Z","type":"run_result","finishReason":"completed","iterations":2,"usage":{"inputTokens":10,"outputTokens":6,"cacheReadTokens":0,"cacheWriteTokens":0,"totalCost":0},"aggregateUsage":{"inputTokens":10,"outputTokens":6,"cacheReadTokens":0,"cacheWriteTokens":0,"totalCost":0},"durationMs":5690,"text":"DONE","model":{"id":"stand-in","provider":"codemux-override","info":{"id":"stand-in","name":"stand-in"}}}

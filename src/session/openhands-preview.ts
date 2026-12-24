@@ -14,7 +14,7 @@
 import { join } from "node:path";
 import type { RunContext } from "../adapters/base.js";
 import { loginHome } from "../harness-health.js";
-import { buildOpenhandsSessionCommand } from "./openhands-session.js";
+import { buildOpenhandsAcpCommand, buildOpenhandsSessionCommand } from "./openhands-session.js";
 
 /** The probe and preview context: empty on purpose (see above). */
 export function openhandsPreviewContext(): RunContext {
@@ -29,6 +29,8 @@ export interface OpenhandsPreviewInput {
   /** The private home a hermetic session would own; null when plain. */
   privateDir: string | null;
   model?: string;
+  /** The session's turns run over ACP (acp-ask-mode.ts). */
+  asks?: boolean;
 }
 
 /** The representative task file a turn would write (never created). */
@@ -39,6 +41,12 @@ export function openhandsPreviewTaskFile(callerHomeDir?: string): string {
 
 /** The first turn's argv, the shape OPENHANDS_DRIVER_PROFILE builds. */
 export function buildOpenhandsPreviewCommand(input: OpenhandsPreviewInput): string[] {
+  if (input.asks === true) {
+    return buildOpenhandsAcpCommand({
+      overrideWithEnv: input.callerHomeDir !== undefined || input.model !== undefined || input.privateDir !== null,
+      ...(input.privateDir !== null ? { hermeticHome: input.privateDir } : {}),
+    });
+  }
   return buildOpenhandsSessionCommand({
     firstTurn: input.resumeId === undefined,
     conversationId: input.resumeId ?? null,

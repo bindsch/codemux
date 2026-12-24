@@ -1,3 +1,4 @@
+import { withOperatorReadOnlyGrants } from "./sandbox-operator-grants.js";
 import { previewProviderNet, withProviderNetTargets } from "./provider-net.js";
 import { resolveTrustedCommand } from "./executable-security.js";
 import { buildScodeCommand, type SandboxOptions } from "./sandbox.js";
@@ -41,7 +42,7 @@ export function verifiedScodeCommand(
     // --sandbox-provider-net: the preview refuses what the launch refuses
     // (no list for the harness, an scode without --net-proxy-port).
     const checked = previewProviderNet(withProviderNetTargets(options, undefined), features.version ?? null);
-    return { command: buildScodeCommand(resolved, cwd, autonomy, checked, "scode", process.env, features.allowRo, features.allowStaged, features.noLoginStore,
+    return { command: buildScodeCommand(resolved, cwd, autonomy, withOperatorReadOnlyGrants(checked), "scode", process.env, features.allowRo, features.allowStaged, features.noLoginStore,
       undefined, features.noCredentialSync !== false) };
   } catch (error) {
     return { command: [], error: error instanceof Error ? error.message : String(error) };

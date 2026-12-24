@@ -34,6 +34,9 @@ const doctorHomes: string[] = [];
 const recordingClaude = (record: string): string =>
   `if [ "$1" = "--version" ]; then printf '2.1.220 (Claude Code)\\n'; exit 0; fi
 printf '%s\\n' "$*" >> ${JSON.stringify(record)}
+# Read the prompt as Claude does: a stand-in that exits with it unread loses
+# the race against codemux's stdin write, and the run then fails with EPIPE.
+cat > /dev/null
 printf '{"type":"result","subtype":"success","result":"OK"}\\n'`;
 
 // A scode that runs what it wraps (after `--`, the command the launcher

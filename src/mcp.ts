@@ -1,6 +1,8 @@
 import { executableCheck, resolveTrustedExecutable, type ExecutableCheck } from "./executable-security.js";
-import type { AgentId } from "./types.js";
+import type { AgentId, AutonomyLevel } from "./types.js";
 import { playwrightRegistryDir } from "./playwright-sandbox.js";
+import { PLAYWRIGHT_CODE_TOOL_NAMES, PLAYWRIGHT_CODE_TOOL_PREFIX } from "./playwright-code-tools.js";
+import { playwrightServerCommand } from "./playwright-code-filter.js";
 
 /** The server name codemux registers, and the permission rule that allows
  * every tool of that server in Claude Code (`mcp__<server>`). */
@@ -8,9 +10,9 @@ export const PLAYWRIGHT_MCP_SERVER = "playwright";
 export const PLAYWRIGHT_MCP_GRANT = `mcp__${PLAYWRIGHT_MCP_SERVER}`;
 /** The server's tools that run caller-supplied code in the server's own
  * Node process (not in the page). They are a shell by another name, so a
- * level that does not grant Bash denies them (`browser_run_code` is the
- * name before @playwright/mcp renamed it). */
-export const PLAYWRIGHT_MCP_CODE_TOOLS = ["browser_run_code*", "browser_run_code_unsafe", "browser_run_code"]
+ * level that does not grant Bash denies them (the shared list and rule:
+ * playwright-code-tools.ts). */
+export const PLAYWRIGHT_MCP_CODE_TOOLS = [`${PLAYWRIGHT_CODE_TOOL_PREFIX}*`, ...PLAYWRIGHT_CODE_TOOL_NAMES]
   .map((tool) => `mcp__${PLAYWRIGHT_MCP_SERVER}__${tool}`);
 
 /** How one launch runs the server under the sandbox. A caller that passes
@@ -46,18 +48,30 @@ export interface PlaywrightMcpOptions {
    * embeds the binary its child would run, not one the ambient PATH
    * happened to hold (or is wrongly refused for lack of). */
   pathEnv: string;
+  /** The launch's autonomy level. Below `medium`, and when it is not
+   * stated, the entry's command is codemux's tool filter in front of the
+   * server, which removes the code-execution tools
+   * (playwright-code-filter.ts). Every launch path passes its level. */
+  autonomy?: AutonomyLevel | undefined;
+  /** Adds `excludeTools` with the code-execution tool names to the server
+   * entry: the per-server filter of Gemini CLI and Qwen Code
+   * (playwright-code-tools.ts). Other harnesses do not read the member. */
+  excludeCodeTools?: boolean;
 }
 
-/** The one list of agents whose command builders can attach the Playwright
- * MCP server (review round 147): the CLI checks, the session request
- * parser, and the shared validators all read this predicate, so no second
- * list can drift from it. An adapter outside the list refuses the option
- * instead of accepting a launch the server never rides. */
-export const PLAYWRIGHT_MCP_AGENTS: readonly AgentId[] = ["claude", "zai", "opencode", "copilot", "gemini", "pi", "qwen", "goose", "codex", "cline", "kimi"];
+/** The agents whose command builders can attach the Playwright MCP
+ * server. Every agent is in it, so no launch is refused by agent name;
+ * tests/refusal-agent-lists.test.ts fails when a new agent is added
+ * without a carrier. */
+export const PLAYWRIGHT_MCP_AGENTS: readonly AgentId[] = ["claude", "zai", "opencode", "copilot", "gemini", "pi", "qwen", "goose", "codex", "cline", "kimi", "agy", "openhands", "droid", "aider", "cursor"];
 
-/** The list as refusals print it, derived from the table so the text
- * cannot name fewer agents than the table holds (review m3). */
-export const PLAYWRIGHT_MCP_AGENT_LIST = PLAYWRIGHT_MCP_AGENTS.join(", ");
+/** OpenHands resolves MCP servers only from its persistence directory,
+ * and Droid only from its brand home and the project. Only a hermetic run
+ * owns a private one: there the Playwright server rides with --hermetic,
+ * where every other agent refuses the pair. */
+export function playwrightMcpRidesHermetic(agent: AgentId): boolean {
+  return agent === "openhands" || agent === "droid";
+}
 
 export function supportsPlaywrightMcpAgent(agent: AgentId): boolean {
   return PLAYWRIGHT_MCP_AGENTS.includes(agent);
@@ -103,12 +117,14 @@ export function buildPlaywrightSandboxMcp(
   // re-stat compares this build's identity, never another launch's.
   const check = executableCheck(resolvedBinary);
 
+  const server = playwrightServerCommand(resolvedBinary, options.launch === undefined ? [] : playwrightServerArgs(options.launch), options.autonomy);
   const config = JSON.stringify({
     mcpServers: {
       [PLAYWRIGHT_MCP_SERVER]: {
-        command: resolvedBinary,
-        args: options.launch === undefined ? [] : playwrightServerArgs(options.launch),
+        command: server.command,
+        args: server.args,
         ...(options.launch?.socketDir === undefined ? {} : { env: { PWTEST_SOCKETS_DIR: options.launch.socketDir, PWTEST_SERVER_REGISTRY: playwrightRegistryDir(options.launch.socketDir) } }),
+        ...(options.excludeCodeTools === true ? { excludeTools: [...PLAYWRIGHT_CODE_TOOL_NAMES] } : {}),
       },
     },
   });

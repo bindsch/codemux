@@ -14,6 +14,9 @@ Relative XDG_CONFIG_HOME is ignored.
 defaultAgent: claude
 sandboxLoginStore: false
 sandboxNoLoginStore: false
+claudeSharedLoginConcurrency: 2
+sandboxAllowRo:
+  - /opt/tools/hooks
 models:
   my-alias:
     claude: sonnet
@@ -27,7 +30,7 @@ quota:
 ```
 
 The UTF-8 YAML file is limited to 1 MiB. Its only top-level keys are
-`defaultAgent`, `models`, `quota`, `sandboxLoginStore`, and `sandboxNoLoginStore`. An empty file uses defaults. The default
+`defaultAgent`, `models`, `quota`, `sandboxLoginStore`, `sandboxNoLoginStore`, `claudeSharedLoginConcurrency`, and `sandboxAllowRo`. An empty file uses defaults. The default
 agent is `claude`. Unknown keys, invalid types, invalid agents, malformed YAML,
 and oversized files fail commands that need configuration. Help, version, and
 `doctor` remain available for recovery.
@@ -35,6 +38,10 @@ and oversized files fail commands that need configuration. Help, version, and
 `sandboxLoginStore` is a boolean, false by default. Set it to true in this user/global config to opt in to native login-store grants on run, session, tui, and check. `--sandbox-login-store` opts in for one invocation. Project configuration cannot enable the grant. Removing the key restores the default denial for new launches and new sessions. It does not revoke a grant a session already recorded: a resumed session keeps its recorded grant whatever the config says, so a session created with the grant still receives it after the key is removed. Resume it with `--sandbox-no-login-store` to remove the grant from that session ([sessions](sessions.md)).
 
 `sandboxNoLoginStore` is also a boolean, false by default. Either `sandboxNoLoginStore: true` or `--sandbox-no-login-store` denies the grant, even if the opt-in flag or config is true. Untrusted trust, provider overrides, and Z.AI never receive the grant. Both options are accepted for every harness; they have no grant effect without sandboxing or on harnesses without native login grants. See [native login-store exposure](isolation.md#native-login-store-exposure) before opting in.
+
+`claudeSharedLoginConcurrency` is a whole number from 0 to 1024. Unset, no limit applies to a launch behind the refresh guard, and 2 applies to a launch without it. On macOS it limits how many headless Claude launches (`run` and `check`) that share the operator's Keychain login run at once, across all codemux processes of the user. A launch over the limit waits inside its own `--timeout` and is refused with exit 64 when the timeout ends first. 0 removes the limit. The environment variable `CODEMUX_CLAUDE_SHARED_LOGIN_CONCURRENCY` overrides the setting for one process; a value that is not a whole number in that range is refused with exit 64. Launches whose child receives `CLAUDE_CODE_OAUTH_TOKEN` or an API key, Z.AI, provider overrides, and sandboxed launches without the login-store grant are not counted. See [automation and the shared Claude login](authentication.md#automation-and-the-shared-claude-login).
+
+`sandboxAllowRo` is a list of absolute paths, empty by default. Every sandboxed run, session, tui, and check passes each existing path to scode as `--allow-ro`: processes in the sandbox can read and execute files there and cannot write them. Use it for programs a harness starts from outside the project and its own state directory, such as hook scripts, which `--sandbox-strict` otherwise denies. Name the program directory, not a parent: the filesystem root, the account home, and any directory that holds the home are refused with exit 64. A path that does not exist is skipped. A path under a `--sandbox-block`, or one that holds a block, is not granted. Launches that run without the operator's customization take none of the list: `--hermetic`, `--experiment-mcp`, `--experiment-project-settings`, a session with `--harness-home`, and the scratch homes of `check --hermetic`. The listed directories may hold instruction files, and such a launch loads no operator hooks. `--sandbox-trust untrusted` takes none either. A launch whose HOME is a private directory (every sandboxed agy run) takes no path beneath the account home. The list needs scode 0.6.7 or newer; with an older scode a sandboxed launch is refused only when a listed path would be granted. A list whose paths are all missing, blocked, already covered by another grant, or not taken by the launch refuses nothing. The grant is read-only, but everything in a listed directory becomes readable to the agent, so do not list a directory that holds secrets.
 
 An alias matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. Its value maps supported
 agent IDs to model names. User mappings merge with built-in mappings per alias

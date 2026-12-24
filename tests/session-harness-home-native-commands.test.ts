@@ -69,7 +69,7 @@ test("Aider caller commands and preview keep config discovery and stable history
   }
   expect(preview.argv).toContain("--restore-chat-history");
   const capped = buildAiderSessionCommand({ callerHome: home, autonomy: "high", permissionPolicy: "deny",
-    historyPath: preview.historyPath, modelSettingsPath: join(home.dir, "cap.yml"), prompt: "read" });
+    historyPath: preview.historyPath, modelSettingsPath: join(home.dir, "cap.yml"), promptPath: "/p.txt" });
   expect(capped[capped.indexOf("--model-settings-file") + 1]).toBe(join(home.dir, "cap.yml"));
   expect(capped).toContain("AIDER_YES_ALWAYS=false");
   expect(capped).not.toContain("--yes-always");

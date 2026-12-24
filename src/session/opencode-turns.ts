@@ -52,12 +52,12 @@ export abstract class OpenCodeTurns extends OpenCodeDriverCore {
         permissionPolicy: this.options.permissionPolicy,
         resumeSessionId: this.sessionId ?? undefined,
         projectSettings: this.options.projectSettings === true,
-        privateHome: this.options.privateHome,
+        privateHome: this.options.privateHome, strictRuntime: this.options.sandboxStrict === true,
         tools: this.options.tools,
         playwrightMcp: this.options.playwrightMcp,
         sandboxed: this.options.sandboxed,
         pathEnv: this.options.pathEnv,
-        cwd: this.options.cwd,
+        cwd: this.options.cwd, routeConfig: this.options.routeConfig?.(),
         executableChecks,
       });
       spawn = this.options.spawnTurn(argv, () => this.turnSpawnAbandoned, executableChecks);
@@ -103,6 +103,7 @@ export abstract class OpenCodeTurns extends OpenCodeDriverCore {
     }
     this.turnProc = proc;
     proc.exited.then((outcome) => {
+      if (this.turnProc === proc) this.turnLeaderExited = true;
       void this.onTurnExited(proc, outcome);
     });
     if (this.turnInterrupted) {
@@ -210,9 +211,9 @@ export abstract class OpenCodeTurns extends OpenCodeDriverCore {
       case "step_finish":
         this.adoptSessionId(parse.sessionId);
         if (this.requireOpenTurn(rawLine)) return;
-        // No standalone usage event: usage_stream is honestly false —
-        // usage rides only the per-turn turn_completed (the agy/claude
-        // contract).
+        // One `usage` event per step (one model request), while the turn
+        // runs; turn_completed carries the turn's fold of them.
+        this.emit(buildEvent(++this.seq, this.sessionIdOrEmpty(), "usage", rawLine, { turn_id: this.fsm.activeTurn, usage: parse.usage }));
         this.turnUsage = accumulateUsage(this.turnUsage, parse.usage);
         return;
       case "error":
@@ -379,6 +380,7 @@ export abstract class OpenCodeTurns extends OpenCodeDriverCore {
     this.turnError = null;
     this.turnPrompt = null;
     this.turnInterrupted = false;
+    this.turnLeaderExited = false;
     if (this.options.turnTimeoutMs != null) {
       this.turnTimer = setTimeout(() => this.interruptTurn(), this.options.turnTimeoutMs);
       this.turnTimer.unref?.();

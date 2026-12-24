@@ -32,6 +32,7 @@ describe("agy playwright MCP carrier", () => {
       const planted = plantAgyPlaywrightMcpConfig(home, {
         pathEnv: process.env.PATH ?? "",
         forbiddenRoot: home,
+        autonomy: "high",
       });
       expect(planted.path).toBe(join(home, ".gemini", "config", "mcp_config.json"));
       expect(agyMcpConfigPath(home)).toBe(planted.path);

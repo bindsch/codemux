@@ -115,28 +115,35 @@ test("the checks ahead of the login read keep their precedence (audit D8)", asyn
   const reportDirectory = fixtureDirectory();
   try {
     // cursor: no provider override (H unsupported); agy: operator skip;
-    // claude: H's opt-in gate (claude is the one H harness, and an absent
-    // mirror reads unknown, so its cells run and H skips on the opt-in).
+    // claude: H's opt-in gate (an absent mirror reads unknown, so its
+    // cells run and H skips on the opt-in).
+    const runner = {
+      async run() { return { status: "PASS" as const, seconds: 0, stderr: "" }; },
+      async capture(): Promise<never> { throw new Error("nothing here captures"); },
+    };
     const rows = await runProbes(
       [factsFor("cursor"), factsFor("agy"), factsFor("claude")],
       parseOptions(["--probe", "A,H", "--skip", "agy"], ""),
-      {
-        async run() { return { status: "PASS", seconds: 0, stderr: "" }; },
-        async capture() { throw new Error("nothing here captures"); },
-      },
-      reportDirectory, fixture.env);
+      runner, reportDirectory, fixture.env);
     expect(rows[0]!.results.A).toMatchObject({ status: "PASS" });
     expect(rows[0]!.results.H).toMatchObject({ status: "UNSUPPORTED" });
+    // agy carries a provider override (its Gemini API route), so both of
+    // its cells are the operator's skip.
     expect(rows[1]!.results.A).toMatchObject({ status: "SKIP", note: "operator requested" });
-    // The capability check runs before the operator skip: agy declares
-    // no provider override (a harness limitation), so H is UNSUPPORTED,
-    // not the operator's SKIP. Gemini gained an override in 2.0.0.
-    expect(rows[1]!.results.H).toMatchObject({ status: "UNSUPPORTED" });
+    expect(rows[1]!.results.H).toMatchObject({ status: "SKIP", note: "operator requested" });
     expect(rows[2]!.results.A).toMatchObject({ status: "PASS" });
     expect(rows[2]!.results.H).toMatchObject({
       status: "SKIP",
       note: "opt-in probe: --probe provider-override with LIVE_GATE_PROVIDER_OVERRIDE=1 and the CODEMUX_CLAUDE_PROVIDER_* environment exported",
     });
+    // The capability check runs before the operator skip: cursor declares
+    // no provider override (a harness limitation), so its H is
+    // UNSUPPORTED even when the operator skips the harness.
+    const skipped = await runProbes(
+      [factsFor("cursor")], parseOptions(["--probe", "A,H", "--skip", "cursor"], ""),
+      runner, reportDirectory, fixture.env);
+    expect(skipped[0]!.results.A).toMatchObject({ status: "SKIP", note: "operator requested" });
+    expect(skipped[0]!.results.H).toMatchObject({ status: "UNSUPPORTED" });
   } finally {
     rmSync(reportDirectory, { recursive: true, force: true });
   }

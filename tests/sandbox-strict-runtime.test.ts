@@ -72,10 +72,14 @@ test("Claude's hard-coded macOS scratch grant is per-user, not all of tmp", () =
   expect(strictRuntimeGrants("codex", ["/opt/bin/codex", "/opt/bin/claude"], env, "darwin", 1234)).toEqual([]);
 });
 
-test("OpenCode gets its three missing state roots, not a home grant", () => {
-  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], env)).toEqual([
-    join(home, ".opencode"), join(home, ".local/state/opencode"), join(home, ".cache/opencode"),
-  ]);
+test("OpenCode gets nothing writable in the operator's home, wherever its XDG roots are (review 20)", () => {
+  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], env, undefined, undefined, true)).toEqual([]);
+  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"],
+    { ...env, XDG_STATE_HOME: join(root, "operator-state"), XDG_CACHE_HOME: join(root, "operator-cache") }, undefined, undefined, true)).toEqual([]);
+  // A scode without read-only grants cannot open the install directory read-only:
+  // nothing is granted, and a launch from that directory is refused.
+  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], env)).toEqual([]);
+  expect(() => strictRuntimeGrants("opencode", [join(home, ".opencode/bin/opencode")], env)).toThrow("requires scode 0.6.7 or newer");
 });
 
 test("runtime state follows the actual launch environment and transparent wrapper", () => {
@@ -87,10 +91,14 @@ test("runtime state follows the actual launch environment and transparent wrappe
 });
 
 test("nested runtime wrappers apply inner assignments and unsets last", () => {
+  const inner = join(root, "inner-home");
   expect(strictRuntimeGrants("opencode", ["/usr/bin/env", `HOME=${root}`, `XDG_CACHE_HOME=${root}/outer`,
-    "/usr/bin/env", "-u", "XDG_CACHE_HOME", `HOME=${home}`, "/opt/bin/opencode"], env)).toEqual([
-    join(home, ".opencode"), join(home, ".local/state/opencode"), join(home, ".cache/opencode"),
+    "/usr/bin/env", "-u", "XDG_CACHE_HOME", `HOME=${inner}`, "/opt/bin/opencode"], env)).toEqual([
+    join(inner, ".opencode"), join(inner, ".local/state/opencode"), join(inner, ".cache/opencode"),
   ]);
+  // Inner assignments that lead back to the operator's home leave nothing to grant.
+  expect(strictRuntimeGrants("opencode", ["/usr/bin/env", `HOME=${root}`, `XDG_CACHE_HOME=${root}/outer`,
+    "/usr/bin/env", "-u", "XDG_CACHE_HOME", `HOME=${home}`, "/opt/bin/opencode"], env, undefined, undefined, true)).toEqual([]);
 });
 
 test("launcher blocks suppress runtime grants while private state remains allowed", () => {
@@ -98,10 +106,11 @@ test("launcher blocks suppress runtime grants while private state remains allowe
   const options = { agentId: "opencode" as const, strict: true, callerBlockPaths: [], blockPaths: [join(home, "data/opencode")],
     harnessStateDirs: [privateHome] };
   const command = ["/usr/bin/env", `HOME=${privateHome}`, "/usr/bin/env", "A=b", "/opt/bin/opencode"];
-  expect(grants(buildScodeCommand(command, root, "low", options, "scode", { HOME: privateHome }))).toEqual([privateHome]);
+  // The launch environment keeps the operator's HOME; the wrapper names the private one.
+  expect(grants(buildScodeCommand(command, root, "low", options, "scode", env))).toEqual([privateHome]);
   expect(() => buildScodeCommand(command, root, "low", {
     ...options, callerBlockPaths: [join(privateHome, ".cache")],
-  }, "scode", { HOME: privateHome })).toThrow("--sandbox-block");
+  }, "scode", env)).toThrow("--sandbox-block");
 });
 
 test("relative XDG roots fail instead of minting a cwd-dependent grant", () => {
@@ -126,8 +135,14 @@ test("redirecting an application state directory to HOME cannot broaden strict",
 test("canonical parent aliases preserve a narrow application grant", () => {
   const state = join(root, "state-parent"), alias = join(root, "state-alias");
   mkdirSync(state); symlinkSync(state, alias);
-  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], { ...env, XDG_STATE_HOME: alias }))
+  expect(strictRuntimeGrants("opencode", ["/usr/bin/env", `XDG_STATE_HOME=${alias}`, "/opt/bin/opencode"], env, undefined, undefined, true))
     .toContain(join(state, "opencode"));
+  // A link that leads back to the operator's own directory is not a move (review 20).
+  const back = join(root, "state-back");
+  mkdirSync(join(home, ".local/state"), { recursive: true });
+  symlinkSync(join(home, ".local/state"), back);
+  expect(strictRuntimeGrants("opencode", ["/usr/bin/env", `XDG_STATE_HOME=${back}`, "/opt/bin/opencode"], env, undefined, undefined, true))
+    .not.toContain(join(home, ".local/state/opencode"));
 });
 
 test("untrusted retains its no-state-grants policy", () => {
@@ -136,8 +151,9 @@ test("untrusted retains its no-state-grants policy", () => {
 });
 
 test("a caller block cannot be silently reopened by runtime state", () => {
-  expect(() => buildScodeCommand(["/opt/bin/opencode"], root, "low",
-    { agentId: "opencode", strict: true, blockPaths: [join(home, ".cache/opencode")] }, "scode", env)).toThrow("--sandbox-block");
+  const moved = join(root, "moved-cache");
+  expect(() => buildScodeCommand(["/usr/bin/env", `XDG_CACHE_HOME=${moved}`, "/opt/bin/opencode"], root, "low",
+    { agentId: "opencode", strict: true, blockPaths: [join(moved, "opencode")] }, "scode", env, true)).toThrow("--sandbox-block");
 });
 
 const scode = Bun.which("scode");

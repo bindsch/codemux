@@ -40,6 +40,7 @@ appendFileSync(
     geminiHome,
     copilotHome,
     gooseRoot,
+    qwenHome: process.env.QWEN_HOME ?? null,
     redirected,
     mode,
     previous,

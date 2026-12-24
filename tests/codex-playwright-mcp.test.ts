@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +41,9 @@ describe("codex Playwright MCP carrier", () => {
     cwd,
     sandboxed: true,
     enablePlaywrightMcp: true,
+    // At medium and high the entry is the server itself; below, codemux's
+    // tool filter is in front of it (the TUI test below).
+    autonomy: "high",
     ...extra,
   });
   // The carrier resolves the binary to its canonical path, so the test's
@@ -85,11 +89,22 @@ describe("codex Playwright MCP carrier", () => {
 
   test("the TUI carries the same override and hands the check to the spawn", () => {
     const checks: ExecutableCheck[] = [];
-    const cmd = adapter().buildTuiCommand("gpt-5.3-codex", "low", "medium", true, true, cwd, checks);
+    const cmd = adapter().buildTuiCommand("gpt-5.3-codex", "high", "medium", true, true, cwd, checks);
     const at = cmd.indexOf(expectedOverride());
     expect(at).toBeGreaterThan(0);
     expect(cmd[at - 1]).toBe("-c");
     expect(checks).toHaveLength(1);
+    // Below medium the command is codemux's tool filter, and a second
+    // override carries its arguments, the server's path last.
+    const low = adapter().buildTuiCommand("gpt-5.3-codex", "low", "medium", true, true, cwd, []);
+    const value = (key: string): unknown => {
+      const at = low.findIndex((token) => token.startsWith(`mcp_servers.playwright.${key}=`));
+      expect(low[at - 1]).toBe("-c");
+      return JSON.parse(low[at]!.slice(low[at]!.indexOf("=") + 1));
+    };
+    expect(ownServerEntry({ command: value("command") as string, args: value("args") as string[] }))
+      .toEqual({ command: realpathSync(join(binDir, "playwright-mcp")), args: [], filtered: true });
+    expect(cmd.some((token) => token.startsWith("mcp_servers.playwright.args="))).toBe(false);
   });
 
   test("the TUI without the flag attaches nothing and pushes no check", () => {

@@ -13,6 +13,15 @@ export const MAX_AGY_SETTINGS_BYTES = 1024 * 1024;
 export const AGY_DENIED_ACTIONS = ["read_file", "write_file", "read_url", "execute_url", "command", "unsandboxed", "mcp"];
 
 export function headlessMediumSettings(path: string): string {
+  return headlessSettings(path, ["command(*)"]);
+}
+
+/** The operator's settings with `grants` added to `permissions.allow`
+ * and `denies` to `permissions.deny`: the private settings.json of a
+ * plain launch that needs rules of its own (commands at medium, the
+ * Playwright server's tools, and below medium the denial of that
+ * server's code-execution tools). */
+export function headlessSettings(path: string, grants: readonly string[], denies: readonly string[] = []): string {
   let text: string | null = null;
   try {
     // One non-blocking open, typed and sized on the descriptor: a FIFO, a
@@ -47,5 +56,10 @@ export function headlessMediumSettings(path: string): string {
   if (!Array.isArray(allow) || allow.some((rule) => typeof rule !== "string")) {
     throw new Error(`invalid agy settings permissions.allow: ${path}`);
   }
-  return JSON.stringify({ ...config, permissions: { ...rules, allow: [...new Set([...allow, "command(*)"])] } });
+  const deny = rules.deny ?? [];
+  if (!Array.isArray(deny) || deny.some((rule) => typeof rule !== "string")) {
+    throw new Error(`invalid agy settings permissions.deny: ${path}`);
+  }
+  return JSON.stringify({ ...config, permissions: { ...rules, allow: [...new Set([...allow, ...grants])],
+    ...(denies.length > 0 ? { deny: [...new Set([...deny, ...denies])] } : {}) } });
 }

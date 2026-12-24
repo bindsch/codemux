@@ -13,9 +13,9 @@
  *
  * plus `~/.aider/oauth-keys.env`, prepended by load_dotenv_files when it
  * exists. The private HOME closes every home entry at once; the git-root
- * and cwd entries are closed by the clean-working-directory rule
- * (src/clean-cwd.ts), which refuses those names from the working directory
- * up to the project root — the same range aider searches. The login is
+ * and cwd entries are absent (a clean directory named with --cwd) or
+ * never read: a run in any other directory starts aider through the
+ * isolated entry point (src/aider-launcher.ts). The login is
  * env-carried (OPENAI_API_KEY and siblings ride the sanitized child
  * environment), so the private home carries no credential.
  *

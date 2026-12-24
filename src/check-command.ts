@@ -32,6 +32,7 @@ import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js"
 import { UsageRefusalError } from "./validation.js";
 import { AGENT_IDS, type AgentId, type CodemuxConfig, type RunRequest, type RunResult } from "./types.js";
 import { SESSION_AGENTS } from "./session/cli-agents.js";
+import { runTuiCheck } from "./check-tui.js";
 
 export const OK_LINE = /(?:^|\r?\n)\s*OK[.!]?\s*(?:\r?\n|$)/;
 
@@ -68,6 +69,8 @@ export function registerCheckCommand(
       "--session",
       "With --hermetic: five codemux sessions (hermetic, control, resumed with --final, caller-owned home, caller-owned resume) against planted files"
     )
+    .option("--tui", "Probe the interactive launch: start `codemux tui` with these options on a pseudo-terminal, type the prompt, read the answer, end the TUI")
+    .option("--max-budget-usd <amount>", "With --tui: the spend limit of the probed TUI launch")
     .option("--tools <selection>", "Built-in tools for the probe: default, none")
     .option("--experiment-mcp <spec.json>", "Extend a supported hermetic canary with an experiment MCP server, including Qwen's explicit-file control")
     .option("--agy-isolation-probe <mode>", "Unverified agy diagnostic: login, hermetic, control, tools, tools-control")
@@ -120,6 +123,13 @@ export function registerCheckCommand(
           );
         }
 
+        if (options.tui) {
+          // The TUI command validates the request itself; a refusal there
+          // ends the probe with that command's own message and exit code.
+          process.exitCode = await runTuiCheck(options, loginStoreCliOptions(options, command).loginStoreTyped !== false, parseTimeoutOption(options.timeout));
+          return;
+        }
+        if (options.maxBudgetUsd !== undefined) throw new UsageRefusalError("check --max-budget-usd requires --tui: it is the spend limit of the probed TUI launch");
         const requestedAutonomy = parseAutonomyOption(options.auto) ?? "read-only";
         const requestedEffort = parseEffortOption(options.effort);
         const passthroughEnv = parsePassthroughEnvOption(options.passEnv);
@@ -185,10 +195,13 @@ export function registerCheckCommand(
           }
         }
 
-        const adapter = getAdapter(agentId);
+        const adapter = getAdapter(agentId).forMeteredCommand();
 
         const caps = adapter.capabilities();
         if (hermetic) assertHermeticCheckSupported(agentId, options.experimentMcp !== undefined);
+        if (hermetic && options.session && agentId === "qwen") {
+          throw new UsageRefusalError("check --hermetic --session cannot run for qwen: a session has no QWEN_SYSTEM_MD control, and its safe mode leaves no other instruction channel; use check --hermetic without --session");
+        }
         if (model !== undefined && !caps.supportsModel) {
           throw new UsageRefusalError(`${agentId} does not support model selection`);
         }
@@ -235,7 +248,7 @@ export function registerCheckCommand(
             `${agentId} cannot enforce '${autonomy}' autonomy without --sandbox`
           );
         }
-        const effort = resolveEffortForAdapter(agentId, caps, requestedEffort);
+        const effort = resolveEffortForAdapter(agentId, caps, requestedEffort, { adapter, model, passthroughEnv, cwd: options.cwd, launch: "check" });
 
         const baseRequest: RunRequest = {
           agent: agentId,

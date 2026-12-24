@@ -39,12 +39,12 @@ describe("agy session - contract", () => {
     expect(AGY_SESSION_FLOOR).toBe("1.2.14");
   });
 
-  test("the capability matrix is honest: only live input and resume", () => {
+  test("the capability matrix is honest: live input, resume, and interrupt by restart", () => {
     expect(agySessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
-      interrupt: false,
+      interrupt: true,
       permissions: false,
       deltas: false,
       file_changes: false,
@@ -212,13 +212,14 @@ describe("agy session - parser tiers", () => {
     expect(parse.conversationId).toBe("conv-1");
     expect(parse.isError).toBe(false);
     expect(parse.responseText).toBe("Done.");
-    // Raw input includes the cache reads: 100 - 40 uncached, and the
-    // total is the sum of the three known components (120).
+    // The reported input leaves out the cache reads, so it is published
+    // as reported, and the total is the sum of the three known
+    // components (160).
     expect(parse.usage).toEqual({
-      input_tokens: 60,
+      input_tokens: 100,
       output_tokens: 20,
       cached_input_tokens: 40,
-      total_tokens: 120,
+      total_tokens: 160,
       cost_usd: null,
     });
   });

@@ -3,9 +3,9 @@
  * that a session resumes only in the directory it was created in.
  *
  * Supported as the harness's own resume allows: claude, zai, codex,
- * copilot, aider, openhands, opencode, agy, droid, cline. Refused with
- * `session_path_bound`: cursor, gemini, qwen, pi, kimi, goose, whose own
- * resume is bound to the creation directory (src/parity/reasons-rebind.ts).
+ * copilot, aider, openhands, opencode, agy, droid, cline; as a copy on
+ * the others. No harness is refused with `session_path_bound` today
+ * (src/parity/reasons-rebind.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -29,8 +29,8 @@ import { driveSession, fakeClaudeEnv, seedClaudeRecord } from "./helpers/session
 import { runCli } from "./helpers/cli.js";
 import { craftEntry, makeRoot, newRecord, probe, registryIn, seedRegistry } from "./helpers/session-registry.js";
 
-const PATH_BOUND: AgentId[] = ["cursor", "gemini", "goose", "kimi", "pi", "qwen"];
-const MOVABLE: AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "droid", "opencode", "openhands", "zai"];
+const PATH_BOUND: AgentId[] = [];
+const MOVABLE: AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
 
 afterEach(() => { Object.assign(CWD_REBIND, { from: null, to: null }); });
 

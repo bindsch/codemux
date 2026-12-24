@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRunFakeBinaryEnv as createFakeBinaryEnv, runCli } from "./helpers/cli.js";
@@ -155,23 +155,27 @@ describe("CLI - stdin prompt", () => {
     }
   });
 
-  test("an argv-prompt harness keeps its 32 KiB cap for stdin prompts", async () => {
-    // Stdin is not argv, but a harness that must pass the prompt as an
-    // argument still gets the argv bound enforced at validation. Kimi's
-    // print mode has no stdin carrier (the run.prompt-stdin limitation).
-    const fake = createFakeBinaryEnv({ kimi: "exit 0" });
+  test("a kimi stdin prompt past the argv bound starts kimi acp and stays out of argv", async () => {
+    // Kimi's print mode takes the prompt only in argv, so a prompt past
+    // the 32 KiB bound rides `kimi acp` on stdin (src/kimi-acp-run.ts).
+    // This fake speaks no ACP and exits at once. Its comment keeps the
+    // helper from adding a stdin drain, which would wait for the carrier.
+    const home = mkdtempSync(join(tmpdir(), "codemux-kimi-stdin-"));
+    const fake = createFakeBinaryEnv({ kimi: '# does not read stdin\nprintf "%s\\n" "$@" > "$HOME/argv"; exit 0' });
     try {
       const { stderr, exitCode } = await runCli(
         ["run", "-a", "kimi", "--no-sandbox", "--auto", "high", "-f", "-"],
-        fake.env,
-        { stdin: "a".repeat(33 * 1024) }
+        { ...fake.env, HOME: home },
+        { stdin: `/a ${"a".repeat(33 * 1024)}` }
       );
-      // A pre-launch refusal of a CLI request: exit 64 like every other
-      // (review round 11, contracts-2 2), never the old 1.
-      expect(exitCode).toBe(64);
-      expect(stderr).toContain("kimi passes prompts in argv; prompt exceeds the 32768-byte safe limit");
+      expect(stderr).not.toContain("passes prompts in argv");
+      expect(readFileSync(join(home, "argv"), "utf8")).toBe("acp\n");
+      // The run fails as a run, not as a usage refusal: the fake never answered.
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("kimi acp ended during initialize before the turn completed");
     } finally {
       fake.cleanup();
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

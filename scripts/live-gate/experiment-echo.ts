@@ -5,10 +5,12 @@
 // the hub (scripts/live-gate.ts) back.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AGY_EVIDENCE_BOUNDARY } from "../../src/agy-experiment-evidence.js";
 import { modelResultMatches } from "../../src/experiment-claude-content.js";
 import { compareCodexOutput, wallTimeHeader } from "../../src/experiment-codex-content.js";
 import { kimiWallTimeHeader, kimiWithoutHeader } from "../../src/experiment-kimi-content.js";
 import { geminiExperimentOutput } from "../../src/gemini-experiment-content.js";
+import { openhandsResultContent } from "../../src/openhands-experiment-run.js";
 import type { AgentId } from "../../src/types.js";
 
 /** The reply rule: the marker is the reply's substance — models drop the
@@ -84,21 +86,89 @@ function deliveredResultFailure(record: Record<string, unknown>, marker: string,
       : `the recording's model_tool_result lacks the marker in Gemini's exact untrusted-context wrapper (${path})`;
   }
   // Claude and Z.AI record the SDK block; OpenCode, Pi, Qwen, Copilot,
-  // and Cline record the delivered content directly. Goose's ledger
-  // cannot prove model delivery, so it emits neither required record.
+  // Cline, Antigravity, Droid, OpenHands, Aider, and Goose record the
+  // server's content, and the last five also name where it was read (below).
   const sdkBlock = agent === "claude" || agent === "zai";
   const block = record.block as { content?: unknown } | null | undefined;
   const content = sdkBlock ? (block !== null && typeof block === "object" ? block.content : undefined) : record.content;
   if (!modelResultMatches([{ type: "text", text: marker }], content)) {
     return `the recording's model_tool_result text is not the bare marker (${agent} delivers no wall-time header) (${path})`;
   }
+  const boundary = EVIDENCE_BOUNDARY[agent];
+  if (boundary === undefined) return null;
+  if (record.evidence_boundary !== boundary) {
+    return `the recording's model_tool_result does not name ${agent}'s evidence, ${boundary} (${path})`;
+  }
+  // Antigravity records the result text of its generation record beside
+  // the server's content; a successful result carries no header there.
+  if (agent === "agy" && record.output !== marker) {
+    return `the recording's model_tool_result output, read from agy's generation record, is not the bare marker (${path})`;
+  }
   return null;
+}
+
+/** Where each of these harnesses read the model-bound result: Antigravity
+ * in the generation record of its conversation database
+ * (src/agy-experiment-evidence.ts), the other four in the provider
+ * requests codemux captured (src/experiment-chat-content.ts for Droid,
+ * OpenHands and Goose, src/aider-experiment-run.ts for Aider). */
+const EVIDENCE_BOUNDARY: Partial<Record<AgentId, string>> = {
+  agy: AGY_EVIDENCE_BOUNDARY,
+  droid: "captured-provider-request",
+  openhands: "captured-provider-request",
+  aider: "captured-provider-request",
+  goose: "captured-provider-request",
+};
+
+/** The chat-completions request bodies a recording holds for one of the
+ * harnesses whose evidence is the captured request. Droid, Goose and
+ * OpenHands record the parsed body; Aider records the bytes it sent. */
+function capturedRequests(records: readonly Record<string, unknown>[], agent: AgentId): Record<string, unknown>[] {
+  const bodies: Record<string, unknown>[] = [];
+  for (const record of records) {
+    if (record.kind !== `${agent}_provider_request`) continue;
+    let body: unknown = record.request;
+    if (agent === "aider") {
+      try { body = JSON.parse(Buffer.from(String(record.bytes_base64 ?? ""), "base64").toString("utf8")); }
+      catch { continue; }
+    }
+    if (body !== null && typeof body === "object" && !Array.isArray(body)) bodies.push(body as Record<string, unknown>);
+  }
+  return bodies;
+}
+
+/** Droid, OpenHands, Aider, and Goose: the recording must hold a provider request
+ * whose `tool` message answers one of that request's own tool calls with
+ * the text the harness gives the model: the bare marker, or on OpenHands
+ * the marker after its "[Tool '<name>' executed.]" line. The delivery
+ * records hold the server's content only, so this request is the one
+ * place the recording shows the model-bound text itself. Returns the
+ * failure reason, or null. */
+function capturedRequestFailure(records: readonly Record<string, unknown>[], marker: string, agent: AgentId, path: string): string | null {
+  const bodies = capturedRequests(records, agent);
+  if (bodies.length === 0) return `the recording holds no readable ${agent}_provider_request record, so no request shows what the model received (${path})`;
+  for (const body of bodies) {
+    const names = new Map<string, string>();
+    for (const message of Array.isArray(body.messages) ? body.messages as Record<string, unknown>[] : []) {
+      if (message === null || typeof message !== "object") continue;
+      for (const call of Array.isArray(message.tool_calls) ? message.tool_calls as { id?: unknown; function?: { name?: unknown } }[] : []) {
+        if (typeof call?.id === "string" && typeof call.function?.name === "string") names.set(call.id, call.function.name);
+      }
+      const name = message.role === "tool" && typeof message.tool_call_id === "string" ? names.get(message.tool_call_id) : undefined;
+      if (name === undefined) continue;
+      if (message.content === (agent === "openhands" ? openhandsResultContent(name, marker) : marker)) return null;
+    }
+  }
+  return `no ${agent}_provider_request in the recording carries the marker as the result of one of its tool calls` +
+    `${agent === "openhands" ? ", after OpenHands's tool header" : ""} (${path})`;
 }
 
 /** The recording rule: the probe's one tool call must have exactly one
  * `model_tool_result` record whose delivered text passes the harness's own
  * rule above, and one `result_comparison` record with `equal: true` —
  * codemux's own comparison of the delivered result against the server's.
+ * Droid, OpenHands, Aider, and Goose must also hold the captured provider request
+ * that carried the result (capturedRequestFailure).
  * A probe directory with no recording, an unreadable one, or one that does
  * not parse fails naming the path: without it, nothing shows what the
  * model was given. */
@@ -126,19 +196,19 @@ function recordingFailure(directory: string, marker: string, agent: AgentId): st
   } catch (error) {
     return `could not read the experiment recording ${path} (${reason(error)})`;
   }
-  const results: Record<string, unknown>[] = [];
-  const comparisons: Record<string, unknown>[] = [];
+  const records: Record<string, unknown>[] = [];
   for (const [index, line] of text.split("\n").entries()) {
     if (line.trim() === "") continue;
-    let record: Record<string, unknown>;
     try {
-      record = JSON.parse(line) as Record<string, unknown>;
+      const record: unknown = JSON.parse(line);
+      if (record === null || typeof record !== "object" || Array.isArray(record)) throw new Error("not an object");
+      records.push(record as Record<string, unknown>);
     } catch {
       return `the experiment recording does not parse (line ${index + 1}): ${path}`;
     }
-    if (record.kind === "model_tool_result") results.push(record);
-    if (record.kind === "result_comparison") comparisons.push(record);
   }
+  const results = records.filter((record) => record.kind === "model_tool_result");
+  const comparisons = records.filter((record) => record.kind === "result_comparison");
   if (results.length !== 1) {
     return `the recording holds ${results.length} model_tool_result records; the probe's one tool call must have exactly one (${path})`;
   }
@@ -150,7 +220,9 @@ function recordingFailure(directory: string, marker: string, agent: AgentId): st
   if (comparisons[0]!.equal !== true) {
     return `the recording's result_comparison is not equal: true — codemux compared the delivered result against the server's and found it changed (${path})`;
   }
-  return null;
+  if (EVIDENCE_BOUNDARY[agent] === undefined) return null;
+  if (comparisons[0]!.harness !== agent) return `the recording's result_comparison is not ${agent}'s (${path})`;
+  return agent === "agy" ? null : capturedRequestFailure(records, marker, agent, path);
 }
 
 /** Probe G's verification over the run's stdout and the probe directory

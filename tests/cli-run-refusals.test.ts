@@ -100,41 +100,33 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "opencode cannot enforce 'read-only' autonomy without --sandbox",
     },
     {
-      // cursor keeps the declared run.hermetic limitation.
-      label: "unsupported hermetic request",
+      // Without the sandbox a hermetic cursor run needs a clean --cwd.
+      label: "hermetic request without the sandbox or a directory",
       binaries: { "cursor-agent": "exit 0" },
       argv: ["run", "-a", "cursor", "--no-sandbox", "--auto", "high", "--hermetic", "-p", "test"],
-      message: "cursor has no verified hermetic mode",
+      message: "cursor --hermetic requires the sandbox (-s), or an explicit --cwd owned by this run",
     },
     {
-      // openhands keeps the declared run.tools-none limitation.
+      // A plain openhands run without tools starts from stored settings or an override.
       label: "unsupported tools none request",
       binaries: { openhands: "exit 0" },
       argv: ["run", "-a", "openhands", "--no-sandbox", "--auto", "high", "--tools", "none", "-p", "test"],
-      message: "openhands cannot remove its built-in tools",
+      message: "openhands --tools none and --effort need stored settings or a provider override",
     },
     {
-      label: "unsupported result-json request",
-      binaries: { aider: "exit 0" },
-      argv: ["run", "-a", "aider", "--no-sandbox", "--auto", "high", "--result-json", "-p", "test"],
-      message: "aider cannot return a structured result envelope",
-    },
-    {
-      // cursor's kept refusal: the model string's bracket overrides are
-      // syntax, not a flag, and an invalid combination is dropped
-      // server-side (src/adapters/cursor.ts capabilities evidence).
-      label: "unsupported effort level on an agent with no effort carrier",
+      // cursor's model ids name low to max only (src/cursor-effort.ts).
+      label: "unsupported effort level on an agent whose carrier has no such tier",
       binaries: { cursor: "exit 0" },
-      argv: ["run", "-a", "cursor", "--no-sandbox", "--auto", "high", "--effort", "high", "-p", "test"],
-      message: "cursor does not support reasoning effort 'high'",
+      argv: ["run", "-a", "cursor", "--no-sandbox", "--auto", "high", "--effort", "ultra", "-p", "test"],
+      message: "cursor does not support reasoning effort 'ultra'",
     },
     {
       label: "provider override on an agent that cannot carry one",
-      // agy keeps the declared run.provider-override limitation.
-      binaries: { agy: "exit 0" },
-      argv: ["run", "-a", "agy", "--no-sandbox", "--auto", "high", "-p", "test"],
-      env: { CODEMUX_AGY_PROVIDER_MODEL: "glm" },
-      message: "agy does not support a provider override",
+      // cursor keeps the declared run.provider-override limitation.
+      binaries: { "cursor-agent": "exit 0" },
+      argv: ["run", "-a", "cursor", "--no-sandbox", "--auto", "high", "-p", "test"],
+      env: { CODEMUX_CURSOR_PROVIDER_MODEL: "glm" },
+      message: "cursor provider override is unsupported",
     },
     {
       label: "relative CODEX_HOME passed through",
@@ -181,10 +173,11 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "--sandbox-account-id without --sandbox-account",
     },
     {
-      label: "playwright MCP on an agent that cannot carry it",
-      binaries: { aider: "exit 0" },
-      argv: ["run", "-a", "aider", "-p", "test", "--enable-playwright-mcp"],
-      message: "--enable-playwright-mcp is supported only by claude, zai, opencode",
+      // Every agent has a Playwright carrier; Cursor's needs --auto high.
+      label: "playwright MCP on cursor below --auto high",
+      binaries: { "cursor-agent": "exit 0" },
+      argv: ["run", "-a", "cursor", "-p", "test", "--enable-playwright-mcp"],
+      message: "cursor --enable-playwright-mcp requires --auto high",
     },
     {
       label: "playwright MCP with --tools none",
@@ -238,13 +231,14 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "cannot build a safe permission grant for",
     },
     {
-      // Review round 5, contracts-2 finding 2: the plain-run --tools none
+      // Review round 5, contracts-2 finding 2: a plain-run --tools none
       // refusal used to be a plain Error (exit 1); every pre-launch
-      // refusal of the request is 64.
-      label: "opencode plain-run tools none",
-      binaries: { opencode: "exit 0" },
-      argv: ["run", "-a", "opencode", "--no-sandbox", "--auto", "high", "--tools", "none", "-p", "test"],
-      message: "opencode --tools none requires --hermetic",
+      // refusal of the request is 64. OpenHands refuses the plain form
+      // when it has neither stored settings nor a provider override.
+      label: "openhands plain-run tools none (exit code)",
+      binaries: { openhands: "exit 0" },
+      argv: ["run", "-a", "openhands", "--no-sandbox", "--auto", "high", "--tools", "none", "-p", "test"],
+      message: "openhands --tools none and --effort need stored settings or a provider override",
     },
     {
       // Review round 5, contracts-2 finding 2 sweep: opencode's
@@ -349,11 +343,12 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "experiment MCP spec requires name, absolute command",
     },
     {
-      label: "experiment MCP on a harness with no mechanism",
-      binaries: { droid: "exit 0" },
-      argv: ["run", "-a", "droid", "--no-sandbox", "--auto", "high", "-p", "test",
+      // Every harness has a mechanism now (the unmapped-agent refusal is unit-tested in tests/cursor-experiment.test.ts).
+      label: "experiment MCP on cursor without the hermetic, tools-none, read-only, sandboxed request",
+      binaries: { "cursor-agent": "exit 0" },
+      argv: ["run", "-a", "cursor", "--no-sandbox", "--auto", "high", "-p", "test",
         "--experiment-mcp", badSpecs.noPrefix],
-      message: "--experiment-mcp is unavailable: droid",
+      message: "--experiment-mcp requires --hermetic --tools none --auto read-only with scode",
     },
     {
       label: "experiment MCP on codex without the wall-time opt-in",
@@ -391,28 +386,21 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "can alter scode policy",
     },
     {
-      // Gemini now carries plain-run tools none (tests/gemini-policy.test.ts);
-      // opencode keeps the declared run.tools-none.plain limitation.
-      label: "opencode plain-run tools none",
-      binaries: { opencode: "exit 0" },
-      argv: ["run", "-a", "opencode", "--no-sandbox", "--auto", "high", "--tools", "none", "-p", "test"],
-      message: "opencode --tools none requires --hermetic",
+      // Gemini and OpenCode carry plain-run tools none
+      // (tests/gemini-policy.test.ts, tests/opencode-plain-no-tools.test.ts);
+      // so does openhands, from stored settings (tests/openhands-plain-settings.test.ts).
+      label: "openhands plain-run tools none",
+      binaries: { openhands: "exit 0" },
+      argv: ["run", "-a", "openhands", "--no-sandbox", "--auto", "high", "--tools", "none", "-p", "test"],
+      message: "openhands --tools none and --effort need stored settings or a provider override",
     },
     {
-      // Run-parity round: no reasoning-effort control exists at gemini
-      // 0.60.0 (adapter evidence), so the level is refused, not dropped.
-      label: "effort on gemini (no carrier at 0.60.0)",
-      binaries: { gemini: "exit 0" },
-      argv: ["run", "-a", "gemini", "--no-sandbox", "--auto", "high", "--effort", "high", "-p", "test"],
-      message: "gemini does not support reasoning effort 'high'",
-    },
-    {
-      // Run-parity round: no effort key exists on openhands' env-override
-      // trio (LLM_API_KEY, LLM_BASE_URL, LLM_MODEL at 1.16.0).
-      label: "effort on openhands (no carrier at 1.16.0)",
+      // The effort rides the stored agent's settings (llm.reasoning_effort),
+      // so a run without stored settings or an override cannot carry it.
+      label: "effort on openhands without stored settings",
       binaries: { openhands: "exit 0" },
       argv: ["run", "-a", "openhands", "--no-sandbox", "--auto", "high", "--effort", "high", "-p", "test"],
-      message: "openhands does not support reasoning effort 'high'",
+      message: "openhands --tools none and --effort need stored settings or a provider override",
     },
     {
       // Run-parity round: goose's hermetic home carries nothing from its
@@ -443,17 +431,6 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       binaries: { gemini: "exit 0" },
       argv: ["run", "-a", "gemini", "--no-sandbox", "--auto", "high", "--hermetic", "-p", "test"],
       message: "gemini isolation requires an explicit --cwd owned by this run",
-    },
-    {
-      label: "goose hermetic without --cwd",
-      binaries: { goose: "exit 0" },
-      argv: ["run", "-a", "goose", "--no-sandbox", "--auto", "high", "--hermetic", "-p", "test"],
-      env: {
-        CODEMUX_GOOSE_PROVIDER_BASE_URL: "https://provider.test/v1",
-        CODEMUX_GOOSE_PROVIDER_API_KEY: "sk-test",
-        CODEMUX_GOOSE_PROVIDER_MODEL: "glm-5.3",
-      },
-      message: "goose --hermetic requires an explicit --cwd owned by this run",
     },
     {
       // Run-parity round: the context file the private home cannot close.

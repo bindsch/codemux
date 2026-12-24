@@ -26,6 +26,7 @@ Environment rows, then one row per installed harness.
 | scode | Version, the launch floor (the global minimum; on macOS 0.6.11), `--keep-env` support, and one sandboxed probe command — the same probe CI's scode contract runs, because only a sandboxed probe detects a scode that answers `--version` but cannot sandbox. |
 | usagemux | `USAGEMUX-MISSING` (absent; optional), `USAGEMUX-UNREADABLE` (installed but its `--version` failed, printed no version, timed out, or failed the trust check; the detail names why), `USAGEMUX-STALE` (below the protocol minimum), or the installed version. An unreadable usagemux still counts as present: the usage rows query it and report their own unreadable verdict instead of "not installed". |
 | keychain | Informational: codemux credential inspection is disabled. No item, default, or search-list query is made. This row does not describe the harness's sandbox login-store grant. |
+| claudePlaintextLogin | Present only on macOS when the Claude login directory holds a `.credentials.json` with an expired access token and an empty refresh token: a warning, with the remedy to move the file to the trash. Doctor reads the file's shape and expiry time only and never deletes it. See [automation and the shared Claude login](authentication.md#automation-and-the-shared-claude-login). |
 | codexbar | Whether a retired usage tool is still on PATH and should be removed in favor of usagemux. |
 
 Each harness row runs the free checks a launch would run, in the same
@@ -104,6 +105,10 @@ Every environment and harness row carries `state`, `severity`, `detail`,
 and `remedy`; `remedy` is null when the row needs no action. The `exitCode`
 field is the code the command exits with, so tooling can compare without
 re-deriving the rule.
+
+## The interactive launch
+
+The machine check does not start a TUI. `codemux check --tui -a <agent>` is the separate live probe of the interactive launch: it starts `codemux tui` on a pseudo-terminal, types one prompt, and reads the answer. It makes a real model request. See [the TUI probe](cli.md#the-tui-probe).
 
 ## The paid stage
 

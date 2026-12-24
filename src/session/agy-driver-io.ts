@@ -26,6 +26,8 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 import { SessionStopEscalation } from "./stop-escalation.js";
 
 export interface AgyDriverOptions {
+  /** `--experiment-project-settings`, recorded for the resume guard. */
+  projectSettings?: boolean;
   /** The conversation id to resume, or null to start fresh. */
   resumeConversationId: string | null;
   autonomy: AutonomyLevel;
@@ -67,6 +69,8 @@ export interface AgyDriverOptions {
   /** The caller's --sandbox-block paths, canonicalized; recorded and
    * compared on resume (registry/format.ts). */
   sandboxBlock?: readonly string[];
+  /** The Playwright server rides the session's plain run home. */
+  playwrightMcp?: boolean;
   sandboxScrubEnv: boolean;
   sandboxStrict?: boolean;
   sandboxNoLoginStore?: boolean;
@@ -78,6 +82,7 @@ export interface AgyDriverOptions {
   /** Prefix harness-bound text with `[<author>] ` (§4.4, default on). */
   authorPrefix: boolean;
   sessionTimeoutMs: number | null;
+  turnTimeoutMs?: number | null;
   /** Null disables registry writes (unit tests); the CLI always passes one. */
   registryPath: string | null;
   /** Overrides the off-stream start record's retry budget (attempts and
@@ -324,18 +329,7 @@ export abstract class AgyDriverIo {
     const proc = this.proc;
     if (proc === null) throw new Error("attach() must be called before run()");
     if (this.finished) return this.done;
-    void proc.exited.then((outcome) => {
-      // An exit codemux did not initiate: the crash path (§4.6).
-      if (this.finished) return;
-      this.emitError(
-        true,
-        "harness",
-        `the agy process exited unexpectedly ` +
-          `(code ${outcome.code ?? "null"}, signal ${outcome.signal ?? "none"}; ` +
-          "its stderr is passed through on codemux's stderr)"
-      );
-      void this.finish("crash", 1);
-    });
+    this.watchExit(proc);
     if (this.options.sessionTimeoutMs !== null) {
       this.sessionTimer = setTimeout(
         () => void this.finish("timeout", 1),
@@ -363,6 +357,20 @@ export abstract class AgyDriverIo {
       this.announceSessionStarted();
     }
     return this.done;
+  }
+
+  /** The process an interrupt is stopping (agy-interrupt.ts): its exit is expected. */
+  protected expectedExit: SessionProcess | null = null;
+
+  /** An exit codemux did not initiate is the crash path (§4.6). */
+  protected watchExit(proc: SessionProcess): void {
+    void proc.exited.then((outcome) => {
+      if (this.finished || this.expectedExit === proc) return;
+      this.emitError(true, "harness",
+        `the agy process exited unexpectedly (code ${outcome.code ?? "null"}, signal ${outcome.signal ?? "none"}; ` +
+          "its stderr is passed through on codemux's stderr)");
+      void this.finish("crash", 1);
+    });
   }
 
   /** A tier-3 fatal from the process layer (non-UTF-8, line overflow). */

@@ -58,6 +58,7 @@ export abstract class AiderDriverCore {
   protected signals!: SessionSignalGate;
   protected turnProc: SessionProcess | null = null;
   protected turnInterrupted = false;
+  protected turnLeaderExited = false; // the turn's own process exited
   protected lastChildInterrupted = false;
   /** The in-flight turn spawn: set synchronously before spawnTurn is
    * called, cleared once it lands. The end path awaits it (see finish)
@@ -253,7 +254,7 @@ export abstract class AiderDriverCore {
             "could not spawn the aider turn process " +
               `(${wait.error instanceof Error ? wait.error.message : String(wait.error)})`
           );
-          void this.finish("crash", strictLaunchFailureExitCode(wait.error));
+          reason = "crash"; this.endExitCode = Math.max(this.endExitCode, strictLaunchFailureExitCode(wait.error)); // not a re-entered finish(): that only raised the exit code
         }
       } else {
         // The spawn outlasted the grace (review round 110): fatal
@@ -283,6 +284,7 @@ export abstract class AiderDriverCore {
           const child = late;
           this.turnProc = child;
           child.exited.then((outcome) => {
+            if (this.turnProc === child) this.turnLeaderExited = true;
             void this.onTurnExited(child, outcome);
           });
           // The repeating decline carrier (review round 153): the late
@@ -307,7 +309,7 @@ export abstract class AiderDriverCore {
               "could not deliver the negative responses to the aider process " +
                 `(${written.reason ?? "unknown"})`
             );
-            void this.finish("crash", 1);
+            reason = "crash"; this.endExitCode = Math.max(this.endExitCode, 1);
           }
         }
         if (drain === null) {

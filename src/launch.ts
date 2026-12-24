@@ -1,5 +1,5 @@
 import { withProviderNetTargets } from "./provider-net.js";
-import { withEnvelopeCostEstimate } from "./cost-estimate.js";
+import { abandonEvents, eventsSink, refuseEventsInsideGrants, settleEnvelope } from "./launch/events-out.js";
 import type { BaseAdapter, RunContext } from "./adapters/base.js";
 import type { CopilotAdapter } from "./adapters/copilot.js";
 import { sandboxLoginUnavailable } from "./sandbox-login-policy.js";
@@ -11,9 +11,8 @@ import { foldedSinkUsage } from "./plain-unwrap.js";
 import { ExperimentFailure, experimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { assertExperimentLoopbackPolicy } from "./experiment-mcp.js";
-import {
-  CapturedRunFailure,
-} from "./process-runner.js";
+import { CapturedRunFailure } from "./process-runner.js";
+import { openLaunchMeter, type RunMeter } from "./provider-meter/launch.js";
 import { appendFailedLaunchReceipt, appendInterruptedLaunchReceipt, launchProvider, recordCompletedLaunch } from "./launch/receipts.js";
 import {
   armExperimentFailure,
@@ -28,16 +27,13 @@ import {
 import { registerRunExitCleanup } from "./run-exit-cleanup.js";
 import { runDirect } from "./launch/direct.js";
 import { collectCodexNativeCost, type CodexCostBinding } from "./codex-native-cost.js";
-import {
-  resolveSandboxOptionsForAgent,
-  type SandboxPolicyOverrides,
-} from "./sandbox-policy.js";
+import { resolveSandboxOptionsForAgent, shadowHermeticInstructions, type SandboxPolicyOverrides } from "./sandbox-policy.js";
 import { assertNoCallerBlockOverStateDirs, withKeepEnvExemption } from "./sandbox.js";
 import { SCODE_FLOORS } from "./harness-contracts.js";
 import type { AutonomyLevel, RunRequest, RunResult } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
 import { assertSandboxedLaunchAgreement, effectiveWorkingDirectory } from "./launch/constraints.js";
-import { enforceNonEmptyResult } from "./result-empty.js";
+import { settleAnswer } from "./tool-denials.js";
 
 export interface LaunchOptions {
   sandbox: boolean;
@@ -74,11 +70,14 @@ export interface LaunchOptions {
  * (run-exit-cleanup) disposes the same context on the exits the lifecycle
  * cannot reach, the process runner's exit 143 on a signal above all.
  */
-export async function launchRunRequest(
-  adapter: BaseAdapter,
-  request: RunRequest,
-  options: LaunchOptions
-): Promise<RunResult> {
+export async function launchRunRequest(adapter: BaseAdapter, request: RunRequest, options: LaunchOptions): Promise<RunResult> {
+  // The provider meter (src/provider-meter/launch.ts) is up from before validation until the launch ends (launch/validate.ts).
+  const meter = openLaunchMeter(adapter, request, options);
+  try { return await launchMetered(adapter, request, options, meter); }
+  finally { await meter?.close(); }
+}
+
+async function launchMetered(adapter: BaseAdapter, request: RunRequest, options: LaunchOptions, meter: RunMeter | null): Promise<RunResult> {
   // The ledger's `ts`: the moment this launch began, before any refusal could end it.
   const startedAt = Date.now();
   const provider = launchProvider(adapter);
@@ -233,7 +232,7 @@ export async function launchRunRequest(
       // must not leave scratch state behind.
       adapter.beforeLaunch();
       context = adapter.prepareRun(effective);
-      if (adapter.id === "copilot" && effective.resultJson && !effective.experimentMcp) (adapter as CopilotAdapter).prepareCopilotModelRun(effective, context);
+      if (adapter.id === "copilot" && (adapter as CopilotAdapter).observesRun(effective)) (adapter as CopilotAdapter).prepareCopilotModelRun(effective, context);
       if (options.harnessVersion !== undefined) context.harnessVersion = options.harnessVersion;
       releaseExitCleanup = registerRunExitCleanup(adapter, context);
       // A const for the receipt closures below: `context` is assigned by now, but its `let` type follows the variable.
@@ -257,14 +256,17 @@ export async function launchRunRequest(
       capturedResult = raw;
       await (context as Parameters<CopilotAdapter["prepareCopilotModelRun"]>[1]).copilotModelRun?.complete();
       processed = adapter.processRunResult(raw, effective, context);
-      processed = enforceNonEmptyResult(processed, effective, raw.exitCode);
+      processed = settleAnswer(processed, effective, raw);
+      if (meter) processed = await meter.finish(processed, effective);
       await cleanup();
-      processed = withEnvelopeCostEstimate(processed, provider, effective, startedAt);
+      processed = settleEnvelope(processed, provider, effective, startedAt, context);
       recordCompletedLaunch(provider, effective, options, processed, startedAt);
       return processed;
     }
     let sandboxOptions = withProviderNetTargets(resolveSandboxOptionsForAgent(
-      request.agent, options.requestedAutonomy, options.sandboxPolicyOverrides), adapter.providerOverride()?.baseUrl);
+      request.agent, options.requestedAutonomy, { ...options.sandboxPolicyOverrides, playwrightMcp: request.enablePlaywrightMcp === true }), adapter.providerOverride()?.baseUrl ?? adapter.ownEndpoint(request) ?? undefined, {});
+    if (request.hermetic || request.experimentMcp || request.experimentProjectSettings) sandboxOptions.noOperatorGrants = true;
+    shadowHermeticInstructions(request, sandboxOptions); // hidden project instruction files (hermetic-shadow.ts)
     adapter.validateRunRequest(request, { printOnly: options.printSandbox === true });
     if (!options.printSandbox) adapter.beforeLaunch();
     // The resolved trust rides into prepareRun so per-run scratch can be
@@ -273,7 +275,7 @@ export async function launchRunRequest(
     // Print-only launches prepare paths, never credentials (LaunchIntent);
     // the request itself is never mutated (review round 42).
     context = adapter.prepareRun(request, sandboxOptions.trust, sandboxOptions, { printOnly: options.printSandbox === true });
-    if (adapter.id === "copilot" && request.resultJson && !request.experimentMcp) (adapter as CopilotAdapter).prepareCopilotModelRun({ ...request, sandboxTrust: sandboxOptions.trust }, context, options.printSandbox);
+    if (adapter.id === "copilot" && (adapter as CopilotAdapter).observesRun(request)) (adapter as CopilotAdapter).prepareCopilotModelRun({ ...request, sandboxTrust: sandboxOptions.trust }, context, options.printSandbox);
     if (options.harnessVersion !== undefined) context.harnessVersion = options.harnessVersion;
     if (!options.printSandbox) releaseExitCleanup = registerRunExitCleanup(adapter, context);
     if (context.agyProbe?.diagnostic && context.agyProbe.operatorHome) {
@@ -351,7 +353,7 @@ export async function launchRunRequest(
     // it stripped (the session spawns' rule, withKeepEnvExemption).
     const injectedEnv = {
       ...adapter.getEnv({ printOnly: options.printSandbox === true }),
-      ...adapter.getRunEnv(request, context),
+      ...adapter.getRunEnv(request, context), ...adapter.ownRouteEnv({}, request.passthroughEnv),
     };
     const envArg = adapter.buildExecutionEnv(injectedEnv, request.passthroughEnv, { printOnly: options.printSandbox === true });
     // Probe the same binaries and environment that the sandbox runner resolves.
@@ -405,7 +407,7 @@ export async function launchRunRequest(
       // above already refused a disagreeing request/options pair.
       request.timeoutMs,
       adapter.getEnvOmissions(),
-      context.stdoutSink,
+      eventsSink(adapter, request, context, options.printSandbox),
       async () => {
         recordInterruption();
         try { await cleanup(); }
@@ -423,7 +425,7 @@ export async function launchRunRequest(
       // The redirect target's pin, captured above: revalidated immediately
       // before the spawn (review round 331, item 5).
       redirectCheck,
-      (command, checks, resolvedPolicy) => {
+      (command, checks, resolvedPolicy, scodeCommand) => { refuseEventsInsideGrants(runContext, scodeCommand); // before the spawn
         if (adapter.id === "codex") codexCostBinding = { command, checks, env: envArg,
           harnessVersion: runContext.harnessVersion,
           onSignaled: async () => {
@@ -431,9 +433,11 @@ export async function launchRunRequest(
             try { await cleanup(); }
             finally { appendInterruptedLaunchReceipt(provider, request, options, runContext, startedAt); }
           },
-          options: { cwd: options.cwd, sandboxed: true, autonomy: options.requestedAutonomy,
+          options: { agentId: adapter.id, cwd: options.cwd, sandboxed: true, autonomy: options.requestedAutonomy,
             sandboxOptions: resolvedPolicy, envOmissions: adapter.getEnvOmissions() } };
-      }
+      },
+      // A harness that reads piped input only from a real pipe (Cline).
+      adapter.stdinNeedsPipe(request)
     );
     if (options.printSandbox) {
       // The argv was already printed inside the runner (after every probe
@@ -455,10 +459,11 @@ export async function launchRunRequest(
     await completeExperimentRuns(context, raw);
     await (context as Parameters<CopilotAdapter["prepareCopilotModelRun"]>[1]).copilotModelRun?.complete();
     processed ??= adapter.processRunResult(raw, request, context);
-    processed = enforceNonEmptyResult(processed, request, raw.exitCode);
+    processed = settleAnswer(processed, request, raw);
+    if (meter) processed = await meter.finish(processed, request);
     recordExperimentEmptyAnswer(context, request, processed);
     await cleanup();
-    processed = withEnvelopeCostEstimate(processed, provider, request, startedAt);
+    processed = settleEnvelope(processed, provider, request, startedAt, context);
     recordCompletedLaunch(provider, request, options, processed, startedAt);
     return processed;
   } catch (error) {
@@ -473,7 +478,7 @@ export async function launchRunRequest(
       cleanupFailure = cleanupError;
       if (cleanupError !== error) {
         failure = new AggregateError([error, cleanupError],
-          `${error instanceof Error ? error.message : String(error)}; cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+          `${error instanceof Error ? error.message : String(error)}; cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`, { cause: error });
       }
     }
     if (request.experimentMcp && (context?.experimentRecording || context?.experimentCodex || error instanceof ExperimentFailure)) {
@@ -481,15 +486,15 @@ export async function launchRunRequest(
       const diagnostic = cleanupFailure && cleanupFailure !== primary && cleanupFailure !== error
         ? new ExperimentFailure(primary.code, `${primary.message}; cleanup failed: ${cleanupFailure instanceof Error ? cleanupFailure.message : String(cleanupFailure)}`)
         : primary;
-      const result = withEnvelopeCostEstimate(experimentFailedResult(processed ?? capturedResult, receiptRequest,
+      const result = settleEnvelope(experimentFailedResult(processed ?? capturedResult, receiptRequest,
         context?.experimentRecording ?? null, diagnostic, foldedSinkUsage(context?.stdoutSink), adapter.resultModel(receiptRequest)),
-        provider, receiptRequest, startedAt);
+        provider, receiptRequest, startedAt, context);
       if (context) appendFailedLaunchReceipt(provider, receiptRequest, options, context, startedAt, failure,
         captured || error instanceof CapturedRunFailure, result, result.exitCode);
       return result;
     }
     if (context) appendFailedLaunchReceipt(provider, receiptRequest, options, context, startedAt, failure,
       captured || error instanceof CapturedRunFailure, processed);
-    throw failure;
+    throw abandonEvents(context, failure);
   }
 }

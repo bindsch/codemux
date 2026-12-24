@@ -32,7 +32,10 @@ export function prepareSessionEnvironment({
     (sandboxOptions?.scrubEnv === true || sandboxOptions?.trust === "untrusted") &&
     (override !== null || Object.keys({ ...nativeAuth, ...adapter.getEnv() }).some(isCredentialEnvName));
   const buildSessionEnvironment: SessionEnvironmentBuilder = (context) => {
-    const runEnv = { ...nativeAuth, ...adapter.getRunEnv(runLike, context) };
+    const own = { ...nativeAuth, ...adapter.getRunEnv(runLike, context) };
+    // The own-configuration delivery of a session's default-route meter, named here as on a run (launch.ts)
+    // so it rides the keep-env exemption; buildExecutionEnv applies it and its omissions. Empty without a meter.
+    const runEnv = { ...own, ...adapter.ownRouteEnv?.(own) };
     return { runEnv, env: adapter.buildExecutionEnv(runEnv, passthroughEnv) };
   };
   return { needsKeepEnvPreflight, buildSessionEnvironment };

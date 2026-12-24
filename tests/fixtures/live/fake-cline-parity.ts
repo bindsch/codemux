@@ -1,7 +1,19 @@
 // Synthetic Cline cli-v3.0.74 NDJSON; no provider or network access.
-const prompt = await Bun.stdin.text();
+import { fstatSync } from "node:fs";
+
 const argv = process.argv.slice(2);
 if (!argv.includes("--json") || argv.at(-1) !== " ") process.exit(23);
+// The installed 3.0.74 binary reads piped input only when descriptor 0 is
+// a FIFO or a regular file; a socket is ignored. It then joins the argv
+// prompt and the piped text, and a blank result ends the run with this
+// error line and exit 1 (observed live on 2026-12-09).
+const descriptor = fstatSync(0);
+const piped = descriptor.isFIFO() || descriptor.isFile() ? (await Bun.stdin.text()).trim() : "";
+const prompt = piped ? `${argv.at(-1)}\n\n${piped}`.trim() : argv.at(-1)!.trim();
+if (!prompt) {
+  process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), type: "error", message: "prompt cannot be empty" }) + "\n");
+  process.exit(1);
+}
 if (process.env.FIXTURE_TOOLS_NONE === "1") {
   const settings = await Bun.file(process.env.CLINE_GLOBAL_SETTINGS_PATH!).json();
   const mcp = await Bun.file(process.env.CLINE_MCP_SETTINGS_PATH!).json();

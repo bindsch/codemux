@@ -266,7 +266,7 @@ describe("caller-managed harness home sandbox policy", () => {
     try {
       const command = ["synthetic-harness"];
       const result = await resolveSessionSandboxSpawn(command, { HOME: operatorHome, PATH: "" }, {
-        sandboxed: true, autonomy: "read-only", sandboxOptions,
+        agentId: "codex", sandboxed: true, autonomy: "read-only", sandboxOptions,
       }, root);
       expect(result.scodeCmd).toEqual(buildScodeCommand(command, root, "read-only", sandboxOptions, "/synthetic/scode"));
       expect(valuesAfter(result.scodeCmd, "--block")).toEqual(paths);

@@ -109,6 +109,16 @@ export abstract class ClaudeDriverTurns extends ClaudeDriverPermissions {
       void this.finish("crash", 1);
       return;
     }
+    if (parse.ownTurn && this.fsm.state === "idle") {
+      // A background task finished while no turn was open, and the
+      // harness ran a turn of its own on the notification (review 25,
+      // Claude Code 2.1.337). Its result answers no turn the caller
+      // opened: it is mirrored and its usage counted, and the session
+      // goes on. Before, it ended the session as a result with no open turn.
+      this.cumulative = addTurnUsage(this.cumulative, parse.usage);
+      this.emit(buildUnknownEvent(++this.seq, this.options.sessionId, rawLine));
+      return;
+    }
     const turnId = this.fsm.activeTurn;
     const error = this.fsm.transition({
       kind: "turn_completed",

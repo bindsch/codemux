@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { withStreamScanSurface } from "../stream-marker-scan.js";
 import { BaseAdapter, type RunContext } from "./base.js";
-import { assertNoCursorProjectExecutionConfig } from "../project-safety.js";
+import { assertNoCursorProjectExecutionConfig, assertNoCursorProjectHooksOrServers } from "../project-safety.js";
+import { cursorProjectSettingsRequest, validateCursorProjectSettings } from "../cursor-project-settings.js";
 import { appendDiagnostic } from "../result-envelope.js";
 import { readProviderOverride } from "../provider-override.js";
 import { CURSOR_PROVIDER_REFUSAL } from "../cursor-provider-limitation.js";
 import { assertProviderCap } from "../provider-override.js";
-import { cursorResult, parseCursorResultEnvelope } from "../result-envelope/cursor.js";
+import { cursorResult, cursorStreamFailure, parseCursorResultEnvelope } from "../result-envelope/cursor.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
 import type {
   AdapterCapabilities,
@@ -18,6 +19,19 @@ import type {
   RunResult,
 } from "../types.js";
 import { fileStoreLoginState, loginHome, type LoginState } from "../harness-health.js";
+import { brandStateRoot } from "../harness-state-roots.js";
+import { CURSOR_MCP_CONFIG_ENV, writeCursorPlaywrightMcp } from "../cursor-mcp.js";
+import { preparePlaywrightSocketDir } from "../playwright-sandbox.js";
+import { CURSOR_EFFORT_LEVELS, cursorEffortModel, cursorNoneFallback } from "../cursor-effort.js";
+import { assertCursorBudgetModel, attachCursorSpendMonitor, cursorStoppedResult, withCursorRecord } from "./cursor-spend.js";
+import type { LaunchIntent } from "../types.js";
+import { createCursorHermeticHome, cursorHomeAssignments, cursorHermeticLoginEnv, cursorPreviewHome, cursorPrivateStateRoot, withholdCursorLoginStore } from "../cursor-hermetic.js";
+import { assertCursorHermeticRequest } from "../cursor-hermetic-rules.js";
+import { cursorOperatorRules } from "../cursor-operator-rules.js";
+import { cursorAutonomyArgs, cursorAutonomyFacts, cursorNativeAutonomyArgs, cursorRunArgs } from "../cursor-run-command.js";
+import { CursorExperimentRun, cursorExperimentResult } from "../cursor-experiment-run.js";
+import { readExperimentRunSpec } from "../experiment-mcp.js";
+import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 
 /**
  * The explicit opt-in for the desktop `cursor agent` entry point: the
@@ -37,32 +51,19 @@ const AUTHENTICATION_HINT = "codemux: cursor reported authentication required; t
   "or pass an API key or auth token";
 
 /**
- * One of the entries a launch may run. By default the standalone
- * `cursor-agent` wins, then the `agent` alias; neither resolving means
- * "not installed". `cursor-agent` is the name Cursor's own installer lays
- * down (`~/.local/bin/cursor-agent`) and the name scode's known-harness
- * list carries; scode 0.6.0 dropped the bare `agent` name from that list
- * (the surface was too generic to keep), so a sandboxed launch of `agent`
- * warns that its sandbox behavior is untested -- the alias stays only as
- * a fallback for machines where `cursor-agent` does not resolve. The
- * desktop `cursor agent` subcommand is not in that chain at all: the
- * Cursor.app 3.23.12 launcher downloads and runs
- * `https://cursor.com/install` when `~/.local/bin/cursor-agent` is absent
- * and runs `cursor-agent update` when the installed build is older than it
- * wants, before exec-ing that same `~/.local/bin/cursor-agent` -- so
- * invoking it may install or update software outside any sandbox, and
- * codemux must never do that on its own initiative. It runs only under the
- * CURSOR_ENTRY_ENV opt-in, where the operator has accepted that behavior:
- * with the opt-in, the trust check applies to the `cursor` binary resolved
- * against the requested working directory, and the version gate probes
- * `cursor agent --version` only after that check and only inside the
- * launch path -- never in `isAvailable`, `list`, `doctor`, `verify`, or the
- * installed-contract suite. The flag surface is the same for every entry
- * (`cursor agent --help` is byte-identical to `agent --help` apart from the
- * usage line); the entry only decides the argv prefix, the name the gate
- * and trust check resolve, and the version probe's arguments (see the
- * cursor contract in harness-compatibility.ts). Resolution itself is
- * spawn-free either way.
+ * One of the entries a launch may run. The standalone `cursor-agent` wins
+ * (the name Cursor's installer lays down and scode's known-harness list
+ * carries), then the `agent` alias, kept as a fallback only: scode 0.6.0
+ * dropped that name, so a sandboxed launch of it warns. The desktop
+ * `cursor agent` subcommand is outside that chain: the Cursor.app 3.23.12
+ * launcher may download and run the installer or `cursor-agent update`
+ * before exec-ing `~/.local/bin/cursor-agent`, outside any sandbox. It
+ * runs only under the CURSOR_ENTRY_ENV opt-in; the trust check then
+ * applies to the `cursor` binary, and the version gate probes
+ * `cursor agent --version` only inside the launch path, never in
+ * `isAvailable`, `list`, `doctor`, `verify`, or the contract suite. The
+ * flag surface is the same for every entry; the entry decides the argv
+ * prefix and the name the gate and trust check resolve.
  */
 interface CursorEntry {
   readonly name: "cursor" | "agent" | "cursor-agent";
@@ -139,19 +140,15 @@ export class CursorAdapter extends BaseAdapter {
       supportsModel: true,
       supportsAutonomy: true,
       autonomyLevels: ["read-only", "low", "medium", "high"],
-      // No effort carrier: the model string's bracket overrides
-      // ('claude-opus-4-8[context=1m,effort=high,fast=false]', --model
-      // help) are syntax, not a flag; their parameter ids are server-side
-      // per model, and an invalid combination is silently dropped
-      // ("Invalid parameter combination for ${model}; falling back to
-      // default variant", sanitizeParametersForModelChange, 483.index.js;
-      // cursor 2026.11.05, read 2026-11-09) — not fail-closed, so the
-      // tier cannot ride it.
-      supportsEffort: false,
-      effortLevels: [],
-      // No hermetic carrier: rules also load server-side from the
-      // account (user_rules, cloud_instructions), which no flag or
-      // private home removes (docs/isolation.md, cursor row).
+      // The effort rides the model id (src/cursor-effort.ts): the account
+      // lists one id per tier, and an id it does not offer ends the run
+      // before any request. The bracket overrides of the --model help are
+      // not used: an invalid combination falls back without an error.
+      supportsEffort: true,
+      effortLevels: [...CURSOR_EFFORT_LEVELS],
+      // Hermetic: a private HOME closes every user-level channel, and the
+      // saved session token rides the environment (src/cursor-hermetic.ts).
+      supportsHermetic: true,
       supportsResultJson: true,
       // `--allowed-tools <tool>` is an allowlist validated against the
       // proto's tool names: an unknown or renamed name aborts with exit 1
@@ -160,8 +157,12 @@ export class CursorAdapter extends BaseAdapter {
       // fail-closed `--tools none` carrier.
       supportsToolSelection: true,
       supportsProviderOverride: false,
+      // The limit: codemux's own monitor on the run's usage frames, at list prices (cursor-spend.ts).
+      budgetLimit: true,
     };
   }
+  override recordsBudget(): boolean { return this.meteredCommand; }
+  override nativeNoneFallback(model?: string): string | null { return cursorNoneFallback(model); }
 
   /**
    * Refuse provider overrides before launch. Both token caps also lack
@@ -187,10 +188,11 @@ export class CursorAdapter extends BaseAdapter {
     this.validatedProvider();
   }
 
-  /** Validate the environment even when the request supplies a model. */
-  private modelFor(model: string | undefined): string | undefined {
+  /** Validate the environment even when the request supplies a model.
+   * With an effort, the id that carries the tier (src/cursor-effort.ts). */
+  private modelFor(model: string | undefined, effort?: ReasoningEffort): string | undefined {
     this.validatedProvider();
-    return model;
+    return cursorEffortModel(model, effort);
   }
 
   override mapAutonomy(level: AutonomyLevel): string[] {
@@ -200,16 +202,9 @@ export class CursorAdapter extends BaseAdapter {
     // ("User Rejected"; headless asks are skipped — "Questions skipped in
     // headless mode" — and "Switch mode requires approval",
     // cursor-agent 2026.11.05 index.js/1706.index.js, read 2026-11-08).
-    switch (level) {
-      case "read-only":
-        return ["--mode", "plan"];
-      case "low":
-        return [];
-      case "medium":
-        return ["--auto-review"];
-      case "high":
-        return ["--force"];
-    }
+    // Read-only and low add --force with a tool allowlist, which is what
+    // approves the web tools on a headless run (src/cursor-run-command.ts).
+    return cursorAutonomyArgs(level);
   }
 
   /**
@@ -242,67 +237,87 @@ export class CursorAdapter extends BaseAdapter {
     );
   }
 
-  buildRunCommand(request: RunRequest): string[] {
-    const cmd = [
+  buildRunCommand(request: RunRequest, context?: RunContext): string[] {
+    return [
+      // A static preview (verify) passes no context and prints a placeholder.
+      ...(request.hermetic || context?.experimentCursor ? cursorHomeAssignments(context?.cursorHermeticHome?.home ?? cursorPreviewHome(this.realCursorDir())) : []),
       ...this.entry().prefix,
-      "--print",
-      "--output-format",
-      // Every run launches on the stream-json wire, plain runs included:
-      // the text format prints only the buffer after the last tool call
-      // (`de`, 1706.index.js result writer), so a tool-using run exited 0
-      // with stdout "\n" while its reply rode the result line's `result`
-      // (K, the full accumulated text) on the stream and json wires —
-      // the usage events the ledger sums ride stream-json only
-      // (src/result-envelope/cursor.ts, cursor 2026.11.05, read
-      // 2026-11-09).
-      "stream-json",
-      "--trust",
+      ...cursorRunArgs(request, this.modelFor(request.model, request.effort),
+        request.autonomy ? cursorAutonomyArgs(request.autonomy, { ...cursorAutonomyFacts(request), operatorRules: request.autonomy === "low" && !request.hermetic && cursorOperatorRules(this.realCursorDir(), request.cwd ?? process.cwd()) }) : [], context?.experimentCursor !== undefined),
     ];
-    if (request.sandboxed) {
-      cmd.push("--sandbox", "disabled");
+  }
+
+  override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
+    const context: RunContext = {};
+    // An experiment's control run is not hermetic, and still needs the
+    // private home: it is the only place a server file for one run can live.
+    const experiment = request.experimentMcp ? readExperimentRunSpec(request) : undefined;
+    if (experiment && launch.printOnly) throw new UsageRefusalError("Cursor experiment MCP cannot be prepared for a print-only preview");
+    if (request.hermetic || experiment) {
+      if (!launch.printOnly) cursorHermeticLoginEnv({ home: "", finalize: () => {} }, this.realCursorDir(), this.environment);
+      withholdCursorLoginStore(sandbox);
+      context.cursorHermeticHome = createCursorHermeticHome(this.realCursorDir(), launch.printOnly);
     }
-    const model = this.modelFor(request.model);
-    if (model) {
-      cmd.push("--model", model);
+    if (request.enablePlaywrightMcp) {
+      // The socket directory first: its grant rides the sandbox options,
+      // and the server file names it (src/playwright-sandbox.ts).
+      context.playwrightSocketDir = preparePlaywrightSocketDir(request, sandbox, launch.printOnly);
+      try {
+        const cwd = this.executionWorkingDirectory(request);
+        context.cursorMcpConfig = writeCursorPlaywrightMcp(this.realCursorDir(),
+          { pathEnv: this.executionPathEnv(), forbiddenRoot: cwd, cwd, printOnly: launch.printOnly, autonomy: request.autonomy,
+            socketDir: context.playwrightSocketDir?.path });
+        context.playwrightMcpCheck = context.cursorMcpConfig.check;
+      } catch (error) { this.cleanupRunSync(context); throw error; }
     }
-    if (request.web === false) {
-      // --exclude-tools parses a comma-separated list validated against
-      // the proto ToolCall oneof field names, aborting with exit 1 on any
-      // unknown value ("Invalid --exclude-tools value(s): ${s}. Expected
-      // one of: ${r.join(", ")}", 1706.index.js option module) — fail
-      // closed. web_search_tool_call and web_fetch_tool_call are the live
-      // web tools (proto descriptor, index.js class lo at offset 5173140;
-      // the renderer pairs them with "Searched web" and "Fetched";
-      // fetch_tool_call is a legacy entry no renderer prints), so `--no-web`
-      // removes exactly the two.
-      cmd.push(
-        "--exclude-tools",
-        "web_search_tool_call,web_fetch_tool_call"
-      );
+    if (experiment) {
+      try {
+        // Both features read the run's stdout through its one sink.
+        if (request.maxBudgetUsd !== undefined) throw new UsageRefusalError("cursor --experiment-mcp cannot be combined with --max-budget-usd");
+        context.experimentCursor = new CursorExperimentRun(experiment, request.cwd ?? process.cwd(),
+          context.cursorHermeticHome!.home, this.environment, request.prompt);
+        context.stdoutSink = context.experimentCursor;
+        context.experimentRecording = context.experimentCursor.recordingPath;
+      } catch (error) { this.cleanupRunSync(context); throw error; }
     }
-    if (request.tools === "none") {
-      // "Allow only proto ToolCall oneof tool(s) for this session"
-      // (--allowed-tools help): an allowlist, so a tool a later build
-      // adds stays excluded, and reflect_tool_call is the one no-op entry
-      // — the model may call it and it answers nothing. Values are
-      // validated against the proto names with exit 1 on any unknown
-      // name (1706.index.js), so a renamed tool fails the run instead of
-      // quietly restoring the tool set.
-      cmd.push("--allowed-tools", "reflect_tool_call");
+    return launch.printOnly ? context : attachCursorSpendMonitor(context, request, this.modelFor(request.model, request.effort),
+      this.getStdinInput(request), this.chatStateRoot(context));
+  }
+
+  /** Where the run's chat record lives: the private home's state root on a
+   * hermetic run, else the login's. */
+  private chatStateRoot(context?: RunContext): string {
+    const home = context?.cursorHermeticHome;
+    return home && !home.preview ? cursorPrivateStateRoot(home.home) : brandStateRoot("cursor", loginHome(this.environment));
+  }
+
+  override cleanupRunSync(context?: RunContext): void {
+    try { context?.experimentCursor?.closeSync(); }
+    finally {
+      try { context?.cursorMcpConfig?.finalize(); }
+      finally {
+        try { context?.playwrightSocketDir?.finalize(); }
+        finally { context?.cursorHermeticHome?.finalize(); }
+      }
     }
-    if (request.autonomy) {
-      cmd.push(...this.mapAutonomy(request.autonomy));
-    }
-    return cmd;
+  }
+
+  override cleanupRun(context?: RunContext): void | Promise<void> {
+    if (context?.experimentCursor) return context.experimentCursor.close().finally(() => this.cleanupRunSync(context));
+    this.cleanupRunSync(context);
   }
 
   override getStdinInput(request: RunRequest): string | null {
     return request.prompt;
   }
 
-  override getRunEnv(request: RunRequest, _context?: RunContext): Record<string, string> {
+  override getRunEnv(request: RunRequest, context?: RunContext): Record<string, string> {
     this.validatedProvider();
-    return this.credentialStoreEnv(request.sandboxed, request.passthroughEnv);
+    const env = request.hermetic || context?.experimentCursor ? cursorHermeticLoginEnv(context?.cursorHermeticHome, this.realCursorDir(), this.environment)
+      : this.credentialStoreEnv(request.sandboxed, request.passthroughEnv);
+    if (!request.enablePlaywrightMcp) return env;
+    if (context?.cursorMcpConfig === undefined) throw new Error("cursor MCP config was not prepared before launch");
+    return { ...env, [CURSOR_MCP_CONFIG_ENV]: context.cursorMcpConfig.path };
   }
 
   override getTuiEnv(
@@ -342,16 +357,36 @@ export class CursorAdapter extends BaseAdapter {
   override validateRunRequest(request: RunRequest): void {
     this.validatedProvider();
     super.validateRunRequest(request);
-    assertNoCursorProjectExecutionConfig(
-      validateWorkingDirectory(request.cwd) ?? process.cwd()
-    );
+    const cwd = validateWorkingDirectory(request.cwd) ?? process.cwd();
+    if (request.experimentProjectSettings) {
+      // A programmatic caller that skips the CLI meets the same refusals.
+      validateCursorProjectSettings(cursorProjectSettingsRequest({ ...request, cwd }));
+      assertNoCursorProjectHooksOrServers(cwd);
+    } else assertNoCursorProjectExecutionConfig(cwd);
     this.assertDesktopEntryAuthorized(request.passthroughEnv);
+    // Refused here, before any launch step, with the carrier's own text.
+    const model = cursorEffortModel(request.model, request.effort);
+    if (request.maxBudgetUsd !== undefined) assertCursorBudgetModel(model);
+    assertCursorHermeticRequest(request);
+    if (request.enablePlaywrightMcp && request.autonomy !== "high") {
+      // Live on 2026-12-11 (2026.12.10): at low the headless run answered
+      // the call itself, "User rejected MCP: playwright-browser_navigate".
+      throw new UsageRefusalError(
+        "cursor --enable-playwright-mcp requires --auto high: a headless Cursor run rejects every MCP tool call that needs an approval");
+    }
   }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: RunContext): RunResult {
+    // The spend monitor stopped cursor before its result line: the envelope is codemux's.
+    if (context?.cursorSpend?.stopped) return cursorStoppedResult(result, request, context.cursorSpend);
     // Both paths replace the stream-json capture with the answer; the
     // hermetic check scans the whole capture (stream-marker-scan.ts).
-    return withStreamScanSurface(this.processStreamResult(result, request), result.stdout, context?.stdoutSink);
+    // The chat record then names the served model (cursor-chat-record.ts).
+    const processed = withCursorRecord(this.processStreamResult(result, request), request, result.stdout,
+      this.chatStateRoot(context), context?.cursorSpend);
+    const experiment = context?.experimentCursor;
+    if (experiment) return { ...cursorExperimentResult(processed, request, experiment.recordingPath), scanSurface: experiment.capturedOutput };
+    return withStreamScanSurface(processed, result.stdout, context?.stdoutSink);
   }
 
   private processStreamResult(result: RunResult, request: RunRequest): RunResult {
@@ -387,9 +422,9 @@ export class CursorAdapter extends BaseAdapter {
         usage: parsed.usage,
         servedModel: null,
       };
-    if (parsed !== null && (parsed.isError || (parsed.subtype !== null && parsed.subtype !== "success"))) {
+    if (parsed !== null && cursorStreamFailure(parsed) !== null) { // also a frame after the result line
       rewritten = { ...rewritten, success: false, exitCode: result.exitCode || 1,
-        stderr: appendDiagnostic(rewritten.stderr, `codemux: cursor reported a failed result (${parsed.subtype ?? "is_error"})`) };
+        stderr: appendDiagnostic(rewritten.stderr, `codemux: cursor reported ${cursorStreamFailure(parsed)}`) };
     }
     if (
       !request.sandboxed || process.platform !== "darwin" ||
@@ -407,45 +442,40 @@ export class CursorAdapter extends BaseAdapter {
     enablePlaywrightMcp = false
   ): void {
     this.validatedProvider();
-    super.validateTuiRequest(
-      model,
-      cwd,
-      autonomy,
-      effort,
-      passthroughEnv,
-      enablePlaywrightMcp
-    );
+    super.validateTuiRequest(model, cwd, autonomy, effort, passthroughEnv, enablePlaywrightMcp);
+    // Refused before the launch, with the carrier's own text (src/cursor-effort.ts).
+    cursorEffortModel(model, effort);
     assertNoCursorProjectExecutionConfig(
       validateWorkingDirectory(cwd) ?? process.cwd()
     );
     this.assertDesktopEntryAuthorized(passthroughEnv);
+    if (enablePlaywrightMcp) throw new UsageRefusalError("cursor --enable-playwright-mcp is available on run and session only: the TUI carries no per-launch server file");
   }
 
   buildTuiCommand(
-    model?: string,
+    requested?: string,
     autonomy?: AutonomyLevel,
-    _effort?: ReasoningEffort,
+    effort?: ReasoningEffort,
     sandboxed?: boolean
   ): string[] {
     const cmd: string[] = [...this.entry().prefix];
-    if (sandboxed) {
-      cmd.push("--trust", "--sandbox", "disabled");
-    }
-    if (model) {
-      cmd.push("--model", model);
-    }
-    if (autonomy) {
-      cmd.push(...this.mapAutonomy(autonomy));
-    }
+    if (sandboxed) cmd.push("--trust", "--sandbox", "disabled");
+    // The effort rides the model id, as on a run (src/cursor-effort.ts).
+    const model = cursorEffortModel(requested, effort);
+    if (model) cmd.push("--model", model);
+    // Cursor's own flags: the operator answers the web approval in the TUI.
+    if (autonomy) cmd.push(...cursorNativeAutonomyArgs(autonomy));
     return cmd;
   }
 
+  /** The state root that holds this login's chat records (cursor-record-budget.ts). */
+  recordStateRoot(): string { return this.realCursorDir(); }
+  private realCursorDir(): string {
+    return brandStateRoot("cursor", loginHome(this.environment));
+  }
 
   /** The cursor login read: the file store the sandbox needs. */
   override loginState(): LoginState {
-    return fileStoreLoginState(
-      join(loginHome(this.environment), ".cursor", "auth.json"),
-      "~/.cursor/auth.json"
-    );
+    return fileStoreLoginState(join(this.realCursorDir(), "auth.json"), "~/.cursor/auth.json");
   }
 }

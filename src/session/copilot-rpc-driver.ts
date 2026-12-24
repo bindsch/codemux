@@ -8,16 +8,19 @@ import { TurnAgentSessionDriver } from "./turn-driver.js";
 import type { TurnAgentDriverOptions, TurnCommandInput } from "./turn-driver-types.js";
 import { COPILOT_DRIVER_PROFILE } from "./copilot-driver.js";
 import { buildCopilotRpcLaunch } from "./copilot-rpc-config.js";
-import { CopilotRpcControl, type CopilotRpcSessionConfig } from "./copilot-rpc-control.js";
+import { COPILOT_DENIAL_FEEDBACK, CopilotRpcControl, type CopilotRpcSessionConfig } from "./copilot-rpc-control.js";
 import { copilotUsageDelta } from "./copilot-profile.js";
+import { copilotRequestUsage } from "../copilot-usage.js";
 import { addUsage } from "./usage.js";
 import { rpcPromptDeliverable } from "./rpc-prompt-bounds.js";
+import { CallerPermissions, DEFAULT_PERMISSION_TIMEOUT_MS } from "./caller-permissions.js";
 
 export interface CopilotRpcDriverOptions extends TurnAgentDriverOptions {
   adapter: BaseAdapter;
   request: RunRequest;
   context(): RunContext | undefined;
   permissionPolicy?: "default" | "deny";
+  permissionTimeoutMs?: number;
   turnTimeoutMs?: number | null;
   rpcTimeoutMs?: number;
 }
@@ -46,6 +49,8 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
   private interruptReason = "the caller interrupted the copilot turn";
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly rpcOptions: CopilotRpcDriverOptions;
+  /** The caller's answers to Copilot's `permission.requested` events (caller-permissions.ts). */
+  private readonly permissions: CallerPermissions;
 
   constructor(options: CopilotRpcDriverOptions) {
     let owner: CopilotRpcSessionDriver;
@@ -86,6 +91,10 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
     });
     owner = this;
     this.rpcOptions = options;
+    this.permissions = new CallerPermissions({
+      emit: (build) => this.emit(build(++this.seq, this.sessionIdOrEmpty())),
+      ack: (input, ok, reason) => this.emit(buildInputAck(++this.seq, this.sessionIdOrEmpty(), input, ok, reason)),
+    }, { autonomy: options.autonomy, policy: options.permissionPolicy ?? "default", timeoutMs: options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS, denialText: COPILOT_DENIAL_FEEDBACK });
   }
 
   private openControl(child: SessionProcess): void {
@@ -97,6 +106,14 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
       write: (bytes) => {
         const result = child.writeRaw(Buffer.from(bytes).toString("utf8"));
         if (!result.ok) throw new Error("could not write Copilot RPC input");
+      },
+      // Copilot asks for what its own grants leave open (--auto low: everything
+      // but reads); the caller answers, and the deny policy answers for the caller.
+      onPermission: (data, event) => {
+        if (!this.currentControl(control, turn)) return "deny";
+        const request = typeof data.permissionRequest === "object" && data.permissionRequest !== null ? data.permissionRequest as Record<string, unknown> : data;
+        const kind = [request.kind, request.toolName].find((value) => typeof value === "string" && value !== "") as string | undefined;
+        return this.permissions.ask(kind ?? "other", request, JSON.stringify(event));
       },
       onEvent: (event) => { if (this.currentControl(control, turn)) this.nativeEvent(event); },
       onFailure: (error) => { if (this.currentControl(control, turn)) this.rpcFailure(error); },
@@ -170,6 +187,7 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
   }
 
   protected override clearTimers(): void {
+    this.permissions.supersede();
     this.clearTurnTimer();
     super.clearTimers();
   }
@@ -183,7 +201,7 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
     if (!this.settled) this.control?.receive(bytes);
   }
 
-  handleHarnessEnd(): void { this.control?.end(); }
+  override handleHarnessEnd(): void { this.control?.end(); }
 
   override handleHarnessLine(_line: string): void {
     this.rpcFailure(new Error("Copilot RPC requires raw-byte stdout framing"));
@@ -198,6 +216,18 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
     let decoded: unknown;
     try { decoded = JSON.parse(line); }
     catch { super.handleCallerLine(line); return; }
+    if (typeof decoded === "object" && decoded !== null && !this.finished &&
+        ["permission_decision", "permission_response"].includes((decoded as { type?: unknown }).type as string)) {
+      const input = this.fsm.nextInputSeq();
+      const parsed = parseInputLine(line, { capabilities: this.capabilities,
+        hasActiveTurn: this.fsm.state === "turn_active", pendingRequestIds: this.permissions.ids(), shuttingDown: this.inputEnded });
+      if (!parsed.ok || parsed.message.type !== "permission_decision") {
+        this.emit(buildInputAck(++this.seq, this.sessionIdOrEmpty(), input, false, parsed.ok ? "malformed" : parsed.reason));
+        return;
+      }
+      this.permissions.decide(input, parsed.message);
+      return;
+    }
     if (typeof decoded !== "object" || decoded === null ||
         (decoded as { type?: unknown }).type !== "interrupt" || this.finished) {
       super.handleCallerLine(line);
@@ -216,6 +246,7 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
 
   private sendAbort(): void {
     if (!this.interruptRequested || !this.promptAccepted || this.abortSent || this.idleSeen || !this.receivesTurnOutput) return;
+    this.permissions.supersede();
     this.abortSent = true;
     const control = this.control!, turn = this.fsm.activeTurn;
     void control.abort().then((value) => {
@@ -234,6 +265,16 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
       if (!this.aborted) this.nativeFailed = true;
     }
     if (event.type === "session.error") this.nativeFailed = true;
+    // A streaming session (copilot-rpc-control.ts `streaming: true`) names
+    // each piece of answer text and each model request's usage as it goes.
+    const data = event.data as { deltaContent?: unknown } | undefined;
+    if (event.type === "assistant.message_delta" && typeof data?.deltaContent === "string" && data.deltaContent !== "") {
+      this.emit(buildEvent(++this.seq, this.sessionIdOrEmpty(), "assistant_delta", null, { delta: data.deltaContent, turn_id: this.fsm.activeTurn }));
+    }
+    const requestUsage = event.type === "assistant.usage" ? copilotRequestUsage(data) : null;
+    if (requestUsage !== null) {
+      this.emit(buildEvent(++this.seq, this.sessionIdOrEmpty(), "usage", null, { turn_id: this.fsm.activeTurn, usage: requestUsage }));
+    }
     if (event.type === "assistant.message" || event.type === "session.error") {
       super.handleHarnessLine(JSON.stringify(event));
     }
@@ -266,6 +307,7 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
   }
 
   protected override completeTurn(outcome: SessionChildOutcome): void {
+    this.permissions.supersede();
     this.clearTurnTimer();
     if (!this.aborted || !this.idleSeen || this.nativeFailed || this.rpcUsage === null ||
         outcome.code !== 0 || outcome.signal !== null || this.fsm.activeTurn === null) {
@@ -277,7 +319,7 @@ export class CopilotRpcSessionDriver extends TurnAgentSessionDriver {
     this.turnProc = null;
     this.child = null;
     this.adoptSessionId(this.sessionId!);
-    if (!this.settlePrivateHome()) { void this.finish("crash", 1); return; }
+    if (this.finished || !this.settleInterruptedTurn()) return;
     const error = this.fsm.transition({ kind: "turn_completed", turnId });
     if (error !== null) { this.rpcFailure(error.message); return; }
     this.turnUsage = this.rpcUsage;

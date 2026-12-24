@@ -10,10 +10,12 @@ export const aiderSessionModelSettingsPath = (historyPath: string): string =>
  * is valid YAML. Validate the descriptor before truncating an existing file. */
 export function prepareAiderSessionModelSettings(
   historyPath: string,
-  maxOutputTokens: number | undefined
+  maxOutputTokens: number | undefined,
+  /** The session's default-route meter: `api_base` points every model of the turn at it (src/own-route.ts). */
+  apiBase?: string
 ): string | undefined {
-  if (maxOutputTokens === undefined) return undefined;
-  if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens <= 0) {
+  if (maxOutputTokens === undefined && apiBase === undefined) return undefined;
+  if (maxOutputTokens !== undefined && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens <= 0)) {
     throw new Error("aider output cap must be a positive safe integer");
   }
   assertAiderHistoryForTurn(historyPath);
@@ -29,7 +31,7 @@ export function prepareAiderSessionModelSettings(
     ftruncateSync(fd, 0);
     writeFileSync(fd, JSON.stringify([{
       name: "aider/extra_params",
-      extra_params: { max_tokens: maxOutputTokens },
+      extra_params: { ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }), ...(apiBase === undefined ? {} : { api_base: apiBase }) },
     }]));
   } finally { closeSync(fd); }
   return path;

@@ -72,12 +72,14 @@
  *   argv byte cap.
  */
 
+import { randomUUID } from "node:crypto";
 import { sessionIdPattern } from "./id-pattern.js";
 import { featureFloor } from "../harness-contracts.js";
 import { buildPlaywrightSandboxMcp } from "../mcp.js";
-import { parseQwenResultEnvelope } from "../result-envelope/qwen.js";
+import { deniesPlaywrightCodeTools } from "../playwright-code-tools.js";
+import { parseQwenResultEnvelope, qwenTrailingFailure } from "../result-envelope/qwen.js";
 import { emptyUsage } from "../result-envelope.js";
-import { qwenNoToolsArgs } from "../qwen-tools.js";
+import { qwenNoToolsArgs, qwenNoMcpServersArgs, qwenWebAllowArgs } from "../qwen-tools.js";
 import type { AutonomyLevel, ResultUsageBlock, ToolSelection } from "../types.js";
 import type { SessionCapabilities } from "./protocol.js";
 
@@ -100,8 +102,9 @@ export const QWEN_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f]{4
 /**
  * Capability flags for qwen sessions (§3.4): live input yes (one caller
  * input, one qwen process), resume yes through qwen's own session ledger
- * keyed by the codemux-minted id. Everything else honestly no — there is
- * no steering or interrupt channel into a one-shot process, no permission
+ * keyed by the codemux-minted id, and interrupt by stopping the turn's
+ * process (turn-driver.ts stopTurnChild). Everything else honestly no — there is
+ * no steering channel into a one-shot process, no permission
  * round-trip (the --approval-mode flags bound the whole turn at spawn;
  * the one-shot json wire only reports permission_denials, it never asks),
  * no deltas (the message array is the turn's one complete output), no
@@ -114,8 +117,8 @@ export function qwenSessionCapabilities(): SessionCapabilities {
     live_input: true,
     user_during_turn: false,
     steer: false,
-    interrupt: false,
-    permissions: false,
+    interrupt: true,
+    permissions: true,
     deltas: false,
     file_changes: false,
     usage_stream: false,
@@ -168,6 +171,12 @@ export interface QwenSessionCommand {
   playwrightMcp?: boolean;
   playwrightMcpPath?: string;
   callerOwnedHome?: boolean;
+  /** `--experiment-project-settings`: the turn runs without safe mode from
+   * the session's private Qwen home, so the working directory's QWEN.md,
+   * AGENTS.md and .qwen load and the operator's user-level files do not. */
+  projectSettings?: boolean;
+  /** --permission-policy deny: no built-in tool and no MCP server. */
+  denyPolicy?: boolean;
 }
 
 /**
@@ -179,18 +188,29 @@ export interface QwenSessionCommand {
  * The prompt is not in argv: it rides stdin like a run's.
  */
 export function buildQwenSessionCommand(command: QwenSessionCommand): string[] {
-  const argv = ["qwen", ...(command.callerOwnedHome ? [] : ["--safe-mode"])];
+  const argv = ["qwen", ...(command.callerOwnedHome || command.projectSettings ? [] : ["--safe-mode"])];
   if (command.model !== undefined) {
     argv.push("--model", command.model);
   }
   // The run path's flag order: the exclusion sits with the model flags,
   // ahead of the json wire, so a turn's argv is the run's plus the
   // session carrier.
-  if (command.tools === "none") {
+  const deny = command.denyPolicy === true;
+  if (command.tools === "none" || deny) {
     argv.push(...qwenNoToolsArgs());
   }
-  argv.push("--output-format", "json");
-  if (command.playwrightMcp === true) {
+  // A turn at low runs in the SDK mode, the one mode in which qwen asks an
+  // outside program before a tool call (qwen-ask-driver.ts). A turn with
+  // no tool has nothing to ask about and keeps the json wire.
+  if (command.autonomy === "low" && command.tools !== "none" && !deny) argv.push("--input-format", "stream-json", "--output-format", "stream-json");
+  else argv.push("--output-format", "json");
+  // Web fetch and search at read-only, as on run. A turn at low asks the caller instead.
+  if (!deny) argv.push(...qwenWebAllowArgs({ autonomy: command.autonomy, tools: command.tools, asksCaller: command.autonomy === "low" }));
+  // A deny turn carries no MCP server: the Playwright config is left out
+  // and every other configured server is filtered (src/qwen-tools.ts).
+  if (deny) {
+    argv.push(...qwenNoMcpServersArgs(randomUUID()));
+  } else if (command.playwrightMcp === true) {
     if (command.playwrightMcpPath === undefined) {
       throw new Error("qwen Playwright session command requires the captured executable path");
     }
@@ -198,7 +218,7 @@ export function buildQwenSessionCommand(command: QwenSessionCommand): string[] {
     // that reaches here is sandboxed (the mcp.ts rule).
     argv.push(
       ...buildPlaywrightSandboxMcp(true, {
-        enabled: true,
+        enabled: true, autonomy: command.autonomy, excludeCodeTools: deniesPlaywrightCodeTools(command.autonomy),
         binaryPath: command.playwrightMcpPath,
         pathEnv: "",
       }).args
@@ -268,8 +288,9 @@ export function parseQwenSessionTurn(
     usage: parsed.usage,
     sessionId,
     subtype: parsed.subtype,
-    isError: parsed.isError,
-    errorMessage: parsed.errorMessage,
+    // A message after the result message fails the turn (result-envelope/qwen.ts).
+    isError: parsed.isError || parsed.trailingFrame !== null,
+    errorMessage: parsed.errorMessage ?? qwenTrailingFailure(parsed),
     noSessionId: sessionId === null,
     wrongSession:
       sessionId !== null &&

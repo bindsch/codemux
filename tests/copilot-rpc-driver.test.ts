@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { CopilotRpcControl } from "../src/session/copilot-rpc-control.js";
+import { COPILOT_DENIAL_FEEDBACK, CopilotRpcControl } from "../src/session/copilot-rpc-control.js";
 import { assertSessionConformance } from "./helpers/session-conformance.js";
 import { tmpdir } from "node:os";
 import { CopilotAdapter } from "../src/adapters/copilot.js";
@@ -142,6 +142,16 @@ test("Copilot RPC driver retains the S1 turn lifecycle and subtracts resumed cou
   expect(h.requests[0]).toMatchObject({ method: "session.create", params: { sessionId: copilotRpcDriverId } });
   expect(h.requests.find((request) => request.method === "session.send"))
     .toMatchObject({ params: { prompt: "secret\nturn" } });
+  // A streaming session: each piece of text and each request's usage, as they come.
+  expect(h.requests[0]).toMatchObject({ params: { streaming: true } });
+  h.native({ type: "assistant.message_delta", data: { messageId: "m", deltaContent: "ans" }, ephemeral: true });
+  h.native({ type: "assistant.message_delta", data: { messageId: "m", deltaContent: "" }, ephemeral: true });
+  h.native({ type: "assistant.usage", data: { model: "served", inputTokens: 9, outputTokens: 3, cacheReadTokens: 4, cacheWriteTokens: 0 }, ephemeral: true });
+  h.native({ type: "assistant.usage", data: { model: "served" }, ephemeral: true });
+  await h.tick();
+  expect(h.events.filter((event) => event.type === "assistant_delta")).toMatchObject([{ delta: "ans", turn_id: "t1", raw: null }]);
+  expect(h.events.filter((event) => event.type === "usage")).toMatchObject([{ turn_id: "t1", raw: null,
+    usage: { input_tokens: 5, output_tokens: 3, cached_input_tokens: 4, total_tokens: 12 } }]);
   await h.complete(5);
   expect(h.events.find((event) => event.type === "turn_completed"))
     .toMatchObject({ finish: "end", usage: { total_tokens: 10 } });
@@ -212,8 +222,37 @@ test("Copilot RPC deny rejects requests without removing tools or clearing remem
   h.native({ type: "permission.requested", data: { requestId: "pending" } });
   await h.respond();
   expect(h.requests.find((request) => request.method === "session.permissions.handlePendingPermissionRequest"))
-    .toMatchObject({ params: { result: { kind: "reject" } } });
+    .toMatchObject({ params: { result: { kind: "reject", feedback: COPILOT_DENIAL_FEEDBACK } } });
+  expect(h.events.find((event) => event.type === "permission_denied")).toMatchObject({ request_id: "permission-1", message: COPILOT_DENIAL_FEEDBACK });
+  expect(h.events.filter((event) => String(event.type).startsWith("permission_")).map((event) => event.type)).toEqual(["permission_request", "permission_denied"]);
   await h.complete();
+  expect(await h.end()).toBe(0);
+});
+
+test("Copilot RPC asks the caller for each native permission request: allow approves once, deny rejects, the turn's end supersedes", async () => {
+  const h = copilotDriverFixture({ autonomy: "low" });
+  h.user(); await h.respond();
+  expect(h.requests.find((request) => request.method === "session.create")).toMatchObject({ params: { requestPermission: true } });
+  const handled = () => h.requests.filter((request) => request.method === "session.permissions.handlePendingPermissionRequest").map((request) => request.params);
+  h.native({ type: "permission.requested", data: { requestId: "r1", permissionRequest: { kind: "shell", fullCommandText: "ls" } } });
+  await h.respond();
+  const asked = h.events.find((event) => event.type === "permission_request")!;
+  expect(asked).toMatchObject({ request_id: "permission-1", tool: "shell", input: { kind: "shell", fullCommandText: "ls" }, options: ["allow", "deny"] });
+  expect(JSON.parse(asked.raw as string)).toMatchObject({ type: "permission.requested", data: { requestId: "r1" } });
+  expect(handled()).toEqual([]);
+  h.send({ type: "permission_decision", request_id: "permission-1", decision: "allow" }); await h.respond();
+  expect(handled()).toMatchObject([{ requestId: "r1", result: { kind: "approve-once" } }]);
+  h.native({ type: "permission.requested", data: { requestId: "r2", permissionRequest: { kind: "write" } } }); await h.respond();
+  h.send({ type: "permission_decision", request_id: "permission-2", decision: "deny" }); await h.respond();
+  expect(handled()[1]).toMatchObject({ requestId: "r2", result: { kind: "reject", feedback: COPILOT_DENIAL_FEEDBACK } });
+  // A request the CLI's own hook settled is not the caller's.
+  h.native({ type: "permission.requested", data: { requestId: "r3", resolvedByHook: true } }); await h.respond();
+  expect(h.events.filter((event) => event.type === "permission_request")).toHaveLength(2);
+  h.native({ type: "permission.requested", data: { requestId: "r4", permissionRequest: { kind: "url" } } }); await h.respond();
+  await h.complete();
+  expect(h.events.filter((event) => event.type === "permission_resolved").map((event) => [event.resolution, event.message])).toEqual(
+    [["allow", undefined], ["deny", COPILOT_DENIAL_FEEDBACK], ["superseded", COPILOT_DENIAL_FEEDBACK]]);
+  assertSessionConformance(h.events);
   expect(await h.end()).toBe(0);
 });
 

@@ -30,9 +30,9 @@ describe("CodexAdapter", () => {
     const envelope = JSON.parse(out.stdout);
     expect(envelope.result).toBe("the reply");
     expect(envelope.codemux.agent).toBe("codex");
-    // The run launched with --ephemeral, so the thread id the stream named
-    // is not one a later run could continue: null.
-    expect(envelope.codemux.session_id).toBeNull();
+    // The thread id the stream named. The run launched with --ephemeral,
+    // so the id names the run and is not one a later run could continue.
+    expect(envelope.codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     expect(envelope.codemux.usage.total_tokens).toBe(16);
   });
 

@@ -51,9 +51,12 @@
  *   cap the driver enforces is the stdin frame's, not argv's.
  */
 
+import { cursorHomeAssignments } from "../cursor-hermetic.js";
+import { cursorAutonomyArgs, type CursorAutonomyFacts } from "../cursor-run-command.js";
 import { sessionIdPattern } from "./id-pattern.js";
 import { featureFloor } from "../harness-contracts.js";
-import { parseCursorResultEnvelope } from "../result-envelope/cursor.js";
+import { cursorStreamFailure, parseCursorResultEnvelope } from "../result-envelope/cursor.js";
+import { malformedFrameText } from "../stream-frame-lines.js";
 import { emptyUsage } from "../result-envelope.js";
 import type { AutonomyLevel, ResultUsageBlock, ToolSelection } from "../types.js";
 import type { SessionCapabilities } from "./protocol.js";
@@ -73,8 +76,10 @@ export const CURSOR_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f]
 /**
  * Capability flags for cursor sessions (§3.4): live input yes (one caller
  * input, one cursor-agent process), resume yes through cursor's own
- * session ledger. Everything else honestly no — there is no steering or
- * interrupt channel into a one-shot --print process, no permission
+ * session ledger, and interrupt yes: stopping the turn's process and its
+ * tool commands, after which the next turn resumes the chat. Everything
+ * else honestly no — there is no steering channel into a one-shot --print
+ * process, no permission
  * round-trip (the headless loop answers interaction queries itself: it
  * replies to ask-question with "Questions skipped in headless mode" and
  * rejects switch-mode with "Switch mode requires approval",
@@ -91,7 +96,7 @@ export function cursorSessionCapabilities(): SessionCapabilities {
     live_input: true,
     user_during_turn: false,
     steer: false,
-    interrupt: false,
+    interrupt: true,
     permissions: false,
     deltas: false,
     file_changes: false,
@@ -106,17 +111,10 @@ export function cursorSessionCapabilities(): SessionCapabilities {
  * turn's argv carries the same flags `run` does, and a unit test pins the
  * two together so they cannot drift.
  */
-export function cursorSessionAutonomyFlags(level: AutonomyLevel): string[] {
-  switch (level) {
-    case "read-only":
-      return ["--mode", "plan"];
-    case "low":
-      return [];
-    case "medium":
-      return ["--auto-review"];
-    case "high":
-      return ["--force"];
-  }
+export function cursorSessionAutonomyFlags(level: AutonomyLevel, facts: CursorAutonomyFacts = {}): string[] {
+  // The run path's function: read-only and low carry --force with a tool
+  // allowlist, which approves the web tools (src/cursor-run-command.ts).
+  return cursorAutonomyArgs(level, facts);
 }
 
 export interface CursorSessionCommand {
@@ -135,6 +133,17 @@ export interface CursorSessionCommand {
    * --allowed-tools allowlist (src/adapters/cursor.ts), so a resumed
    * session keeps the tool set the first turn promised. */
   tools?: ToolSelection;
+  /** The turn runs inside scode: Cursor's own sandbox is turned off, as on
+   * the run path, where scode is the boundary. */
+  sandboxed?: boolean;
+  /** The turn's environment names the per-turn MCP file with the
+   * Playwright server (src/cursor-mcp.ts); the flag approves it. */
+  playwrightMcp?: boolean;
+  /** A hermetic session's private HOME (src/cursor-hermetic.ts). */
+  hermeticHome?: string;
+  /** `--experiment-project-settings`: the project's permission lists decide
+   * each call, so the turn keeps Cursor's own approvals. */
+  projectSettings?: boolean;
 }
 
 /**
@@ -152,7 +161,9 @@ export function buildCursorSessionCommand(command: CursorSessionCommand): string
         `--new-session-id rule, 2683.index.js); refusing "${command.sessionId}"`
     );
   }
-  const argv = ["cursor-agent", "--print", "--output-format", "stream-json", "--trust"];
+  const argv = [...(command.hermeticHome === undefined ? [] : cursorHomeAssignments(command.hermeticHome)),
+    "cursor-agent", "--print", "--output-format", "stream-json", "--trust"];
+  if (command.sandboxed === true) argv.push("--sandbox", "disabled");
   argv.push(command.startSession ? "--new-session-id" : "--resume", command.sessionId);
   if (command.model !== undefined) {
     argv.push("--model", command.model);
@@ -160,7 +171,8 @@ export function buildCursorSessionCommand(command: CursorSessionCommand): string
   if (command.tools === "none") {
     argv.push("--allowed-tools", "reflect_tool_call");
   }
-  argv.push(...cursorSessionAutonomyFlags(command.autonomy));
+  argv.push(...cursorSessionAutonomyFlags(command.autonomy, { toolsNone: command.tools === "none", experiment: command.projectSettings === true, mcpServer: command.playwrightMcp === true }));
+  if (command.playwrightMcp === true) argv.push("--approve-mcps");
   return argv;
 }
 
@@ -221,8 +233,9 @@ export function parseCursorSessionTurn(
     noSessionId: sessionId === null,
     wrongSession: sessionId !== null && sessionId !== context.sessionId,
     noWire: false,
-    failed: parsed.isError || (parsed.subtype !== null && parsed.subtype !== "success"),
+    failed: cursorStreamFailure(parsed) !== null,
     failureReason: parsed.isError ? "Cursor reported is_error" : parsed.subtype !== null && parsed.subtype !== "success"
-      ? `Cursor reported ${parsed.subtype}` : null,
+      ? `Cursor reported ${parsed.subtype}` : parsed.trailingFrame !== null ? `Cursor printed a ${parsed.trailingFrame} frame after its result line`
+      : parsed.malformedLine !== null ? malformedFrameText(parsed.malformedLine) : null,
   };
 }

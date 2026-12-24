@@ -26,6 +26,7 @@ describe("CopilotAdapter", () => {
       supportsToolSelection: true,
       supportsResultJson: true,
       supportsProviderOverride: true,
+      budgetLimit: true,
     });
   });
 

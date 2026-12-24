@@ -71,7 +71,7 @@ describe("OpenCode result-json", () => {
         codemux: {
           agent: "opencode", model: "test-model", labels: { wf: "synthetic" },
           served_model: null, model_alias: null,
-          usage: foldedUsage, session_id: null, recording: null, failure_code: null,
+          usage: foldedUsage, session_id: "ses_0123456789abcdef", recording: null, failure_code: null,
           final_message: "Working\nA\nB", truncated: false,
         },
       });
@@ -230,7 +230,8 @@ describe("OpenCode result-json CLI", () => {
     const f = fixture();
     const ledger = join(f.home, "calls.jsonl");
     const fake = createFakeBinaryEnv({
-      opencode: `printf '%s\\n' '${part("the reply")}' '${stepFinish({ input: 8, output: 3, total: 11 }, 0)}'`,
+      // The stand-in reads the prompt from stdin: an unread prompt fails the run with EPIPE.
+      opencode: `cat > /dev/null; printf '%s\\n' '${part("the reply")}' '${stepFinish({ input: 8, output: 3, total: 11 }, 0)}'`,
     });
     try {
       const result = await runCli(
@@ -254,7 +255,7 @@ describe("OpenCode result-json CLI", () => {
   });
 
   test("plain-text stdout under --result-json fails loudly and keeps the raw text", async () => {
-    const fake = createFakeBinaryEnv({ opencode: "printf 'just text\\n'" });
+    const fake = createFakeBinaryEnv({ opencode: "cat > /dev/null; printf 'just text\\n'" });
     try {
       const result = await runCli(
         ["run", "-a", "opencode", "--no-sandbox", "--auto", "high", "--result-json", "-p", "test"],

@@ -30,7 +30,7 @@ describe("ClaudeAdapter", () => {
     expect(caps.supportsAutonomy).toBe(true);
     expect(caps.autonomyLevels).toEqual(["read-only", "low", "medium", "high"]);
     expect(caps.supportsEffort).toBe(true);
-    expect(caps.effortLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(caps.effortLevels).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
   });
 
   test("buildRunCommand with prompt only", () => {
@@ -67,7 +67,11 @@ describe("ClaudeAdapter", () => {
   test("--result-json is refused by a harness that cannot do it", () => {
     // Refusing beats running and returning plain text: a caller that asked for usage and got
     // none would record the run as costing nothing.
+    // Every shipped adapter carries an envelope now, so the rule is
+    // exercised on one whose capability is turned off.
     const other = getAdapter("aider");
+    const capabilities = other.capabilities();
+    other.capabilities = () => ({ ...capabilities, supportsResultJson: false });
     expect(() =>
       other.validateRunRequest({ agent: "aider", prompt: "test", resultJson: true })
     ).toThrow(/--result-json is unsupported/);
@@ -341,7 +345,7 @@ describe("ClaudeAdapter", () => {
     process.env.PATH = `${root}:${originalPath ?? ""}`;
     try {
       const cmd = adapter.buildRunCommand({
-        agent: "claude", prompt: "t", sandboxed: true, enablePlaywrightMcp: true, cwd,
+        agent: "claude", prompt: "t", sandboxed: true, enablePlaywrightMcp: true, cwd, autonomy: "high",
       });
       expect(cmd).toContain("--setting-sources");
       expect(cmd).toContain("--strict-mcp-config");

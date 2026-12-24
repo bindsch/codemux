@@ -35,8 +35,12 @@ test("Qwen configuration model fields never become provider identity", () => {
     expect(result.servedModel).toBeNull();
     expect(JSON.parse(result.stdout).codemux.served_model).toBeNull();
   }
-  expect(PARITY.qwen["run.served-model-evidence"].state).toBe("harness-limitation");
-  expect(PARITY.qwen["check.provider-override.served-model"].state).toBe("harness-limitation");
+  // Qwen's own wire stays null; the run cell is carried by the meter on a provider-override run only.
+  const served = PARITY.qwen["run.served-model-evidence"];
+  expect(served).toMatchObject({ state: "supported", test: "tests/provider-meter-spend.test.ts" });
+  if (served.state === "supported") expect(served.note).toStartWith("Override route and own configuration.");
+  // The override check does not read Qwen's wire: codemux's provider meter names the served model there.
+  expect(PARITY.qwen["check.provider-override.served-model"]).toMatchObject({ state: "supported", test: "tests/provider-meter-spend.test.ts" });
 });
 
 test.each([[10, 0], [0, 10], [3, 3]])("Cline inconsistent cache counts %s/%s invalidate input and total", (read, write) => {

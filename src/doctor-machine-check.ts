@@ -12,7 +12,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAllAdapters } from "./adapters/index.js";
-import { VERSION_VERDICT_PROBE_TIMEOUT_MS } from "./harness-health.js";
+import { loginHome, VERSION_VERDICT_PROBE_TIMEOUT_MS } from "./harness-health.js";
+import { staleClaudePlaintextLogin, stalePlaintextLoginRow } from "./claude-plaintext-login.js";
 import {
   aliasRow,
   codexbarRow,
@@ -119,6 +120,9 @@ export async function runMachineCheck(
   const usagemux = usagemuxRowFrom(usagemuxVersion);
   environment.usagemux = usagemux;
   environment.keychain = keychainRowFrom(keychain);
+  // Present only when the file is stale, so a healthy report is unchanged.
+  const stalePlaintext = staleClaudePlaintextLogin(loginHome(process.env), process.env);
+  if (stalePlaintext !== null) environment.claudePlaintextLogin = stalePlaintextLoginRow(stalePlaintext);
 
   const usagePolicy = resolveQuotaGate({ config: config.quota });
   const adapters = getAllAdapters().filter((adapter) => selected.includes(adapter.id));

@@ -141,6 +141,9 @@ function migrateLockedLegacyAgyHome(dir: string, source: string, platform: NodeJ
   for (const relative of [...(platform === "darwin" ? AGY_NATIVE_PATHS : []), AGY_FILE_TOKEN]) {
     ensureAgyLinkParent(dir, relative);
   }
+  // Off macOS the loop above skips the native paths, and the preference
+  // file is still removed below: its directory must be the home's own.
+  assertOwnDirectories(dir, AGY_NATIVE_PATHS[1]);
   if (regularFile(token)) unlinkSync(token);
   if (mirror !== null) {
     for (const name of mirror) unlinkSync(join(keychains, name));

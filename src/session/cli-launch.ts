@@ -23,16 +23,12 @@ import { writeCodexProjectSettingsConfig } from "../codex-project-settings.js";
 import { pinCodexSessionCatalogBinary } from "./codex-catalog.js";
 import { populateCodexHermeticSessionHome } from "../hermetic-home.js";
 import { populateKimiHermeticSessionHome, relinkKimiSessionHome } from "../kimi-hermetic.js";
-import { populateKimiPolicySessionHome } from "../kimi-run-policy.js";
+import { kimiStrictPlan, openKimiStrictSessionHome, populateKimiPolicySessionHome } from "../kimi-run-policy.js";
 import { applyAgyIsolationSandboxBlocks } from "../launch/agy-isolation-sandbox.js";
 import { attachPlaywrightSocketDir, usesPlaywrightSandboxDirs } from "../playwright-sandbox.js";
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "../quota-gate.js";
-import {
-  assertNoCallerBlockOverStateDirs,
-  withKeepEnvExemption,
-  type SandboxOptions,
-  type ScodeTrustLevel,
-} from "../sandbox.js";
+import { assertNoCallerBlockOverStateDirs, withKeepEnvExemption, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
+import { shadowHermeticInstructions } from "../hermetic-shadow.js";
 import type { AgentId, AutonomyLevel, CodemuxConfig, ReasoningEffort, RunRequest } from "../types.js";
 import type { BaseAdapter } from "../adapters/base.js";
 import type { ProviderOverride } from "../provider-override.js";
@@ -105,6 +101,11 @@ export async function prepareSessionLaunch({
   runLike: RunRequest;
 }) {
   if (options.printSandbox) sandboxOptions = structuredClone(sandboxOptions);
+  if (sandboxOptions !== undefined && (hermetic || experimentProjectSettings || options.harnessHome !== undefined)) sandboxOptions.noOperatorGrants = true; // no operator read-only paths
+  // A hermetic session hides the project's instruction files through scode,
+  // as a hermetic run does: the harnesses whose clean-directory rule is
+  // lifted inside the sandbox rely on these blocks on every turn.
+  shadowHermeticInstructions({ ...runLike, hermetic, sandboxed: Boolean(options.sandbox), experimentProjectSettings }, sandboxOptions);
   // Preflight and children use the adapter's credential and executable environment.
   let callerHome: CallerHarnessHome | null = null;
   const baseEnvironment = prepareSessionEnvironment({
@@ -137,7 +138,7 @@ export async function prepareSessionLaunch({
         model,
         autonomy,
         effort,
-        tools: runLike.tools,
+        tools: runLike.tools, maxBudgetUsd: runLike.maxBudgetUsd,
         cwd: workdir,
         // Run parity for --enable-playwright-mcp (§4.5): the same
         // sandbox-scoped carrier, in run's argv position. The binary
@@ -361,9 +362,9 @@ export async function prepareSessionLaunch({
     }
     else sessionPrivateHome = callerHome;
   }
-  if ((hermetic && (agentId === "codex" || agentId === "kimi" || agentId === "agy")) || (agentId === "kimi" && enablePlaywrightMcp && options.harnessHome === undefined)) {
-    // Print-only launches need the home's path for the argv and none of
-    // the operator's state. Preparation and cleanup leave the tree intact.
+  const kimiStrict = agentId === "kimi" && options.harnessHome === undefined ? kimiStrictPlan(sandboxOptions, sandboxTrust, override !== null) : undefined; // src/kimi-run-policy.ts
+  if ((hermetic && (agentId === "codex" || agentId === "kimi" || agentId === "agy")) || (agentId === "kimi" && enablePlaywrightMcp && options.harnessHome === undefined) || kimiStrict !== undefined) {
+    // Print-only launches need the home's path and none of the operator's state.
     const printOnly = options.printSandbox === true;
     if (agentId === "codex") {
       sessionPrivateHome = openCodexSessionPrivateHome({
@@ -393,9 +394,8 @@ export async function prepareSessionLaunch({
         },
       });
     } else if (agentId === "kimi") {
-      // The brand home the filtered config and the credential link come
-      // from — the same resolver the registry's harness_home uses, so
-      // the private store and the record name one tree. A missing
+      // The brand home the filtered config and the credential link come from: the
+      // registry's harness_home resolver, so store and record name one tree. A missing
       // operator login fails the populate (and removes the fresh
       // home), exactly as a hermetic run's does.
       kimiSourceBrandHome = kimiHarnessHome(passthroughEnv);
@@ -408,9 +408,10 @@ export async function prepareSessionLaunch({
         blockedPaths: [],
         populate: printOnly ? undefined : (dir) => {
           if (hermetic) populateKimiHermeticSessionHome(dir, kimiSourceBrandHome);
-          else populateKimiPolicySessionHome(dir, kimiSourceBrandHome);
+          else populateKimiPolicySessionHome(dir, kimiSourceBrandHome, kimiStrict !== undefined);
         },
       });
+      if (kimiStrict !== undefined) openKimiStrictSessionHome(kimiStrict, kimiSourceBrandHome, sessionPrivateHome.dir, printOnly);
       if (resumeId !== undefined && !printOnly) relinkKimiSessionHome(sessionPrivateHome.dir, kimiSourceBrandHome);
     } else {
       // The agy policy question the run path answers with

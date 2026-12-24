@@ -1,0 +1,5 @@
+[[rule]]
+toolName = "web_fetch"
+decision = "allow"
+priority = 999
+modes = ["plan", "default"]

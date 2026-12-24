@@ -11,7 +11,10 @@ function present(path: string): boolean {
   catch { throw new UsageRefusalError(`kimi cannot inspect project configuration: ${path}`); }
 }
 
-function gitRoot(directory: string): boolean {
+/** Whether `directory` is a Git root as Kimi finds one: `.git` is a
+ * directory, or a file whose first line is a `gitdir:` pointer. Any other
+ * `.git` entry (an empty file, a FIFO) is not a root. */
+export function gitRoot(directory: string): boolean {
   const path = join(directory, ".git");
   let stat;
   try { stat = statSync(path); }

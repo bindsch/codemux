@@ -71,8 +71,10 @@ export const KIMI_SESSION_ID_PATTERN = sessionIdPattern(/^session_[0-9a-f]{8}-[0
 /**
  * Capability flags for kimi sessions (§3.4): one process per caller input.
  * The supervisor interrupts a turn by stopping its child; the next child
- * resumes the native session. The print wire has no steering channel or
- * permission round-trip (native denies precede auto-approval), no deltas (each
+ * resumes the native session. The print wire has no steering channel and no
+ * permission round-trip (native denies precede auto-approval): a turn at
+ * `--auto low` runs over `kimi acp` instead, where Kimi asks the caller
+ * (kimi-ask-driver.ts). No deltas (each
  * assistant line is a complete message), no file-change frames, no
  * streaming usage. Completed-turn usage comes from the native wire log.
  * Resume uses kimi's own store, registry-vouched.
@@ -83,7 +85,7 @@ export function kimiSessionCapabilities(): SessionCapabilities {
     user_during_turn: false,
     steer: false,
     interrupt: true,
-    permissions: false,
+    permissions: true,
     deltas: false,
     file_changes: false,
     usage_stream: false,

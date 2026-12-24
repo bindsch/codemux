@@ -24,6 +24,7 @@
 import { join } from "node:path";
 import { readFileBytesBounded } from "./file-io.js";
 import { writePrivateFile } from "./private-write.js";
+import { registerRunSecret } from "./run-secrets.js";
 
 export const QWEN_LOGIN_FILE = "oauth_creds.json";
 /** Not a credential: it only satisfies Qwen's credential-shape check. */
@@ -47,6 +48,7 @@ export function writeQwenAccessOnlyLogin(source: string, directory: string, now:
   if (typeof access !== "string" || !access || typeof type !== "string" || !type || typeof expiry !== "number") {
     refuse(source, "lacks an access token, token type, or expiry date");
   }
+  registerRunSecret(access); // the child can read the copy
   if (expiry - now < MINIMUM_REMAINING_MS) {
     refuse(source, "holds an expired access token; run qwen once outside codemux to refresh it, then retry " +
       "(private homes never receive the refresh token)");

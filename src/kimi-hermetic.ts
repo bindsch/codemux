@@ -7,10 +7,15 @@ import { prepareRunDirParent } from "./hermetic-home.js";
 import { hasActiveSignalOwner } from "./process-runner.js";
 import { readBoundedKimiFile } from "./kimi-wire-log.js";
 import { linkKimiOauthDirectory, relinkKimiOauthDirectory } from "./kimi-oauth-link.js";
+import { assertOwnDirectory } from "./own-directory.js";
 import { recordTrustedParent, removeUnderTrustedParentOrThrow, reportingHook } from "./safe-remove.js";
 
 export interface KimiHermeticHome {
   printOnly?: boolean;
+  /** A strict sandbox launch's home; the command names it through KIMI_CODE_HOME. */
+  strict?: boolean;
+  /** Its config.toml names the launch's meter; the command names the home through KIMI_CODE_HOME. */
+  routed?: boolean;
   home: string;
   kimiHome: string;
   skillsDir: string;
@@ -35,7 +40,9 @@ export const KIMI_HERMETIC_ENV_OMISSIONS = [
 ] as const;
 // Private update state does not stop Kimi from replacing the shared executable.
 export const KIMI_HERMETIC_ENV_ASSIGNMENTS = ["KIMI_CODE_NO_AUTO_UPDATE=1", "KIMI_CODE_REPEAT_BREAKER=false"] as const;
-const MCP_TIMEOUT_KEYS = ["startup_timeout_ms", "tool_timeout_ms"] as const;
+/** The file whose presence in a Kimi home turns off the kimi-cli import dialog. */
+export const KIMI_SKIP_MIGRATION_MARKER = ".skip-migration-from-kimi-cli";
+const MCP_TIMEOUT_KEYS =["startup_timeout_ms", "tool_timeout_ms"] as const;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 /** `region` and `device_id` are short identifiers; 4096 bytes is ample.
  * Shared with the isolation probe (kimi-isolation-probe.ts). */
@@ -294,6 +301,8 @@ export const KIMI_SESSION_DENY_RULE = {
  * them; a default-policy session never removes or weakens private policy.
  */
 export function enforceKimiSessionDenyPolicy(destBrandHome: string): void {
+  // The file is rewritten by path in a home an earlier child could write.
+  assertOwnDirectory(destBrandHome, "the session's private Kimi home");
   const { parsed: config, path } = readBrandConfig(destBrandHome);
   const permission = config.permission === undefined ? {} : config.permission;
   if (!isKimiTomlTable(permission)) {
@@ -311,6 +320,36 @@ export function enforceKimiSessionDenyPolicy(destBrandHome: string): void {
     (rule.scope === undefined || rule.scope === "user" || rule.scope === "project" || rule.scope === "turn-override")
   )) return;
   config.permission = { ...table, rules: [...rules, KIMI_SESSION_DENY_RULE] };
+  writeOwnedSync(path, serializeKimiConfig(config), 0o600);
+}
+
+/** The reason codemux's ask rules carry; it marks them as codemux's own. */
+export const KIMI_ASK_RULE_REASON = "codemux --auto low asks the caller";
+
+/**
+ * Sets or removes the ask rules of a session that asks its caller
+ * (src/session/asking-rule.ts). Kimi 2.10.0 places
+ * UserConfiguredAskPermissionPolicyService before DefaultToolApprove,
+ * GitCwdWriteApprove and BashReadOnlyApprove (permissionPolicyService.ts),
+ * so a rule `{decision: "ask", pattern: "<Tool>"}` makes that tool ask in
+ * the manual mode where it would run by itself. A turn that does not ask
+ * removes them again: the consumer's own rules and every other key stay.
+ */
+export function enforceKimiSessionAskRules(destBrandHome: string, tools: readonly string[]): void {
+  assertOwnDirectory(destBrandHome, "the session's private Kimi home");
+  const { parsed: config, path } = readBrandConfig(destBrandHome);
+  const permission = config.permission === undefined ? {} : config.permission;
+  if (!isKimiTomlTable(permission)) throw new Error("kimi ask rules require a permission table in config.toml");
+  const rules = permission.rules === undefined ? [] : Array.isArray(permission.rules) ? permission.rules : [permission.rules];
+  if (rules.some((rule) => !isKimiTomlTable(rule))) throw new Error("kimi ask rules require permission.rules to contain rule tables");
+  const own = (rule: Record<string, unknown>): boolean => rule.decision === "ask" && rule.reason === KIMI_ASK_RULE_REASON;
+  const kept = rules.filter((rule: Record<string, unknown>) => !own(rule));
+  const wanted = tools.map((tool) => ({ decision: "ask", scope: "user", pattern: tool, reason: KIMI_ASK_RULE_REASON }));
+  const current = rules.filter(own);
+  if (current.length === wanted.length && current.every((rule: Record<string, unknown>, index: number) => rule.pattern === wanted[index]!.pattern)) return;
+  const next = [...kept, ...wanted];
+  if (next.length === 0) { const { rules: _removed, ...rest } = permission; config.permission = rest; }
+  else config.permission = { ...permission, rules: next };
   writeOwnedSync(path, serializeKimiConfig(config), 0o600);
 }
 
@@ -355,9 +394,14 @@ export function populateKimiHermeticSessionHome(
   return { brandHome, skillsDir };
 }
 
-/** A resumed session home created before 2.0.4 gains the refresh-lock link. */
+/** A resumed session home created before 2.0.4 gains the refresh-lock link.
+ * The earlier turn's child could write the home: its `.kimi-code` must
+ * still be a real directory of this user before anything in it is linked
+ * or removed (src/own-directory.ts). */
 export function relinkKimiSessionHome(dir: string, sourceBrandHome: string): void {
-  relinkKimiOauthDirectory(sourceBrandHome, kimiPrivateBrandHome(dir));
+  const brandHome = kimiPrivateBrandHome(dir);
+  assertOwnDirectory(brandHome, "the session's private Kimi home");
+  relinkKimiOauthDirectory(sourceBrandHome, brandHome);
 }
 
 /** Each private brand home shares the credential directory, including atomic
@@ -398,6 +442,11 @@ export function createKimiHermeticHome(sourceBrandHome: string, toolsNone = fals
     mkdirSync(skillsDir, { mode: 0o700 });
     chmodSync(skillsDir, 0o700);
     writeOwnedSync(join(kimiHome, "config.toml"), config, 0o600);
+    // Kimi's own marker (migration-legacy marker.ts, 2.10.0): a new Kimi
+    // home beside a legacy ~/.kimi otherwise opens the "Migrate from
+    // kimi-cli" dialog, which holds an interactive launch at its first
+    // screen. A private home never imports the operator's old data.
+    writeOwnedSync(join(kimiHome, KIMI_SKIP_MIGRATION_MARKER), "", 0o600);
     symlinkSync(resolve(sourceBrandHome, "credentials"), join(kimiHome, "credentials"), "dir");
     // The refresh lock is shared wherever the token store is (kimi-oauth-link.ts).
     linkKimiOauthDirectory(sourceBrandHome, kimiHome);

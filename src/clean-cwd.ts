@@ -39,7 +39,10 @@ export function assertCleanInstructionFiles(
   names: readonly string[],
   host: CleanCwdHost = cleanCwdHost,
   /** The flag that imposes the rule, named in the refusal. */
-  flag = "--hermetic"
+  flag = "--hermetic",
+  /** Where the harness ends its own search for the root, when that is not
+   * "any `.git` entry that exists" (git-certain-root.ts). */
+  isRoot?: (directory: string) => boolean
 ): void {
   let directory = start;
   for (;;) {
@@ -51,7 +54,7 @@ export function assertCleanInstructionFiles(
         );
       }
     }
-    if (host.existsSync(join(directory, ".git")) || host.dirname(directory) === directory) break;
+    if ((isRoot ? isRoot(directory) : host.existsSync(join(directory, ".git"))) || host.dirname(directory) === directory) break;
     directory = host.dirname(directory);
   }
 }

@@ -16,7 +16,7 @@ test.each([false, true])("Cline history reuses the pinned launch, sandboxed=%s",
   let launch: ResolvedSessionLaunch | undefined;
   try {
     const child = await spawnSessionChild(["env", "HOME=" + root, "env", "CLINE_SESSION_BACKEND_MODE=local", "cline", "--acp"],
-      { PATH: `${bin}:/usr/bin:/bin`, HOME: root }, { cwd: work, sandboxed, autonomy: "high",
+      { PATH: `${bin}:/usr/bin:/bin`, HOME: root }, { cwd: work, agentId: "codex", sandboxed, autonomy: "high",
         onResolvedLaunch: (value) => { launch = value; } }, { onLine() {}, onFatal(error) { throw new Error(String(error)); } });
     await child.settled;
     expect(launch).toBeDefined();

@@ -12,6 +12,8 @@ import { KimiPlainFold } from "../src/plain-unwrap/kimi-fold.js";
 import { openhandsResult } from "../src/result-envelope/openhands.js";
 import { clineResult } from "../src/result-envelope/cline.js";
 import { agyResult } from "../src/result-envelope/agy.js";
+import { AgyAdapter } from "../src/adapters/agy.js";
+import { agyAnswerTranscript, agyCompleteEnvelope } from "../src/agy-answer.js";
 import { aiderReportedLengthStop } from "../src/result-envelope/aider.js";
 import { truncationLine } from "../src/answer-complete.js";
 import type { RunRequest, RunResult } from "../src/types.js";
@@ -173,12 +175,63 @@ describe("cline", () => {
   });
 });
 
-describe("agy (declared limitation)", () => {
-  test("the response is both the answer and the final message", () => {
+describe("agy", () => {
+  const frame = (step: Record<string, unknown>) => JSON.stringify({ event: "step_update", step_update: { conversation_id: "c", ...step } });
+  // The frame shapes of agy 1.5.25 print mode, recorded live on 2026-12-07:
+  // an agent_response step streams text_delta increments, ACTIVE then DONE.
+  const stream = (response: string) => [
+    JSON.stringify({ event: "init", init: { conversation_id: "c", tools: [] } }),
+    frame({ step_index: 0, state: "DONE", step_type: "user_input" }),
+    frame({ step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "Findings 1 " }),
+    frame({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "to 19.\n" }),
+    frame({ step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "read_file" }),
+    frame({ step_index: 2, state: "DONE", step_type: "tool", tool_name: "read_file", tool_info: { output: "x" } }),
+    frame({ step_index: 3, state: "ACTIVE", step_type: "agent_response", text_delta: "Finding" }),
+    frame({ step_index: 3, state: "DONE", step_type: "agent_response", text_delta: " 20." }),
+    JSON.stringify({ event: "result", result: { status: "SUCCESS", response, usage: {} } }),
+  ].join("\n");
+
+  test("text written before a tool call is part of the answer, plain and --result-json", () => {
+    const adapter = new AgyAdapter({ HOME: "/h" });
+    const stdout = stream("Finding 20.");
+    expect(agyAnswerTranscript(stdout)).toEqual({ messages: ["Findings 1 to 19.\n", "Finding 20."], truncated: false });
+    const plain = adapter.processRunResult(ok(stdout), { agent: "agy", prompt: "p" });
+    expect(plain.stdout).toBe("Findings 1 to 19.\n\nFinding 20.\n");
+    const envelope = JSON.parse(adapter.processRunResult(ok(stdout), { agent: "agy", prompt: "p", resultJson: true }).stdout);
+    expect(envelope.response).toBe("Findings 1 to 19.\n\nFinding 20.");
+    expect(envelope.codemux).toMatchObject({ final_message: "Finding 20.", truncated: false });
+  });
+
+  test("a closing tool call with no text after it keeps the earlier findings", () => {
+    const adapter = new AgyAdapter({ HOME: "/h" });
+    const stdout = stream("Finding 20.").split("\n").filter((line) => !line.includes('"step_index":3')).join("\n");
+    const envelope = JSON.parse(adapter.processRunResult(ok(stdout), { agent: "agy", prompt: "p", resultJson: true }).stdout);
+    expect(envelope.response).toBe("Findings 1 to 19.\n");
+  });
+
+  test("text before the last user input belongs to an earlier exchange", () => {
+    const later = [frame({ step_index: 4, state: "DONE", step_type: "user_input" }),
+      frame({ step_index: 5, state: "DONE", step_type: "agent_response", text_delta: "Second answer." })].join("\n");
+    const lines = stream("Second answer.").split("\n");
+    const stdout = [...lines.slice(0, -1), later, lines.at(-1)].join("\n");
+    expect(agyAnswerTranscript(stdout)?.messages).toEqual(["Second answer."]);
+  });
+
+  test("a stream without step text (before 1.5.25) keeps the response as answer and final message", () => {
     const stdout = JSON.stringify({ status: "SUCCESS", response: "Finding 20.", usage: {} });
     const envelope = JSON.parse(agyResult(ok(stdout), { agent: "agy", prompt: "p", resultJson: true }).stdout);
     expect(envelope.response).toBe("Finding 20.");
     expect(envelope.codemux).toMatchObject({ final_message: "Finding 20.", truncated: false });
+    const old = stream("Finding 20.").replaceAll(/,"text_delta":"[^"]*"/g, "");
+    expect(agyAnswerTranscript(old)).toBeNull();
+    expect(agyCompleteEnvelope({ status: "SUCCESS", response: "r" }, null)).toEqual({ status: "SUCCESS", response: "r" });
+    const adapter = new AgyAdapter({ HOME: "/h" });
+    expect(JSON.parse(adapter.processRunResult(ok(old), { agent: "agy", prompt: "p", resultJson: true }).stdout).response).toBe("Finding 20.");
+  });
+
+  test("a failing result keeps its own response", () => {
+    const failing = { status: "ERROR", response: "partial", error: "boom" };
+    expect(agyCompleteEnvelope(failing, { messages: ["a", "b"], truncated: false })).toBe(failing);
   });
 });
 

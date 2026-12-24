@@ -17,7 +17,7 @@ const raw: RunResult = { stdout: header + "\n", stderr: "", success: true, exitC
 const request: RunRequest = { agent: "codex", prompt: "synthetic", resultJson: false };
 const binding: CodexCostBinding = {
   command: ["/synthetic/codex", "exec", "--json", "-"], checks: [], env: { PATH: "/synthetic" },
-  options: { cwd: process.cwd(), sandboxed: false, autonomy: "read-only" },
+  options: { cwd: process.cwd(), agentId: "codex", sandboxed: false, autonomy: "read-only" },
 };
 const native = (micros: unknown = 123456) => ({ threadUsage: { threadId: THREAD, nativeUsageUsdMicros: micros, estimatedUsageUsdMicros: 999999 } });
 type Spawn = NonNullable<Parameters<typeof readCodexNativeCost>[2]>;

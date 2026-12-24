@@ -1,3 +1,4 @@
+import { forwardSessionStderr, sessionStderrMode } from "./stderr-forward.js";
 import { createTerminationTarget, rememberDescendants, waitForDescendantsGrace, type TerminationTarget } from "../process-tree.js";
 import { readProcessTable } from "../process-table.js";
 import { signalProcess } from "../process-runner.js";
@@ -156,19 +157,19 @@ export class SessionProcess {
       options.executableChecks?.requiredPaths,
       options.executableChecks?.checks
     );
+    const stderrMode = sessionStderrMode();
     this.proc = spawnGuarded(options.command, {
       cwd: options.cwd,
       stdout: "pipe",
       // Passed through, as `run` passes it: the harness's own diagnostics
-      // (an expired login, a refused model or resume id) reach the
-      // operator on codemux's stderr as they happen. Never parsed (design
-      // §4.6); the event stream on stdout is unaffected (review live17 —
-      // the old pipe captured it and nothing ever read the capture).
-      stderr: "inherit",
+      // reach the operator on codemux's stderr as they happen. Never
+      // parsed (design §4.6). A file stderr is copied (stderr-forward.ts).
+      stderr: stderrMode,
       stdin: "pipe",
       env: options.env,
       detached: useProcessGroup,
     });
+    void forwardSessionStderr(this.proc.stderr, this.proc.exited);
     this.target = createTerminationTarget(this.proc, useProcessGroup);
     this.writer = new SessionWriter(this.proc, (error, bytes) => {
       this.reportFatal({ kind: "write-error", error, bytes });
@@ -367,12 +368,12 @@ export class SessionProcess {
           searchFrom = 0;
         }
       }
+      if (!resyncing && !abandoned && length > 0) {
+        this.deliver(buffer.subarray(0, length));
+      }
       if (!abandoned && this.fatal === null && this.onStdoutEnd !== undefined) {
         try { this.onStdoutEnd(); }
         catch (error) { this.reportFatal({ kind: "handler", error, bytes: 0 }); }
-      }
-      if (!resyncing && !abandoned && length > 0) {
-        this.deliver(buffer.subarray(0, length));
       }
     } finally {
       reader.releaseLock();

@@ -31,7 +31,10 @@ All package test scripts preload `tests/setup.ts`. Its
 `CODEMUX_TEST_LEDGER` redirect prevents test receipts from entering the
 operator ledger. The preload clears inherited `CODEMUX_CALL_LOG`, replaces
 inherited `CODEMUX_TEST_LEDGER`, and redirects HOME, USERPROFILE, and the XDG
-state/config/data/cache roots to fresh temporary directories.
+state/config/data/cache roots to fresh temporary directories. It also
+empties the list of secrets registered for redaction (`src/run-secrets.ts`)
+before each test, because one test process runs many launches and a fixture
+key that one test registered would be removed from another test's output.
 Do not rely on `NODE_ENV=test` for that isolation. The
 same preload disables the quota gate for in-process launch tests: it
 generates a random nonce, sets `CODEMUX_TEST_NO_QUOTA_GATE` to it, and

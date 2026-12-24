@@ -58,11 +58,13 @@ export interface ProcessEntry {
 
 export type ProcessTable = Map<number, ProcessEntry>;
 
-// `/bin/ps -A` takes tens of milliseconds; the bound only caps a pathological
-// host, and it is what the initial termination signal can be delayed by at
-// most, since the snapshot deliberately precedes that signal (see
-// `signalProcess` in process-runner.ts).
-const PROCESS_TABLE_TIMEOUT_MS = 1_000;
+// `/bin/ps -A` takes tens of milliseconds on an idle host. The snapshot
+// precedes the initial termination signal (see `signalProcess` in
+// process-runner.ts), so these bounds are what that signal can be delayed by.
+// A loaded host misses the first bound (2026-12-11, macOS at load 300: ps took
+// over a second and every run lost its tree walk), so a timed-out read is
+// tried once more with the longer one.
+const PROCESS_TABLE_TIMEOUTS_MS = [1_000, 5_000] as const;
 
 let processTableWarned = false;
 
@@ -95,19 +97,103 @@ export function processTableReadable(): boolean {
  */
 export function readProcessTable(): ProcessTable {
   const table: ProcessTable = new Map();
+  if (tableForTests !== null) return tableForTests();
   if (process.platform === "win32") return table;
   if (process.platform === "linux") return readProcTable(table);
-  let result: ReturnType<typeof Bun.spawnSync>;
-  try {
+  return readPsTable(table, (timeout) => Bun.spawnSync(["/bin/ps", "-A", "-ww", "-o", PS_COLUMNS], {
     // -ww: unlimited width, so an exported COLUMNS cannot truncate the
     // trailing start-time column that the identity check depends on.
-    result = Bun.spawnSync(["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,lstart="], {
-      stdout: "pipe",
-      stderr: "ignore",
-      stdin: "ignore",
-      timeout: PROCESS_TABLE_TIMEOUT_MS,
-      env: psEnvironment(process.env),
+    stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout, env: psEnvironment(process.env),
+  }));
+}
+
+const PS_COLUMNS = "pid=,ppid=,pgid=,stat=,lstart=";
+
+/** The same snapshot for the periodic reads made while a run lives
+ * (src/process-tree-watch.ts). On macOS `/bin/ps` runs without blocking
+ * the event loop, so a slow read on a loaded host delays no timer of the
+ * run. A read that fails or passes its bound answers empty and warns
+ * nothing: the next sample reads again. */
+export async function sampleProcessTable(): Promise<ProcessTable> {
+  const table: ProcessTable = new Map();
+  if (tableForTests !== null) return tableForTests();
+  if (process.platform === "win32") return table;
+  try {
+    if (process.platform === "linux") return readProcTable(table);
+    const ps = Bun.spawn(["/bin/ps", "-A", "-ww", "-o", PS_COLUMNS], {
+      stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: PROCESS_TABLE_TIMEOUTS_MS[1], env: psEnvironment(process.env),
     });
+    const [text, exitCode] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
+    return exitCode === 0 ? parsePsOutput(text, table) : table;
+  } catch {
+    return new Map();
+  }
+}
+
+/** The bound of the single-process identity read on macOS. A stop from
+ * memory waits for it, so it is short; a read that misses it confirms
+ * nothing and the processes are left to the table read that follows. */
+const PROCESS_STARTS_TIMEOUT_MS = 300;
+
+/** The start-time tokens of the named processes, read without the whole
+ * table: `/proc/<pid>/stat` on Linux, one `/bin/ps -p` on macOS. The
+ * tokens are the ones a table read gives (`ProcessEntry.start`). A process
+ * that is gone, a zombie, or one the read could not reach is absent from
+ * the answer, so a caller takes absence as "not confirmed". */
+export function readProcessStarts(pids: readonly number[]): Map<number, string> {
+  const starts = new Map<number, string>();
+  const wanted = pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= MAX_PID);
+  if (startsForTests !== null) return startsForTests(wanted);
+  if (wanted.length === 0 || process.platform === "win32") return starts;
+  if (process.platform === "linux") {
+    for (const pid of wanted) {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        const start = fields[19];
+        if (fields[0] !== "Z" && start !== undefined && start.length > 0) starts.set(pid, start);
+      } catch { /* gone or unreadable: not confirmed */ }
+    }
+    return starts;
+  }
+  try {
+    const ps = Bun.spawnSync(["/bin/ps", "-ww", "-o", "pid=,stat=,lstart=", "-p", wanted.join(",")], {
+      stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: PROCESS_STARTS_TIMEOUT_MS, env: psEnvironment(process.env),
+    });
+    // Exit 1 with rows printed means some of the pids are gone; a killed read (null) confirms nothing.
+    if (ps.exitCode === null) return starts;
+    for (const line of ps.stdout.toString().split("\n")) {
+      const [pidText, stat = "", ...start] = line.trim().split(/\s+/);
+      const pid = Number(pidText);
+      if (Number.isInteger(pid) && !stat.startsWith("Z") && start.length > 0) starts.set(pid, start.join(" "));
+    }
+  } catch { /* nothing confirmed */ }
+  return starts;
+}
+
+let startsForTests: ((pids: readonly number[]) => Map<number, string>) | null = null;
+/** Test seam: every single-process identity read answers `read(pids)` until it is set back to null. */
+export function setProcessStartsForTests(read: ((pids: readonly number[]) => Map<number, string>) | null): void {
+  startsForTests = read;
+}
+
+let tableForTests: (() => ProcessTable) | null = null;
+/** Test seam: every table read of this process answers `read()` until it is
+ * set back to null. An empty map is the unreadable table. */
+export function setProcessTableForTests(read: (() => ProcessTable) | null): void {
+  tableForTests = read;
+}
+
+/** Read the BSD ps listing, once more with the longer bound when the first
+ * read was killed by its timeout (exit code null). Exported for its test. */
+export function readPsTable(table: ProcessTable,
+  ps: (timeoutMs: number) => { exitCode: number | null; stdout?: { toString(): string } | null }): ProcessTable {
+  let result: ReturnType<typeof ps> = { exitCode: null };
+  try {
+    for (const timeout of PROCESS_TABLE_TIMEOUTS_MS) {
+      result = ps(timeout);
+      if (result.exitCode !== null) break;
+    }
   } catch (error) {
     warnProcessTable(error instanceof Error ? error.message : String(error));
     return table;

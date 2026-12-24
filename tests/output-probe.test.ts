@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeEnvironment } from "../src/environment.js";
-import { DEFAULT_VERSION_PROBE_TIMEOUT_MS, HARNESS_CONTRACTS, probeHarnessVersionDetailed } from "../src/harness-compatibility.js";
+import { DEFAULT_VERSION_PROBE_TIMEOUT_MS, HARNESS_CONTRACTS, VERSION_PROBE_RETRY_TIMEOUT_MS, probeHarnessVersionDetailed } from "../src/harness-compatibility.js";
 import { cursorModelsAnswer, helpAnswer, runOutputProbe, versionAnswer } from "../src/output-probe.js";
 import { readProcessTable } from "../src/process-table.js";
 import { runCapturedCommand } from "../src/process-runner.js";
@@ -11,6 +11,7 @@ import { runCapturedCommand } from "../src/process-runner.js";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
+// A probe runs in PROBE_CWD, not in `cwd`: a script writes beside itself ("$0.<name>").
 function fake(body: string) {
   const root = mkdtempSync(join(tmpdir(), "codemux-output-probe-"));
   roots.push(root);
@@ -58,14 +59,14 @@ describe("one-shot output probes", () => {
 
   test("complete model listing survives an exit hang and kills its whole group", async () => {
     // The leader and its child ignore TERM, requiring the runner's group KILL.
-    const f = fake(`trap '' TERM\n/bin/sleep 30 &\nprintf '%s %s' "$$" "$!" > pids\n${print(models)}\nwait`);
+    const f = fake(`trap '' TERM\n/bin/sleep 30 &\nprintf '%s %s' "$$" "$!" > "$0.pids"\n${print(models)}\nwait`);
     const result = await runOutputProbe([f.binary, "models"], f.options, cursorModelsAnswer);
     expect(result.exitCode).toBe(0);
     expect(result.success).toBe(true);
     expect(result.timedOut).toBeUndefined();
     expect(result.stdout).toBe(models);
     const table = readProcessTable();
-    for (const pid of readFileSync(join(f.root, "pids"), "utf8").split(" ").map(Number)) {
+    for (const pid of readFileSync(`${f.binary}.pids`, "utf8").split(" ").map(Number)) {
       expect(table.has(pid)).toBe(false);
     }
   });
@@ -139,11 +140,11 @@ describe("one-shot output probes", () => {
   });
 
   test("completion kills a descendant retaining pipes after its leader exits", async () => {
-    const f = fake(`/bin/sleep 30 &\nprintf '%s' "$!" > child\n${print(models)}\nexit 0`);
+    const f = fake(`/bin/sleep 30 &\nprintf '%s' "$!" > "$0.child"\n${print(models)}\nexit 0`);
     const result = await runOutputProbe([f.binary, "models"], f.options, cursorModelsAnswer);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe(models);
-    expect(readProcessTable().has(Number(readFileSync(join(f.root, "child"), "utf8")))).toBe(false);
+    expect(readProcessTable().has(Number(readFileSync(`${f.binary}.child`, "utf8")))).toBe(false);
   });
 
   test("help split across stdout and stderr cannot succeed on timeout", async () => {
@@ -213,11 +214,11 @@ describe("one-shot output probes", () => {
     ["exit 7", 7, ""],
     ["exit 0", 0, ""],
   ] as const)("keeps %s (code %s, output %j) with pipes open past the deadline", async (ending, code, output) => {
-    const f = fake(`/bin/sleep 30 &\nprintf '%s' "$!" > child\n${print(output)}\n/bin/sleep 0.15\n${ending}`);
+    const f = fake(`/bin/sleep 30 &\nprintf '%s' "$!" > "$0.child"\n${print(output)}\n/bin/sleep 0.15\n${ending}`);
     // A deadline well past the script's 0.15 s: under load 500 ms timed out.
     const result = await runOutputProbe([f.binary], { ...f.options, timeoutMs: 2_000 }, versionAnswer(/(1\.2\.3)/));
     expect(result).toEqual({ stdout: output, stderr: "", exitCode: code, success: code === 0 });
-    expect(readProcessTable().has(Number(readFileSync(join(f.root, "child"), "utf8")))).toBe(false);
+    expect(readProcessTable().has(Number(readFileSync(`${f.binary}.child`, "utf8")))).toBe(false);
   });
 
   test("no output then hang remains a timeout", async () => {
@@ -234,6 +235,27 @@ describe("one-shot output probes", () => {
       probeEnvironment({}), "cursor-agent");
     expect(result).toEqual({ version: "2026.11.05", timedOut: false });
   }, 10_000);
+
+  test("a version probe killed by its timeout runs once more with the longer bound", async () => {
+    // The first launch hangs without output; the second prints the version.
+    const f = fake(`if [ -e "$0.second" ]; then ${print("2026.11.05-86047df\n")}; else : > "$0.second"; /bin/sleep 30; fi`);
+    const contract = { ...HARNESS_CONTRACTS.cursor!, versionTimeoutMs: 300 };
+    expect(VERSION_PROBE_RETRY_TIMEOUT_MS).toBe(90_000);
+    expect(await probeHarnessVersionDetailed(f.binary, contract, f.root, probeEnvironment({}), "cursor-agent",
+      { retryTimeoutMs: 8_000 })).toEqual({ version: "2026.11.05", timedOut: false });
+  }, 15_000);
+
+  test("a version probe that times out twice reports the timeout, and a caller's own bound is one try", async () => {
+    const f = fake(`echo x >> "$0.count"; /bin/sleep 30`);
+    const contract = { ...HARNESS_CONTRACTS.cursor!, versionTimeoutMs: 200 };
+    const count = () => readFileSync(`${f.binary}.count`, "utf8").split("\n").filter(Boolean).length;
+    expect(await probeHarnessVersionDetailed(f.binary, contract, f.root, probeEnvironment({}), "cursor-agent",
+      { retryTimeoutMs: 300 })).toEqual({ version: null, timedOut: true });
+    expect(count()).toBe(2);
+    expect(await probeHarnessVersionDetailed(f.binary, contract, f.root, probeEnvironment({}), "cursor-agent",
+      { timeoutMs: 200 })).toEqual({ version: null, timedOut: true });
+    expect(count()).toBe(3);
+  }, 15_000);
 
   test("other harnesses retain time for a slow version startup", async () => {
     const f = fake(`/bin/sleep 6\n${print("OpenHands CLI 1.16.0\n")}`);

@@ -16,8 +16,13 @@ describe("hermetic runs: aider", () => {
   const adapter = () => getAdapter("aider");
 
   test("--hermetic disables the repository map; everything else is pinned in every run", () => {
-    const plain = adapter().buildRunCommand({ agent: "aider", prompt: "p" });
-    const hermetic = adapter().buildRunCommand({ agent: "aider", prompt: "p", hermetic: true });
+    // A clean directory named with --cwd keeps the plain command; any other
+    // hermetic run starts the isolated entry point (tests/aider-launcher.test.ts).
+    const cwd = mkdtempSync(join(tmpdir(), "codemux-aider-clean-"));
+    mkdirSync(join(cwd, ".git"));
+    const plain = adapter().buildRunCommand({ agent: "aider", prompt: "p", cwd });
+    const hermetic = adapter().buildRunCommand({ agent: "aider", prompt: "p", hermetic: true, cwd });
+    rmSync(cwd, { recursive: true, force: true });
     // The hermetic command is the plain one inside `env HOME=<private>`,
     // with the repo-map budget zeroed ahead of the prompt.
     expect(hermetic[0]).toBe("env");

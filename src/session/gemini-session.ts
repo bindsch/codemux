@@ -59,8 +59,9 @@ export const GEMINI_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f]
  * plus the terminal assembled message), interrupt yes (ACP session/cancel
  * ends the active native prompt), resume yes through gemini's own store
  * keyed by the native session id. Everything else honestly no — there is
- * no steering channel, no permission round-trip (confirmations are
- * refused; the --policy file bounds the whole turn at spawn), no
+ * no steering channel, a permission round-trip over ACP (the driver asks
+ * the caller for each `session/request_permission`; the --policy file
+ * still bounds a hermetic deny session at spawn), no
  * file-change frames, and usage arrives only on the closing prompt
  * response, so it rides the per-turn completion (the agy/claude
  * contract), not a stream.
@@ -71,7 +72,7 @@ export function geminiSessionCapabilities(): SessionCapabilities {
     user_during_turn: false,
     steer: false,
     interrupt: true,
-    permissions: false,
+    permissions: true,
     deltas: true,
     file_changes: false,
     usage_stream: false,
@@ -98,6 +99,8 @@ export function geminiSessionAutonomyFlags(level: AutonomyLevel): string[] {
 }
 
 export interface GeminiSessionCommand {
+  /** The turn runs inside scode: it trusts the caller's directory (--skip-trust). */
+  sandboxed?: boolean;
   /** The `-m` value, when one applies. */
   model?: string;
   autonomy: AutonomyLevel;
@@ -130,7 +133,9 @@ export function buildGeminiSessionCommand(command: GeminiSessionCommand): string
     command.hermeticHome === undefined
       ? ["gemini"]
       : ["env", `GEMINI_CLI_HOME=${command.hermeticHome}`, "gemini"];
-  argv.push("--sandbox=false");
+  // Headless turns trust the caller's directory for the one process, as
+  // the run path does (buildRunCommand in the Gemini adapter).
+  argv.push("--sandbox=false", ...(command.sandboxed === true ? ["--skip-trust"] : []));
   if (command.policyPath !== undefined) argv.push("--policy", command.policyPath);
   if (command.model !== undefined) {
     argv.push("-m", command.model);

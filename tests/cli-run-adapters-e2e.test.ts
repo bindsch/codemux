@@ -7,6 +7,7 @@
 // the caller. The shared style is the goose test in
 // tests/cli-run.test.ts (`--no-sandbox --auto high` so no wrapper stands
 // between codemux and the harness).
+import { GEMINI_WEB_GRANT_PATH } from "../src/gemini-policy.js";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -204,7 +205,9 @@ describe("run e2e - gemini", () => {
     // The passthrough scode drops its own flags, so the printed argv is the
     // harness's: gemini maps read-only to plan, not to yolo.
     expect(run.argv).toEqual([
-      "--sandbox=false",
+      "--sandbox=false", "--skip-trust",
+      // Web fetch at read-only: the shipped policy rule (tests/gemini-policy.test.ts).
+      "--policy", GEMINI_WEB_GRANT_PATH,
       "-m",
       "gemini-3-pro-preview",
       "--approval-mode",

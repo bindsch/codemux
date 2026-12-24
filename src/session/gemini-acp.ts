@@ -15,6 +15,8 @@ export interface GeminiAcpPermission {
   sessionId: string;
   toolCall: JsonObject;
   options: { optionId: string; kind: string; name?: string }[];
+  /** The harness's line. */
+  raw: string;
 }
 
 export interface GeminiAcpHost {
@@ -36,10 +38,11 @@ function rpcId(value: unknown): value is RpcId {
 }
 
 export function buildGeminiAcpCommand(options: {
-  autonomy: AutonomyLevel; model?: string; home?: string; policyPath?: string;
+  autonomy: AutonomyLevel; model?: string; home?: string; policyPath?: string; sandboxed?: boolean;
 }): string[] {
   const command = options.home === undefined ? ["gemini"] : ["env", `GEMINI_CLI_HOME=${options.home}`, "gemini"];
-  command.push("--sandbox=false", "--acp", ...geminiSessionAutonomyFlags(options.autonomy));
+  // An untrusted folder would downgrade the approval mode to default.
+  command.push("--sandbox=false", ...(options.sandboxed === true ? ["--skip-trust"] : []), "--acp", ...geminiSessionAutonomyFlags(options.autonomy));
   if (options.model !== undefined) command.push("-m", options.model);
   if (options.policyPath !== undefined) command.push("--policy", options.policyPath);
   return command;
@@ -81,7 +84,8 @@ export class GeminiAcpTransport {
     await this.request("authenticate", { methodId, ...(metadata === undefined ? {} : { _meta: metadata }) });
   }
 
-  async open(options: { cwd: string; resumeId?: string; mcpServers?: JsonObject[] }): Promise<string> {
+  /** `resumeMethod`: `session/resume` reopens a session without a replay of its history, where the agent offers it. */
+  async open(options: { cwd: string; resumeId?: string; mcpServers?: JsonObject[]; resumeMethod?: "session/load" | "session/resume" }): Promise<string> {
     this.assertReady(false);
     if (this.id !== null || this.opening) throw new Error("Gemini ACP already owns a session");
     if (options.resumeId !== undefined && !/^[a-zA-Z0-9_-]+$/.test(options.resumeId)) {
@@ -90,7 +94,7 @@ export class GeminiAcpTransport {
     this.opening = true;
     this.id = options.resumeId ?? null;
     try {
-      const result = await this.request(options.resumeId === undefined ? "session/new" : "session/load", {
+      const result = await this.request(options.resumeId === undefined ? "session/new" : options.resumeMethod ?? "session/load", {
         cwd: options.cwd, mcpServers: options.mcpServers ?? [],
         ...(options.resumeId === undefined ? {} : { sessionId: options.resumeId }),
       });
@@ -155,7 +159,7 @@ export class GeminiAcpTransport {
           if (!record(frame.params)) throw new Error("Gemini ACP update has no parameters");
           this.update(frame.params, line);
         } else if (frame.method === "session/request_permission" && rpcId(frame.id)) {
-          void this.permission(frame.id, frame.params);
+          void this.permission(frame.id, frame.params, line);
         } else if (rpcId(frame.id)) {
           this.send({ jsonrpc: "2.0", id: frame.id, error: { code: -32601, message: "Client method is not supported" } });
         }
@@ -165,7 +169,11 @@ export class GeminiAcpTransport {
       const pending = this.requests.get(frame.id)!;
       this.requests.delete(frame.id);
       if (record(frame.error)) {
-        pending.reject(new Error(`Gemini ACP ${pending.method} failed: ${String(frame.error.message ?? "unknown error")}`));
+        // Gemini puts the cause of an "Internal error" in `data.details`.
+        const data = frame.error.data;
+        const details = record(data) && typeof data.details === "string" ? data.details : typeof data === "string" ? data : "";
+        pending.reject(new Error(`Gemini ACP ${pending.method} failed: ${String(frame.error.message ?? "unknown error")}` +
+          (details.trim() === "" ? "" : ` (${details.trim().slice(0, 500)})`)));
       } else if (record(frame.result)) {
         pending.resolve(frame.result);
       } else {
@@ -224,7 +232,7 @@ export class GeminiAcpTransport {
     this.host.onUpdate(params.update, raw);
   }
 
-  private async permission(id: RpcId, raw: unknown): Promise<void> {
+  private async permission(id: RpcId, raw: unknown, line: string): Promise<void> {
     if (this.permissions.has(id)) { this.close(new Error("Gemini ACP repeated a permission request identity")); return; }
     if (this.permissions.size >= GEMINI_ACP_MAX_PENDING_REQUESTS) { this.close(new Error("Gemini ACP has too many pending permissions")); return; }
     this.permissions.add(id);
@@ -238,7 +246,7 @@ export class GeminiAcpTransport {
       }
       options = raw.options as GeminiAcpPermission["options"];
       if (this.host.permissionPolicy !== "deny" && !this.canceling && this.host.onPermission) {
-        choice = await this.host.onPermission({ sessionId: this.id!, toolCall: raw.toolCall, options });
+        choice = await this.host.onPermission({ sessionId: this.id!, toolCall: raw.toolCall, options, raw: line });
       }
     } catch {
       // A caller callback or malformed request never grants permission.

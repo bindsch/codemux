@@ -35,6 +35,8 @@ export interface OpenCodeResultData {
   finalMessage: string | null;
   /** The last step finished with reason "length" (the output-token cap). */
   truncated: boolean;
+  /** The session the wire's events name (the first validated id), or null. */
+  sessionId?: string | null;
 }
 
 interface OpenCodeFoldState extends OpenCodeResultData {
@@ -255,7 +257,8 @@ export function openCodeResultData(stdout: string): OpenCodeResultData {
   const lines = stdout.split("\n");
   if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   for (const line of lines) foldOpenCodeLine(line, state);
-  const { knownSessionId: _knownSessionId, textBytes: _textBytes, brokenBytes: _brokenBytes, stepText: _stepText, ...data } = state;
+  const { knownSessionId, textBytes: _textBytes, brokenBytes: _brokenBytes, stepText: _stepText, ...data } = state;
+  data.sessionId = knownSessionId;
   return data;
 }
 
@@ -450,7 +453,8 @@ export class OpenCodePlainFold implements StdoutSink {
    * read off one and the same folded state. */
   resultData(): OpenCodeResultData {
     this.close();
-    const { knownSessionId: _knownSessionId, textBytes: _textBytes, brokenBytes: _brokenBytes, stepText: _stepText, ...data } = this.state;
+    const { knownSessionId, textBytes: _textBytes, brokenBytes: _brokenBytes, stepText: _stepText, ...data } = this.state;
+    data.sessionId = knownSessionId;
     return data;
   }
 

@@ -26,8 +26,14 @@ const ALLOWED: readonly { file: string; line: RegExp; why: string }[] = [
     why: "getconf(1) by absolute path: prints one path" },
   { file: "src/process-table.ts", line: /Bun\.spawnSync\(\["\/bin\/ps", "-A"/,
     why: "ps(1) by absolute path: lists processes" },
+  { file: "src/process-table.ts", line: /const ps = Bun\.spawn\(\["\/bin\/ps", "-A", "-ww", "-o", PS_COLUMNS\], \{$/,
+    why: "the same ps(1) listing, not blocking, for the periodic samples of a living run" },
+  { file: "src/process-table.ts", line: /const ps = Bun\.spawnSync\(\["\/bin\/ps", "-ww", "-o", "pid=,stat=,lstart=", "-p", wanted\.join\(","\)\], \{$/,
+    why: "ps(1) by absolute path: prints the start time of the named processes" },
   { file: "src/pi-mcp-stdio.ts", line: /^import type \{ spawn as nodeSpawn \} from "node:child_process";$/,
     why: "a type import; the function runs inside Pi as extension code, in a process a guarded spawn started" },
+  { file: "src/mcp-tool-filter-main.ts", line: /^import \{ spawn \} from "node:child_process";$/,
+    why: "codemux's MCP tool filter starts the Playwright server it was given; a harness starts the filter, in a process a guarded spawn started, and the filter imports nothing but two small modules" },
   { file: "src/pi-mcp-launch.ts", line: /^  return `import \{ spawn \} from "node:child_process";\\n` \+$/,
     why: "text of the extension file Pi loads; it runs inside Pi, in a process a guarded spawn started" },
 ];
@@ -38,10 +44,12 @@ const GUARDED_SPAWN_POINTS: Readonly<Record<string, RegExp>> = {
   "src/cli-runtime.ts": /\bspawnGuarded\(scodeCmd, \{/,
   "src/session/process.ts": /\bspawnGuarded\(options\.command, \{/,
   "src/adapters/interactive.ts": /\bspawnGuarded\(command, \{/,
+  "src/check-tui.ts": /\bspawnGuarded\(command, \{/,
   "src/hermetic-session-canary-driver.ts": /\bspawnGuarded\(\[\.\.\.sessionCanary\.command\(\), \.\.\.argv\], \{/,
   "src/experiment-server.ts": /\bspawnGuarded\(\[command, \.\.\.this\.spec\.args\], \{/,
   "scripts/live-gate/runner.ts": /\bspawnGuarded\(command, \{/,
   "scripts/check-installed-layout.ts": /\bspawnSyncGuarded\(\[binary, \.\.\.command\.args\], \{/,
+  "src/own-route-litellm.ts": /\bspawnSyncGuarded\(\[interpreter, "-I", LITELLM_HELPER_PATH\], \{/,
 };
 
 async function sources(): Promise<Map<string, string[]>> {
@@ -104,11 +112,22 @@ test("the guarded module checks before it spawns; its one unchecked function sta
   const users = [...files].filter(([file, lines]) => file !== GUARDED_MODULE && lines.some((line) => line.includes("spawnScodeProbe")));
   expect(users.map(([file]) => file)).toEqual(["src/process-runner.ts"]);
   const setters = [...files].filter(([, lines]) => lines.some((line) => /scodeProbe: true/.test(line))).map(([file]) => file);
-  // The launch-time probes and the doctor's `scode --version` (review round 23).
-  expect(setters.sort()).toEqual(["src/cli-runtime/scode.ts", "src/doctor-environment.ts"]);
-  const doctor = files.get("src/doctor-environment.ts") ?? [];
-  const at = doctor.findIndex((line) => /scodeProbe: true/.test(line));
-  expect(doctor.slice(at - 4, at).join("\n")).toContain('runOutputProbe([trusted, "--version"]');
+  // The launch-time `scode --help` probes, and the one `scode --version`
+  // probe that the launch and the doctor share (review round 16).
+  expect(setters.sort()).toEqual(["src/cli-runtime/scode-version-probe.ts", "src/cli-runtime/scode.ts"]);
+  // In the shared module the option rides the one probe call, whose argv is `[scode, "--version"]`.
+  const shared = (files.get("src/cli-runtime/scode-version-probe.ts") ?? []).filter((line) => /scodeProbe: true/.test(line));
+  expect(shared).toHaveLength(1);
+  expect(shared[0]).toContain('runOutputProbe([scode, "--version"]');
+  // In the launch module it rides the two `[scode, "--help"]` probes.
+  const launch = files.get("src/cli-runtime/scode.ts") ?? [];
+  const helpProbes = launch.flatMap((line, at) => (/scodeProbe: true/.test(line) ? [launch.slice(at - 3, at + 1).join("\n")] : []));
+  expect(helpProbes).toHaveLength(2);
+  for (const probe of helpProbes) expect(probe).toContain('runOutputProbe([scode, "--help"]');
+  // The shared probe has two callers, and the doctor passes it the trust-checked scode path.
+  const callers = [...files].filter(([file, lines]) => file !== "src/cli-runtime/scode-version-probe.ts" && lines.some((line) => line.includes("runScodeVersionProbe(")));
+  expect(callers.map(([file]) => file).sort()).toEqual(["src/cli-runtime/scode.ts", "src/doctor-environment.ts"]);
+  expect((files.get("src/doctor-environment.ts") ?? []).some((line) => line.includes("runScodeVersionProbe(trusted,"))).toBe(true);
   for (const body of [bodies[0]!, bodies[2]!]) {
     const check = body.indexOf("check(args);");
     const spawn = body.search(/Bun\.spawn(?:Sync)? as/);

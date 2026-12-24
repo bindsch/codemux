@@ -27,18 +27,27 @@ export function createClineExperimentPlugin(options: {
       await options.transport.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "codemux-cline", version: "1" } });
       await options.transport.notify("notifications/initialized");
       const result = await options.transport.request("tools/list");
+      // Cline logs a failed setup as a warning and runs without the tools,
+      // so a refusal is written to the evidence before the throw.
+      const refuse = (reason: string): Error => { options.record("setup_refused", { reason }); return new Error(reason); };
       if (!object(result) || !Array.isArray(result.tools) || !result.tools.length || result.nextCursor !== undefined) {
-        throw new Error("Cline experiment requires the relay's complete nonempty inventory");
+        throw refuse("Cline experiment requires the relay's complete nonempty inventory");
       }
       const names = new Set<string>();
+      // Cline's tool definition has a name, a description and a schema. The
+      // other MCP definition keys (annotations, title, outputSchema, _meta)
+      // are left out, and the evidence names them per tool.
+      const dropped: JsonObject = {};
       for (const tool of result.tools) {
         if (!object(tool) || typeof tool.name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tool.name) || names.has(tool.name) ||
             nativeName(tool.name).length > 64 || (tool.description !== undefined && typeof tool.description !== "string") || !object(tool.inputSchema) ||
-            tool.inputSchema.type !== "object" || Object.keys(tool).some((key) => !["name", "description", "inputSchema"].includes(key))) {
-          throw new Error("Cline experiment requires unique object-schema tools with optional string descriptions and no extra definition fields");
+            tool.inputSchema.type !== "object") {
+          throw refuse("Cline experiment requires unique object-schema tools with valid names and optional string descriptions");
         }
         names.add(tool.name);
         const definition = { name: nativeName(tool.name), description: tool.description ?? "", inputSchema: tool.inputSchema };
+        const extra = Object.keys(tool).filter((key) => !["name", "description", "inputSchema"].includes(key)).sort();
+        if (extra.length) dropped[definition.name] = extra;
         definitions.push(definition);
         api.registerTool({ ...definition, retryable: false, timeoutMs: options.timeoutMs,
           async execute(input: unknown, context: JsonObject) {
@@ -58,11 +67,13 @@ export function createClineExperimentPlugin(options: {
               throw new Error("Cline experiment requires one successful unannotated text result");
             }
             options.record("result", { call_id: id, content: response.content });
-            return response.content;
+            // Cline 3.0.74 sends a returned block array to an OpenAI-compatible
+            // provider as its JSON text. A returned string is sent unchanged.
+            return response.content[0].text;
           } });
       }
       ready = true;
-      options.record("ready", { tools: definitions });
+      options.record("ready", { tools: definitions, dropped_keys: dropped });
     },
     hooks: {
       beforeModel(context: JsonObject) {

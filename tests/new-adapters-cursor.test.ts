@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CURSOR_ENTRY_ENV, CursorAdapter } from "../src/adapters/cursor.js";
+import { CURSOR_LOW_TOOLS, CURSOR_READ_ONLY_TOOLS } from "../src/cursor-run-command.js";
 
 describe("CursorAdapter", () => {
   // Every construction passes an explicit environment: the constructor
@@ -30,11 +31,13 @@ describe("CursorAdapter", () => {
       supportsModel: true,
       supportsAutonomy: true,
       autonomyLevels: ["read-only", "low", "medium", "high"],
-      supportsEffort: false,
-      effortLevels: [],
+      supportsEffort: true,
+      effortLevels: ["none", "low", "medium", "high", "xhigh", "max"],
+      supportsHermetic: true,
       supportsResultJson: true,
       supportsToolSelection: true,
       supportsProviderOverride: false,
+      budgetLimit: true,
     });
   });
 
@@ -66,8 +69,9 @@ describe("CursorAdapter", () => {
   });
 
   test("maps current CLI agent modes", () => {
-    expect(adapter.mapAutonomy("read-only")).toEqual(["--mode", "plan"]);
-    expect(adapter.mapAutonomy("low")).toEqual([]);
+    // Read-only and low carry --force with a tool allowlist, which approves the web tools (tests/cursor-web-access.test.ts).
+    expect(adapter.mapAutonomy("read-only")).toEqual(["--mode", "plan", "--force", "--allowed-tools", CURSOR_READ_ONLY_TOOLS.join(",")]);
+    expect(adapter.mapAutonomy("low")).toEqual(["--force", "--allowed-tools", CURSOR_LOW_TOOLS.join(",")]);
     expect(adapter.mapAutonomy("medium")).toEqual(["--auto-review"]);
     expect(adapter.mapAutonomy("high")).toEqual(["--force"]);
   });
@@ -75,6 +79,9 @@ describe("CursorAdapter", () => {
   test("builds interactive commands", () => {
     expect(adapter.buildTuiCommand("gpt-5", "medium", undefined, true))
       .toEqual(["agent", "--trust", "--sandbox", "disabled", "--model", "gpt-5", "--auto-review"]);
+    // The TUI keeps Cursor's own flags: the operator answers the web approval there.
+    expect(adapter.buildTuiCommand(undefined, "read-only")).toEqual(["agent", "--mode", "plan"]);
+    expect(adapter.buildTuiCommand(undefined, "low")).toEqual(["agent"]);
     expect(adapter.requiresSandboxForAutonomy("read-only")).toBe(true);
     expect(adapter.requiresSandboxForAutonomy("high")).toBe(false);
   });
@@ -107,6 +114,9 @@ describe("CursorAdapter", () => {
       "disabled",
       "--mode",
       "plan",
+      "--force",
+      "--allowed-tools",
+      CURSOR_READ_ONLY_TOOLS.join(","),
     ]);
     expect(both.buildTuiCommand()).toEqual(["cursor-agent"]);
     // The alias still answers when it is the only one that resolves: the
@@ -132,6 +142,9 @@ describe("CursorAdapter", () => {
       "disabled",
       "--mode",
       "plan",
+      "--force",
+      "--allowed-tools",
+      CURSOR_READ_ONLY_TOOLS.join(","),
     ]);
   });
 
@@ -220,6 +233,9 @@ describe("CursorAdapter", () => {
       "disabled",
       "--mode",
       "plan",
+      "--force",
+      "--allowed-tools",
+      CURSOR_READ_ONLY_TOOLS.join(","),
     ]);
     expect(desktopOnly.buildTuiCommand("gpt-5", "medium", undefined, true)).toEqual([
       "cursor",
@@ -344,6 +360,9 @@ describe("CursorAdapter", () => {
         "disabled",
         "--mode",
         "plan",
+        "--force",
+        "--allowed-tools",
+        CURSOR_READ_ONLY_TOOLS.join(","),
       ]);
       expect(adapter.buildTuiCommand("gpt-5", "medium", undefined, true))
         .toContain("--auto-review");

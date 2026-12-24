@@ -13,6 +13,7 @@ import { ExperimentFailure, ExperimentFailureCode, experimentFailure } from "../
 import { emptyAnswerFinish } from "../result-empty.js";
 import { CapturedRunFailure } from "../process-runner.js";
 import { featureFloor } from "../harness-contracts.js";
+import { readUncontractedHarnessVersion } from "./experiment-version.js";
 import { opencodeExperimentFailureResult } from "../opencode-experiment-run.js";
 import type { LaunchOptions } from "../launch.js";
 import type { RunRequest, RunResult } from "../types.js";
@@ -36,8 +37,8 @@ function relayHosts(context: RunContext | undefined): Array<{
   return [
     context?.experimentKimi?.relay, context?.experimentOpencode?.relay, context?.experimentGemini?.relay,
     (context as CopilotRunContext | undefined)?.experimentCopilot?.relay, context?.experimentPi?.relay,
-    context?.experimentGoose?.relay, context?.experimentQwen?.relay, context?.experimentCline?.relay,
-    context?.experimentAgy?.relay,
+    context?.experimentQwen?.relay, context?.experimentCline?.relay, context?.experimentCursor?.relay,
+    context?.experimentAgy?.relay, context?.experimentChat?.relay, context?.experimentAider?.relay,
   ].filter((relay): relay is NonNullable<typeof relay> => relay !== undefined);
 }
 
@@ -60,12 +61,16 @@ export function recordExperimentInterruption(context: RunContext | undefined): v
   if (pi) failInterrupted(pi);
   const gemini = context?.experimentGemini;
   if (gemini) failInterrupted(gemini);
-  const goose = context?.experimentGoose;
-  if (goose) failInterrupted(goose);
   const qwen = context?.experimentQwen;
   if (qwen) failInterrupted(qwen);
   const agy = context?.experimentAgy;
   if (agy) failInterrupted(agy);
+  const cursor = context?.experimentCursor;
+  if (cursor) failInterrupted(cursor);
+  const chat = context?.experimentChat;
+  if (chat) failInterrupted(chat);
+  const aider = context?.experimentAider;
+  if (aider) { aider.interruptBeforeEvidence(); failInterrupted(aider); }
 }
 
 /** The pre-spawn chain: the feature floor, then every host's prepare. */
@@ -85,11 +90,17 @@ export async function prepareExperimentRuns(
     context.experimentRecording ??= context.experimentCodex?.startedRecordingPath;
   }
   await context.experimentKimi?.prepare(); await context.experimentOpencode?.prepare();
+  // Gemini has no run version contract, so the gate above read no version
+  // for it; the experiment's release pin needs the installed one.
+  if (context.experimentGemini) context.harnessVersion ??= await readUncontractedHarnessVersion(adapter.id, adapter.binaryName, options.cwd, envArg, request.passthroughEnv);
   await context.experimentGemini?.prepare(context.harnessVersion);
-  await (context as CopilotRunContext).experimentCopilot?.prepare(); await context.experimentPi?.prepare(); await context.experimentGoose?.prepare();
+  await (context as CopilotRunContext).experimentCopilot?.prepare(); await context.experimentPi?.prepare();
   await context.experimentQwen?.prepare();
   await context.experimentCline?.prepare();
+  await context.experimentCursor?.prepare();
   await context.experimentAgy?.prepare();
+  await context.experimentChat?.prepare();
+  await context.experimentAider?.prepare();
 }
 
 /** An experiment's capture must stay inside the bound the capture layer kept. */
@@ -116,10 +127,13 @@ export async function completeExperimentRuns(context: RunContext, raw: RunResult
   await context.experimentCodex?.verify({ timedOut: raw.timedOut === true });
   await context.experimentKimi?.complete({ timedOut: raw.timedOut === true }); await context.experimentOpencode?.complete({ timedOut: raw.timedOut === true });
   await context.experimentGemini?.complete({ timedOut: raw.timedOut === true }); await (context as CopilotRunContext).experimentCopilot?.complete({ timedOut: raw.timedOut === true });
-  await context.experimentPi?.complete({ timedOut: raw.timedOut === true }); await context.experimentGoose?.complete({ timedOut: raw.timedOut === true });
+  await context.experimentPi?.complete({ timedOut: raw.timedOut === true });
   await context.experimentQwen?.complete({ timedOut: raw.timedOut === true });
   await context.experimentCline?.complete({ timedOut: raw.timedOut === true });
+  await context.experimentCursor?.complete({ timedOut: raw.timedOut === true });
   await context.experimentAgy?.complete({ timedOut: raw.timedOut === true });
+  await context.experimentChat?.complete({ timedOut: raw.timedOut === true });
+  await context.experimentAider?.complete({ timedOut: raw.timedOut === true });
 }
 
 /** The empty-answer rule (result-empty.ts) fails a run its relay verified.
@@ -155,10 +169,11 @@ export function armExperimentFailure(
   };
   if (context?.experimentCodex) retain(context.experimentCodex.capturedOutput);
   if (context?.experimentGemini) retain(context.experimentGemini.capturedOutput);
-  if (context?.experimentGoose) retain(context.experimentGoose.capturedOutput);
   if (context?.experimentQwen) retain(context.experimentQwen.capturedOutput);
   if (context?.experimentCline) retain(context.experimentCline.capturedOutput);
   if (context?.experimentAgy) retain(context.experimentAgy.capturedOutput);
+  if (context?.experimentCursor) retain(context.experimentCursor.capturedOutput);
+  if (context?.experimentChat) retain(context.experimentChat.capturedOutput);
   const owner = context?.experimentBridge ?? (context?.experimentCodex?.startedRecordingPath
     ? context.experimentCodex.relay : relayHosts(context)[0]);
   owner?.fail(experimentFailure(error instanceof CapturedRunFailure ? error.cause : error));
@@ -178,12 +193,16 @@ export function armExperimentFailure(
     const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentAgy.capturedOutput, stderr: "", exitCode: 1, success: false };
     arms.processed = adapter.processRunResult(source, receiptRequest, context);
   }
-  if (request.experimentMcp && context?.experimentGoose) {
-    const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentGoose.capturedOutput, stderr: "", exitCode: 1, success: false };
+  if (request.experimentMcp && context?.experimentCursor) {
+    const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentCursor.capturedOutput, stderr: "", exitCode: 1, success: false };
     arms.processed = adapter.processRunResult(source, receiptRequest, context);
   }
   if (request.experimentMcp && context?.experimentQwen) {
     const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentQwen.capturedOutput, stderr: "", exitCode: 1, success: false };
+    arms.processed = adapter.processRunResult(source, receiptRequest, context);
+  }
+  if (request.experimentMcp && context?.experimentChat) {
+    const source = arms.capturedResult ?? arms.processed ?? { stdout: context.experimentChat.capturedOutput, stderr: "", exitCode: 1, success: false };
     arms.processed = adapter.processRunResult(source, receiptRequest, context);
   }
   arms.processed = opencodeExperimentFailureResult(adapter, receiptRequest, context, arms.capturedResult, arms.processed);

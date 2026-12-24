@@ -51,11 +51,13 @@ export interface PiBudgetApi {
 /** Serialized with piBudgetUsage into the launch's explicit extension. */
 export function installPiBudgetExtension(pi: PiBudgetApi, options: {
   limit: number; record(kind: string, fields: Record<string, unknown>): void;
+  /** What earlier processes of the same launch spent (a session's earlier turns): the total starts there. */
+  spent?: number;
 }): void {
   if (!Number.isFinite(options.limit) || options.limit <= 0) throw new Error("Invalid Pi USD budget");
-  let total = 0;
+  let total = options.spent ?? 0;
   let charges = 0;
-  let status = "active";
+  let status = total >= options.limit ? "exhausted" : "active";
   const seenMessages = new WeakSet<object>();
   const seenCompactions = new Set<string>();
   const fail = (error: unknown, context: Context) => {

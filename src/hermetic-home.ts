@@ -74,7 +74,10 @@ function inodeOf(path: string): number | null {
   }
 }
 
-function assertRealLoginFile(path: string): void {
+/** The login file as the check saw it. */
+interface LoginIdentity { dev: number; ino: number }
+
+function assertRealLoginFile(path: string): LoginIdentity {
   let stat;
   try {
     stat = lstatSync(path);
@@ -96,6 +99,23 @@ function assertRealLoginFile(path: string): void {
   ) {
     throw new Error(`codex login file ${path} must be owned by the current user`);
   }
+  return { dev: stat.dev, ino: stat.ino };
+}
+
+/**
+ * Refuses unless the link just made shares the file the check saw. The
+ * check and the link are two lookups of one name, and a writer to the real
+ * CODEX_HOME can put a link to another file there between them: link(2)
+ * follows a symbolic link at its source on macOS and links the symbolic
+ * link itself on Linux. So the result is compared, not the name: a hard
+ * link must be a regular file with the checked device and inode, and for a
+ * symbolic link the name it points at must still be that checked file.
+ */
+function assertLinkedLogin(kind: "hard" | "symlink", sourceAuth: string, authLink: string, checked: LoginIdentity): void {
+  const stat = lstatSync(kind === "hard" ? authLink : sourceAuth);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.dev !== checked.dev || stat.ino !== checked.ino) {
+    throw new Error(`codex login file ${sourceAuth} changed while the hermetic home was being prepared; nothing is run with it`);
+  }
 }
 
 /**
@@ -112,7 +132,7 @@ export function createCodexHermeticHome(
 ): HermeticHome {
   const sourceAuth = join(sourceCodexHome, "auth.json");
   const linkLogin = !apiKeyAuth;
-  if (linkLogin) assertRealLoginFile(sourceAuth);
+  const checkedLogin = linkLogin ? assertRealLoginFile(sourceAuth) : null;
 
   const parent = prepareRunDirParent(sourceCodexHome, PARENT_DIR_NAME);
   // Recorded for the finalizer's revalidation (src/safe-remove.ts).
@@ -188,6 +208,8 @@ export function createCodexHermeticHome(
         loginLinks.symlink(sourceAuth, authLink);
         linkKind = "symlink";
       }
+      // On a mismatch the catch below removes the home, and the link with it.
+      assertLinkedLogin(linkKind, sourceAuth, authLink, checkedLogin as LoginIdentity);
     }
   } catch (error) {
     try { finalize(); }

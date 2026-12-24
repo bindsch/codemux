@@ -1,5 +1,5 @@
 import type { CodemuxResultBlock, RunRequest, RunResult } from "../types.js";
-import { appendDiagnostic, boundResultEnvelope, emptyUsage, envelopePastCaptureBound } from "./common.js";
+import { appendDiagnostic, boundResultEnvelope, emptyUsage, envelopePastCaptureBound, nativeRunId } from "./common.js";
 import { CODEX_TRUNCATED_LINE, boundedCodexEnvelope } from "./codex-bound.js";
 import { answerBlockFields, withTruncationNotice } from "../answer-complete.js";
 import { codexStreamAnswer, codexTranscript, parseCodexEventStream, type CodexEventStream } from "./codex-stream.js";
@@ -206,8 +206,9 @@ export function codexResult(
     // already nulls usage for a stream-level failure; this extends the
     // rule to every failed envelope.
     usage: verdict.failed ? emptyUsage() : stream.usage,
-    // Runs are not registered for resume. Experiment rollouts are private.
-    session_id: null,
+    // The thread id of `thread.started`. Runs are not registered for
+    // resume (ordinary runs are --ephemeral; experiment rollouts are private).
+    session_id: nativeRunId(stream.threadId),
     recording,
     failure_code: null,
     // Lane AN1: `result` carries every agent_message of the turn; the

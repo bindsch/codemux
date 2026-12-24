@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -218,9 +219,10 @@ describe("buildClaudeSessionCommand", () => {
       expect(mcpAt).toBeGreaterThan(argv.indexOf("--strict-mcp-config"));
       expect(mcpAt).toBeLessThan(argv.indexOf("--model"));
       expect(mcpAt).toBeLessThan(argv.indexOf("--permission-mode"));
+      // At read-only codemux's tool filter is in front of the binary.
       expect(
-        JSON.parse(argv[mcpAt + 1] ?? "").mcpServers.playwright.command
-      ).toBe(realpathSync(binaryPath));
+        ownServerEntry(JSON.parse(argv[mcpAt + 1] ?? "").mcpServers.playwright)
+      ).toMatchObject({ command: realpathSync(binaryPath), filtered: true });
     } finally {
       process.env.PATH = originalPath;
       rmSync(dir, { recursive: true, force: true });

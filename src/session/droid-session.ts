@@ -72,6 +72,8 @@
  *   session turns and runs cannot drift.
  */
 
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { sessionIdPattern } from "./id-pattern.js";
 import { featureFloor } from "../harness-contracts.js";
 import { parseDroidResultEnvelope } from "../result-envelope/droid.js";
@@ -108,8 +110,9 @@ export function droidSessionCapabilities(): SessionCapabilities {
     live_input: true,
     user_during_turn: false,
     steer: false,
-    interrupt: false,
-    permissions: false,
+    interrupt: true,
+    // At --auto low a turn runs on the JSON-RPC wire, where Droid asks (droid-ask-driver.ts).
+    permissions: true,
     deltas: false,
     file_changes: false,
     usage_stream: false,
@@ -139,6 +142,10 @@ export interface DroidSessionCommand {
    * start fresh (droid mints the id; the driver adopts it from the
    * first turn's completion event). */
   resumeSessionId?: string;
+  /** Resume by `--fork <id>` instead of `-s <id>`: Droid copies the
+   * session's transcript on disk under a new id and runs the turn there,
+   * without the fetch from Factory's service that `-s` makes. */
+  fork?: boolean;
   /** The turn's model in its RAW request spelling — the resolved
    * `--model` or the override's env model, exactly what the run path's
    * effort mapping judges. */
@@ -166,6 +173,10 @@ export interface DroidSessionCommand {
    * --only-tools carrier (src/adapters/droid.ts), so a resumed session
    * keeps the tool set the first turn promised. */
   tools?: ToolSelection;
+  /** The Playwright server of the session's private brand home
+   * (src/droid-mcp.ts): its tools join the selected set on every turn
+   * that asks for it. */
+  playwrightMcp?: boolean;
 }
 
 /**
@@ -206,8 +217,9 @@ export function buildDroidSessionCommand(command: DroidSessionCommand): string[]
   if (command.tools === "none") {
     argv.push("--only-tools", "ToolSearch");
   }
+  if (command.playwrightMcp === true) argv.push("--add-tools", "MCP:playwright");
   if (command.resumeSessionId !== undefined) {
-    argv.push("-s", command.resumeSessionId);
+    argv.push(command.fork === true ? "--fork" : "-s", command.resumeSessionId);
   }
   // Without --cwd a resumed droid restores the directory its session file
   // recorded (`lastCwd ?? cwd`); with it droid changes to the named one and
@@ -252,7 +264,7 @@ export interface DroidSessionTurnParse {
  */
 export function parseDroidSessionTurn(
   stdout: string,
-  context: { knownSessionId: string | null }
+  context: { knownSessionId: string | null; forked?: boolean }
 ): DroidSessionTurnParse {
   const parsed = parseDroidResultEnvelope(stdout);
   if (parsed === null) {
@@ -278,10 +290,45 @@ export function parseDroidSessionTurn(
     usage: parsed.usage,
     sessionId,
     noSessionId: sessionId === null,
+    // A forked turn runs under the copy's id: it must not name the source.
     wrongSession:
       sessionId !== null &&
       context.knownSessionId !== null &&
-      sessionId !== context.knownSessionId,
+      (context.forked === true ? sessionId === context.knownSessionId : sessionId !== context.knownSessionId),
     noWire: false,
   };
+}
+
+/** Whether a Droid brand home (`.factory`) or the environment holds a
+ * Factory login. `droid exec -s <id>` fetches the session from Factory's
+ * service before the turn and tolerates only a 404 answer (0.221.0, byte
+ * offset 173542789: `if(s.sessionId){try{_=await se.fetchSession(
+ * s.sessionId)}catch(f){if(!(kn(f)&&f.response.status===404))throw new
+ * i("Failed to fetch session",...)}}`), so without a login (401) no
+ * resumed turn runs. `--fork <id>` sets no `sessionId`, so that fetch is
+ * skipped, and the copy is made on disk (offset 164277055:
+ * `forkSession(t,r,s,c,y,b)` reads the source session file, writes
+ * `<new id>.jsonl` beside it, and returns the new id; offset 173544791:
+ * `let f=s.fork?await L().forkSession(s.fork,{kind:"wholeTranscript"},
+ * tD(s.fork),s.fork,"fork",{cwdOverride:s.cwd?process.cwd():void 0})
+ * :s.sessionId`, then `ensureSessionLoaded(f,...)`). Read 2026-12-11. */
+export function droidHasFactoryLogin(brandHome: string, environment: NodeJS.ProcessEnv = process.env): boolean {
+  if ((environment.FACTORY_API_KEY ?? "").trim() !== "") return true;
+  try { return lstatSync(join(brandHome, "auth.json")).size > 0; } catch { return false; }
+}
+
+/** The session id a stopped or finished turn's stream named: the closing
+ * completion event's, else the init event's (`{type:"system",
+ * subtype:"init",session_id}`, printed before the model is called). */
+export function droidStreamSessionId(stdout: string): string | null {
+  let named: string | null = null;
+  for (const line of stdout.split("\n")) {
+    if (!line.includes('"session_id"')) continue;
+    try {
+      const event = JSON.parse(line) as { type?: unknown; session_id?: unknown };
+      if ((event.type === "system" || event.type === "completion") && typeof event.session_id === "string" &&
+          DROID_SESSION_ID_PATTERN.test(event.session_id)) named = event.session_id;
+    } catch { /* not an event line */ }
+  }
+  return named;
 }

@@ -65,21 +65,23 @@ export const OPENHANDS_CONVERSATION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-
 /**
  * Capability flags for openhands sessions: live input yes (one caller
  * input, one headless process), resume yes through the conversation
- * ledger keyed by the harness-minted uuid. Everything else honestly
- * no — a turn is a one-shot process with no steer or interrupt channel
- * (the task file is read at start; nothing is listened to), headless
- * mode confirms nothing itself (NeverConfirm), the json event stream
+ * ledger keyed by the harness-minted uuid, and interrupt by stopping
+ * the turn's process (turn-driver.ts stopTurnChild). Everything else honestly
+ * no — a turn is a one-shot process with no steer channel
+ * (the task file is read at start; nothing is listened to), the json event stream
  * prints complete events with no delta contract, no file-change frames
  * exist, and usage never rides the wire (the run path's pinned null
- * block), so it cannot stream.
+ * block), so it cannot stream. Permissions yes: a turn at `--auto low`
+ * runs over `openhands acp`, whose always-ask mode asks the caller
+ * (openhands-acp.ts); headless mode confirms nothing itself (NeverConfirm).
  */
 export function openhandsSessionCapabilities(): SessionCapabilities {
   return {
     live_input: true,
     user_during_turn: false,
     steer: false,
-    interrupt: false,
-    permissions: false,
+    interrupt: true,
+    permissions: true,
     deltas: false,
     file_changes: false,
     usage_stream: false,
@@ -114,6 +116,10 @@ export interface OpenhandsSessionCommand {
   /** The private home for a hermetic session's env prefix; a plain
    * session passes none. */
   hermeticHome?: string;
+  /** A plain session's `--effort`: the private persistence directory of
+   * this turn and the operator's conversations directory, the run path's
+   * two assignments for its plain settings (src/adapters/openhands.ts). */
+  plainPersistence?: { dir: string; conversations: string };
   overrideWithEnv?: boolean;
 }
 
@@ -132,6 +138,8 @@ export function buildOpenhandsSessionCommand(
   const argv = [
     ...(command.hermeticHome !== undefined
       ? openhandsSessionEnvPrefix(command.hermeticHome)
+      : command.plainPersistence !== undefined
+        ? ["env", `OPENHANDS_PERSISTENCE_DIR=${command.plainPersistence.dir}`, `OPENHANDS_CONVERSATIONS_DIR=${command.plainPersistence.conversations}`]
       : []),
     "openhands",
     "--headless",
@@ -144,6 +152,24 @@ export function buildOpenhandsSessionCommand(
   }
   if (command.overrideWithEnv) argv.push("--override-with-envs");
   return argv;
+}
+
+/** The per-turn command of an asking turn (acp-ask-mode.ts): the ACP
+ * server in its default always-ask mode, under the same home assignments
+ * and the same `--override-with-envs` rule as a headless turn. The prompt
+ * and the conversation id travel inside the ACP connection. The banner
+ * is turned off: the server's stdout carries the protocol. */
+export function buildOpenhandsAcpCommand(command: Pick<OpenhandsSessionCommand, "hermeticHome" | "plainPersistence" | "overrideWithEnv">): string[] {
+  const assignments = command.hermeticHome !== undefined ? openhandsSessionEnvPrefix(command.hermeticHome).slice(1)
+    : command.plainPersistence !== undefined
+      ? [`OPENHANDS_PERSISTENCE_DIR=${command.plainPersistence.dir}`, `OPENHANDS_CONVERSATIONS_DIR=${command.plainPersistence.conversations}`] : [];
+  return ["env", ...assignments, "OPENHANDS_SUPPRESS_BANNER=1", "openhands", "acp", ...(command.overrideWithEnv ? ["--override-with-envs"] : [])];
+}
+
+/** Whether a turn's command is the ACP server. */
+export function openhandsCommandAsks(argv: readonly string[]): boolean {
+  const at = argv.indexOf("openhands");
+  return at >= 0 && argv[at + 1] === "acp";
 }
 
 /** What one turn's whole stdout resolves to: the run envelope's parse

@@ -1,3 +1,5 @@
+import type { OpenhandsPlainPersistence } from "./openhands-plain-settings.js";
+import type { QwenStrictHome } from "./qwen-strict-home.js";
 import type { HermeticHome } from "./hermetic-home.js";
 import type { StdoutSink } from "./process-runner.js";
 import type { ExecutableCheck } from "./executable-security.js";
@@ -7,10 +9,13 @@ import type { ExperimentKimiRun } from "./experiment-kimi-run.js";
 import type { OpencodeExperimentRun } from "./opencode-experiment-run.js";
 import type { GeminiExperimentRun } from "./gemini-experiment-run.js";
 import type { AgyExperimentRun } from "./agy-experiment-run.js";
+import type { AgySpendMonitor } from "./adapters/agy-spend-monitor.js";
+import type { CursorSpendMonitor } from "./adapters/cursor-spend.js";
 import type { PiExperimentRun } from "./pi-experiment-run.js";
-import type { GooseExperimentRun } from "./goose-experiment-run.js";
+import type { ChatExperimentRun } from "./experiment-chat-run.js";
 import type { QwenExperimentRun } from "./qwen-experiment-run.js";
 import type { ClineExperimentRun } from "./cline-experiment-run.js";
+import type { AiderExperimentRun } from "./aider-experiment-run.js";
 import type { ClaudeProjectConfigDir } from "./claude-project-config.js";
 import type { CodexProviderHome } from "./codex-provider.js";
 import type { AiderHistoryFile } from "./aider-history.js";
@@ -19,6 +24,9 @@ import type { OpencodeHermeticHome } from "./opencode-hermetic.js";
 import type { OpencodeProviderConfig } from "./opencode-provider.js";
 import type { DroidProviderSettings } from "./droid-provider.js";
 import type { DroidHermeticHome } from "./droid-hermetic.js";
+import type { CursorMcpConfig } from "./cursor-mcp.js";
+import type { CursorHermeticHome } from "./cursor-hermetic.js";
+import type { CursorExperimentRun } from "./cursor-experiment-run.js";
 import type { QwenEffortSettings } from "./qwen-effort.js";
 import type { KimiNoToolsFile } from "./kimi-no-tools.js";
 import type { KimiHermeticHome } from "./kimi-hermetic.js";
@@ -46,6 +54,10 @@ import type { PlaywrightSocketDir } from "./playwright-sandbox.js";
  * state.
  */
 export interface RunContext {
+  /** `--events-out`: this run's recorder, from the spawn until the launch's last envelope step (src/launch/events-out.ts). */
+  eventsRecorder?: import("./events-out.js").EventsRecorder;
+  /** Removes the run's known secrets from its `--result-json` envelope (launch/events-out.ts). */
+  envelopeRedactor?: import("./secret-redaction.js").SecretRedactor;
   sandboxLoginStoreDenied?: boolean;
   /** Paths only: builders and cleanup must perform no artifact I/O. */
   printOnly?: boolean;
@@ -54,6 +66,12 @@ export interface RunContext {
   /** Agy private HOME for every sandboxed run; mode also selects native stream handling. */
   // printOnly names a home without creating any state.
   agyProbe?: { mode: string; home?: string; operatorHome?: string; diagnostic?: boolean; printOnly?: boolean };
+  /** Agy on its own login with --max-budget-usd: the run's stdout sink, which keeps the limit. */
+  agySpend?: AgySpendMonitor;
+  /** Cursor: the spend monitor of a run with --max-budget-usd (src/adapters/cursor-spend.ts). */
+  cursorSpend?: CursorSpendMonitor;
+  /** Kimi on its own login with --max-budget-usd: the watch over Kimi's records (src/adapters/kimi-spend.ts). */
+  kimiSpend?: import("./adapters/kimi-spend.js").KimiSpendWatch;
   experimentBridge?: ExperimentBridge;
   experimentCodex?: ExperimentCodexRun;
   experimentKimi?: ExperimentKimiRun;
@@ -62,12 +80,14 @@ export interface RunContext {
   /** Agy: this run's planted-config experiment host (src/agy-experiment-run.ts). */
   experimentAgy?: AgyExperimentRun;
   experimentPi?: PiExperimentRun;
-  /** Goose: this run's planted-config experiment host (src/goose-experiment-run.ts). */
-  experimentGoose?: GooseExperimentRun;
+  /** Droid, OpenHands and Goose: the provider-capture experiment host (src/experiment-chat-run.ts). */
+  experimentChat?: ChatExperimentRun;
   /** Qwen: this run's planted-config experiment host (src/qwen-experiment-run.ts). */
   experimentQwen?: QwenExperimentRun;
   /** Cline: the owned native plugin and final provider-request capture. */
   experimentCline?: ClineExperimentRun;
+  /** Aider: the tool loop that runs the experiment's calls (src/aider-experiment-run.ts). */
+  experimentAider?: AiderExperimentRun;
   /** Per-run experiment recording, independent of the harness transport. */
   experimentRecording?: string;
   /**
@@ -140,6 +160,8 @@ export interface RunContext {
    * override is configured. Rides hermetic and plain runs alike.
    */
   opencodeProviderConfig?: OpencodeProviderConfig;
+  /** The env(1) assignments of a strict launch's own cache and state (src/opencode-strict-runtime.ts). */
+  opencodeStrictRuntime?: readonly string[];
   /** OpenCode: the model this run launches with — the request's, else the
    * override's CODEMUX_OPENCODE_PROVIDER_MODEL (the adapter's own
    * selection). The --result-json envelope reports this, so an override
@@ -150,20 +172,39 @@ export interface RunContext {
   droidProviderSettings?: DroidProviderSettings;
   /** Droid: private HOME and brand home for a hermetic run. */
   droidHermeticHome?: DroidHermeticHome;
+  /** Cursor: this run's MCP server file, when the run asks for the Playwright server (src/cursor-mcp.ts). */
+  cursorMcpConfig?: CursorMcpConfig;
+  /** Cursor: private HOME for a hermetic run (src/cursor-hermetic.ts). */
+  cursorHermeticHome?: CursorHermeticHome;
+  /** Cursor: the experiment run, whose server file lives in the private HOME (src/cursor-experiment-run.ts). */
+  experimentCursor?: CursorExperimentRun;
   /** Qwen: this run's system settings file, when the run asks for an effort tier. */
   qwenEffortSettings?: QwenEffortSettings;
+  /** The private Qwen home of a strict sandbox launch (src/qwen-strict-home.ts). */
+  qwenStrictHome?: QwenStrictHome;
+  /** A goose session turn under --permission-policy deny: the turn runs in
+   * Goose's chat mode, where no tool is executed, whatever the autonomy. */
+  gooseChatOnly?: boolean;
   /** Kimi: this run's generated `tools: []` agent file, when the run asks for `--tools none`. */
   kimiNoToolsFile?: KimiNoToolsFile;
   /** Kimi: private HOME and brand home for a hermetic run. */
   kimiHermeticHome?: KimiHermeticHome;
   /** Gemini: private GEMINI_CLI_HOME for a hermetic or --tools none run. */
   geminiHermeticHome?: GeminiHermeticHome;
+  /** The run starts from `geminiHermeticHome` because the sandbox is strict. */
+  geminiStrictHome?: boolean;
+  /** The private home selects API-key authentication for the run's own login (src/own-route-gemini.ts). */
+  geminiKeyHome?: boolean;
   /** Copilot: private COPILOT_HOME (the config directory) for a hermetic run. */
   copilotHermeticHome?: CopilotHermeticHome;
   /** Goose: private XDG root for a hermetic run. */
   gooseHermeticHome?: GooseHermeticHome;
+  /** What a run on Goose's own configuration carries (src/own-route-goose.ts). */
+  gooseOwnProvider?: import("./own-route-goose.js").GooseOwnProvider;
   /** OpenHands: private HOME for a hermetic run. */
   openhandsHermeticHome?: OpenhandsHermeticHome;
+  /** OpenHands: a plain run's private persistence directory (--tools none, --effort). */
+  openhandsPlainPersistence?: OpenhandsPlainPersistence;
   /** OpenHands: this run's task file carrying the prompt (`--file`). */
   openhandsTaskFile?: OpenhandsTaskFile;
   /** Kimi: the session wire log read before the private home is finalized. */

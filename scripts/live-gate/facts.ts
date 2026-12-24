@@ -7,6 +7,7 @@
 import type { AgentId } from "../../src/types.js";
 import { EXPERIMENT_MCP_HARNESSES } from "../../src/experiment-mcp.js";
 import { SERVED_MODEL_EVIDENCE_HARNESSES } from "../../src/result-envelope/index.js";
+import { METER_SERVED_AGENTS } from "../../src/provider-meter/route.js";
 import { SESSION_AGENTS } from "../../src/session/cli-agents.js";
 import { HERMETIC_CHECK_CHANNELS, type HermeticCheckChannel } from "../../src/hermetic-check-channels.js";
 import type { ParityFeature } from "../../src/parity/features.js";
@@ -34,6 +35,10 @@ export interface HarnessFacts {
   experimentPrefixes: readonly string[];
   providerOverride: boolean;
   servedModelEvidence: boolean;
+  /** On an override run codemux's provider meter names the served model
+   * for this harness (src/provider-meter/route.ts). Absent on a listing
+   * from a build without the meter. */
+  meterServedModel?: boolean;
   /** The adapter declares `--tools none` (supportsToolSelection): probe E
    * runs wherever this is true, plain except where the hermetic form above
    * is required. */
@@ -75,6 +80,7 @@ export interface CandidateExperimentFacts {
   experiment: boolean;
   experimentPrefix: string | null;
   servedModelEvidence: boolean;
+  meterServedModel?: boolean;
 }
 
 export function harnessFacts(
@@ -111,6 +117,7 @@ export function harnessFacts(
       : candidate.experimentPrefix === null ? [] : [candidate.experimentPrefix],
     providerOverride: capabilities.supportsProviderOverride === true,
     servedModelEvidence: candidate?.servedModelEvidence ?? SERVED_MODEL_EVIDENCE.has(id),
+    meterServedModel: candidate === undefined ? METER_SERVED_AGENTS.has(id) : candidate.meterServedModel === true,
     // A candidate declares its own spend-limit fact; an older listing
     // without the field answers false, the same default an absent
     // capability means everywhere else.

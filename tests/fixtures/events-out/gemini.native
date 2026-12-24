@@ -1,0 +1,6 @@
+{"type":"init","timestamp":"2026-12-24T10:52:43.719Z","session_id":"4d9865a4-0435-48e9-896b-9885de583814","model":"gemini-3-pro"}
+{"type":"message","timestamp":"2026-12-24T10:52:43.720Z","role":"user","content":"Create a file alpha.txt containing the word alpha, then say DONE."}
+{"type":"tool_use","timestamp":"2026-12-24T10:52:46.346Z","tool_name":"write_file","tool_id":"write_file__write_file_1798109566296_0","parameters":{"file_path":"alpha.txt","content":"alpha"}}
+{"type":"tool_result","timestamp":"2026-12-24T10:52:46.426Z","tool_id":"write_file__write_file_1798109566296_0","status":"success"}
+{"type":"message","timestamp":"2026-12-24T10:52:48.944Z","role":"assistant","content":"DO","delta":true}
+{"type":"result","timestamp":"2026-12-24T10:52:49.450Z","status":"success","stats":{"total_tokens":16,"input_tokens":10,"output_tokens":6,"cached":0,"input":10,"duration_ms":5732,"tool_calls":1,"models":{"stand-in":{"total_tokens":16,"input_tokens":10,"output_tokens":6,"cached":0,"input":10}}}}

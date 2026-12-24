@@ -1,6 +1,7 @@
-import { homedir } from "node:os";
+import { cwdProjectSettingsRequest, validateCwdProjectSettings } from "../cwd-project-settings.js";
+import { piAgentDir } from "../harness-state-roots.js";
 import { previewHome, previewFinalize } from "../run-preview.js";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { BaseAdapter, type RunContext } from "./base.js";
 import { boundResultEnvelope, emptyUsage } from "../result-envelope/common.js";
 import type { LaunchIntent } from "../types.js";
@@ -35,6 +36,7 @@ import { piNativeSessionDir, preparePiTuiProviderEnvironment } from "../pi-launc
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { PiExperimentRun, PI_EXPERIMENT_TOKEN_ENV } from "../pi-experiment-run.js";
 import { preparePiBudget, piBudgetResult, type PiBudgetRunContext } from "../pi-budget.js";
+import { finalizeAll } from "../run-finalizers.js";
 
 export class PiAdapter extends BaseAdapter {
   readonly id: AgentId = "pi";
@@ -112,25 +114,11 @@ export class PiAdapter extends BaseAdapter {
    * whitespace-only is not absolute and refuses at the same boundary as
    * a relative one.
    */
+  /** Pi's agent directory for a launch with these `--pass-env` names (a TUI launch, a session). */
+  launchAgentDir(passthroughEnv: readonly string[]): string { return piAgentDir(this.homeDirectory, this.environment, [...passthroughEnv]); }
   private realAgentDir(request: RunRequest): string {
-    if (this.homeDirectory !== undefined && !isAbsolute(this.homeDirectory)) {
-      throw new Error("Pi home directory must be an absolute path");
-    }
-    const home = this.homeDirectory ?? this.environment.HOME;
-    const base = home && isAbsolute(home) ? home : homedir();
-    const passedThrough =
-      request.passthroughEnv?.includes(PI_AGENT_DIR_ENV) ?? false;
-    const configured = this.environment[PI_AGENT_DIR_ENV];
-    if (passedThrough && configured) {
-      if (!isAbsolute(configured)) {
-        // A caller mistake at the flag boundary, the sibling rule of
-        // codex's CODEX_HOME and claude's CLAUDE_CONFIG_DIR: exit 64 at
-        // validation, before the quota gate or any "Running with" line.
-        throw new UsageRefusalError(`passed-through ${PI_AGENT_DIR_ENV} must be an absolute path`);
-      }
-      return configured;
-    }
-    return join(base, ".pi", "agent");
+    // One resolver for the run path and the session's state root.
+    return piAgentDir(this.homeDirectory, this.environment, request.passthroughEnv ?? []);
   }
 
   /** Refuses a passed-through PI_CODING_AGENT_DIR that pi would resolve
@@ -222,11 +210,8 @@ export class PiAdapter extends BaseAdapter {
   }
 
   override cleanupRunSync(context?: PiBudgetRunContext): void {
-    try {
-      try { context?.piBudget?.directory.finalize(); }
-      finally { context?.experimentPi?.closeSync(); context?.piMcpExtension?.directory.finalize(); }
-    }
-    finally { context?.piProviderAgentDir?.finalize(); }
+    finalizeAll(context, [() => context?.piBudget?.directory.finalize(), () => context?.experimentPi?.closeSync(),
+      () => context?.piMcpExtension?.directory.finalize(), () => context?.piProviderAgentDir?.finalize()]);
   }
 
   override cleanupRun(context?: PiBudgetRunContext): void | Promise<void> {
@@ -320,7 +305,10 @@ export class PiAdapter extends BaseAdapter {
     // shell networking or extension tools. Pi 0.85.1 has no built-in web
     // tools (dist/core/tools/index.js allToolNames, read 2026-11-09), so
     // web:false needs no flag and must preserve ordinary tool selection.
-    const cmd = ["pi", "--print", "--no-session", "--no-approve"];
+    // --experiment-project-settings trusts the project for this run
+    // ("--approve": load project-local files, 0.85.1 --help), so the
+    // working directory's .pi settings and context files load.
+    const cmd = ["pi", "--print", "--no-session", request.experimentProjectSettings ? "--approve" : "--no-approve"];
     if (request.maxBudgetUsd !== undefined) {
       if (!context?.piBudget) throw new Error("Pi budget extension was not prepared");
       cmd.push("--extension", context.piBudget.path);
@@ -351,7 +339,7 @@ export class PiAdapter extends BaseAdapter {
       cmd.push("--model", request.model);
     }
 
-    if (request.hermetic) {
+    if (request.hermetic && !request.experimentProjectSettings) {
       // "Disable AGENTS.md and CLAUDE.md discovery and loading" (0.85.1
       // --help): loadProjectContextFiles walks the cwd AND every ancestor
       // with no trust gate of its own, so hermetic needs the flag — the
@@ -409,6 +397,7 @@ export class PiAdapter extends BaseAdapter {
     // --hermetic points PI_CODING_AGENT_DIR at a private agent directory
     // of its own, so a caller-provided second value for the same variable
     // is a contradiction, refused before the quota gate or any spawn.
+    if (request.experimentProjectSettings) validateCwdProjectSettings(cwdProjectSettingsRequest(request));
     if (request.hermetic && request.passthroughEnv?.includes(PI_AGENT_DIR_ENV)) {
       throw new UsageRefusalError(
         `pi --hermetic cannot combine with a passed-through ${PI_AGENT_DIR_ENV}: --hermetic already points it at a private agent directory`

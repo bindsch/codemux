@@ -31,11 +31,16 @@ export interface CopilotRpcSessionConfig extends Record<string, unknown> {
  * permissions.handlePendingPermissionRequest define these method names
  * and shapes (read 2026-11-09). It never starts a process or sends a model
  * request until its caller explicitly invokes open/send. */
+/** The text a rejection carries to the model. Without one Copilot ends
+ * the turn at the rejected call with an empty answer (seen live, 1.0.85). */
+export const COPILOT_DENIAL_FEEDBACK = "The request was denied. Continue without this tool call.";
+
 export class CopilotRpcControl {
   private readonly framer = new CopilotRpcFramer();
   private readonly pending = new Map<number, CopilotRpcPending>();
   private nextId = 1;
   private stopped: Error | null = null;
+  private detached = false;
 
   constructor(private readonly options: {
     sessionId: string;
@@ -43,6 +48,10 @@ export class CopilotRpcControl {
     onEvent(event: Record<string, unknown>): void;
     onFailure(error: Error): void;
     denyPermissions: boolean;
+    /** Answers one `permission.requested` event the CLI did not settle by
+     * a hook. With it the session asks codemux for every permission its
+     * own grants leave open; a throw or a rejection is a deny. */
+    onPermission?: (data: Record<string, unknown>, event: Record<string, unknown>) => Promise<"allow" | "deny"> | "allow" | "deny";
     timeoutMs?: number;
     clientMethods?: Readonly<Record<string, (params: Record<string, unknown>) => unknown | Promise<unknown>>>;
   }) {
@@ -54,7 +63,7 @@ export class CopilotRpcControl {
 
   async open(resume: boolean, config: CopilotRpcSessionConfig): Promise<void> {
     const response = copilotRpcRecord(await this.request(resume ? "session.resume" : "session.create", {
-      ...config, requestPermission: this.options.denyPermissions, streaming: false,
+      ...config, requestPermission: this.options.denyPermissions || this.options.onPermission !== undefined, streaming: true,
       sessionId: this.options.sessionId,
     }));
     if (response.sessionId !== this.options.sessionId) {
@@ -90,7 +99,13 @@ export class CopilotRpcControl {
       approveAllToolPermissionRequests: grant && (autonomy === "medium" || autonomy === "high"),
       approveAllReadPermissionRequests: grant && (autonomy === "low" || autonomy === "high"),
       paths: { unrestricted: grant && autonomy === "high", additionalDirectories: [], includeTempDirectory: !this.options.denyPermissions },
-      urls: { unrestricted: grant && autonomy === "high", initialAllowed: [] },
+      // A web fetch asks for a URL permission. A run has nobody to ask, so the
+      // request ended in "Permission denied and could not request permission
+      // from user" at read-only and low (live against a stand-in provider,
+      // 2026-12-24). Fetching reads, so a launch without a permission channel
+      // grants URLs at every level; file changes and shell commands keep their
+      // own approvals. A session with a channel still asks its caller below high.
+      urls: { unrestricted: grant && (autonomy === "high" || this.options.onPermission === undefined), initialAllowed: [] },
     }));
     if (response.success !== true) throw new Error("Copilot RPC could not apply autonomy");
     if (autonomy === "read-only") {
@@ -102,6 +117,7 @@ export class CopilotRpcControl {
   async detach(): Promise<void> {
     const result = copilotRpcRecord(await this.request("session.detach", { sessionId: this.options.sessionId }));
     if (result.success !== true) throw new Error("Copilot RPC could not persist and detach the session");
+    this.detached = true;
   }
 
   async usage(): Promise<ResultUsageBlock> {
@@ -119,10 +135,15 @@ export class CopilotRpcControl {
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
   }
 
+  /** The server closed its stdout. After a confirmed detach that is the
+   * end of the turn. Before it no later event can finish the turn, and a
+   * turn with no request pending would wait on a server that stays alive
+   * (review 17, edges 5): the owner is told. */
   end(): void {
     try { this.framer.end(); }
     catch (error) { this.fail(error as Error); return; }
-    this.close(new Error("Copilot RPC transport closed"));
+    if (this.detached) this.close(new Error("Copilot RPC transport closed"));
+    else this.fail(new Error("Copilot RPC closed its output before the session was detached"));
   }
 
   close(error = new Error("Copilot RPC transport closed")): void {
@@ -178,13 +199,21 @@ export class CopilotRpcControl {
       if (params.sessionId !== this.options.sessionId) throw new Error("Copilot RPC event names a different session");
       const event = copilotRpcRecord(params.event);
       if (typeof event.type !== "string") throw new Error("Copilot RPC event has no type");
-      if (event.type === "permission.requested" && this.options.denyPermissions) {
+      if (event.type === "permission.requested" && (this.options.denyPermissions || this.options.onPermission !== undefined)) {
         const data = copilotRpcRecord(event.data);
         if (data.resolvedByHook !== true) {
-          if (typeof data.requestId !== "string" || data.requestId === "") throw new Error("Copilot permission event has no request id");
-          void this.request("session.permissions.handlePendingPermissionRequest", {
-            sessionId: this.options.sessionId, requestId: data.requestId, result: { kind: "reject" },
-          }).catch((error: Error) => this.fail(error));
+          const requestId = data.requestId;
+          if (typeof requestId !== "string" || requestId === "") throw new Error("Copilot permission event has no request id");
+          const ask = this.options.onPermission;
+          const answer = (choice: "allow" | "deny"): Promise<unknown> => this.request("session.permissions.handlePendingPermissionRequest", {
+            sessionId: this.options.sessionId, requestId, result: choice === "allow" ? { kind: "approve-once" } : { kind: "reject", feedback: COPILOT_DENIAL_FEEDBACK },
+          });
+          // Without a caller to ask, the rejection goes out before the next event is read.
+          if (ask === undefined) void answer("deny").catch((error: Error) => this.fail(error));
+          else {
+            void new Promise<"allow" | "deny">((resolve) => resolve(ask(data, event))).catch(() => "deny" as const)
+              .then((choice) => (this.stopped !== null ? undefined : answer(choice))).catch((error: Error) => this.fail(error));
+          }
         }
       }
       this.options.onEvent(event);

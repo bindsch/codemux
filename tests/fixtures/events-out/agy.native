@@ -1,0 +1,3 @@
+{"event":"init","conversation_id":"c9a27757-d514-4c44-9d8b-3ff0c774a542","init":{"cwd":"/work/project","tools":["ask_custom_permission","ask_permission"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"c9a27757-d514-4c44-9d8b-3ff0c774a542","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"result","result":{"conversation_id":"c9a27757-d514-4c44-9d8b-3ff0c774a542","status":"ERROR","response":"","error":"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 61h34m1s.","duration_seconds":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}

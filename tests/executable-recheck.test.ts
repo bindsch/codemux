@@ -296,7 +296,7 @@ describe("executable re-stat before spawn", () => {
       const proc = await spawnSessionChild(
         ["wrapped"],
         { PATH: bin },
-        { cwd: dirA, sandboxed: false, autonomy: "high", graceMs: 50 },
+        { cwd: dirA, agentId: "codex", sandboxed: false, autonomy: "high", graceMs: 50 },
         { onLine: () => {}, onFatal: () => {} }
       );
       expect(recheck).toHaveBeenCalledTimes(1);

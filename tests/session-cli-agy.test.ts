@@ -27,23 +27,6 @@ describe("CLI - agy sessions", () => {
     }
   });
 
-  test("--turn-timeout is refused: agy sessions cannot interrupt a turn", async () => {
-    const fake = fakeAgyEnv();
-    try {
-      const { stderr, exitCode } = await runCli(
-        [
-          "session", "-a", "agy", "--no-sandbox", "--auto", "high",
-          "--turn-timeout", "30",
-        ],
-        fake.env
-      );
-      expect(exitCode).toBe(64);
-      expect(stderr).toContain("--turn-timeout requires an agent whose sessions support interrupt");
-    } finally {
-      fake.cleanup();
-    }
-  });
-
   test("a --resume id that is not an agy conversation id refuses with 64", async () => {
     const fake = fakeAgyEnv();
     try {
@@ -149,8 +132,8 @@ describe("CLI - agy sessions", () => {
       const started = await waitFor("session_started", (event) => event.type === "session_started");
       expect(started.agent).toBe("agy");
       expect(started.session_id).toBe("conv-fake-1");
-      expect(started.capabilities.user_during_turn).toBe(false);
-      expect(started.capabilities.interrupt).toBe(false);
+      expect(started.capabilities.user_during_turn).toBe("queue");
+      expect(started.capabilities.interrupt).toBe(true);
       expect(started.capabilities.resume).toBe(true);
 
       const echo = await waitFor("user_message", (event) => event.type === "user_message");

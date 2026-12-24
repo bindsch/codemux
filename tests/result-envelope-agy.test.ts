@@ -16,15 +16,14 @@ import {
 describe("parseAgyResultEnvelope", () => {
   test("maps the documented envelope's usage into the normalized block", () => {
     const parsed = parseAgyResultEnvelope(`${AGY_SUCCESS_ENVELOPE}\n`)!;
-    // agy's input_tokens INCLUDES the cache reads and total_tokens is
-    // input + output, so the normalized uncached input is their difference
-    // and the three fields sum to the reported total: 2302 + 8113 + 657
-    // = 11072.
+    // agy's input_tokens LEAVES OUT the cache reads and its total_tokens
+    // is input + output. The normalized input is the reported one and the
+    // normalized total adds the cache reads: 10415 + 8113 + 657 = 19185.
     expect(parsed.usage).toEqual({
-      input_tokens: 2302,
+      input_tokens: 10415,
       output_tokens: 657,
       cached_input_tokens: 8113,
-      total_tokens: 11072,
+      total_tokens: 19185,
       cost_usd: null,
     });
     expect(parsed.status).toBe("SUCCESS");
@@ -34,14 +33,15 @@ describe("parseAgyResultEnvelope", () => {
   });
 
   test("the structured-output example parses, extra fields and all", () => {
-    // thinking_tokens sits outside agy's total (2410 + 8112 + 354 = 10876),
-    // so it has no normalized counterpart and changes nothing.
+    // thinking_tokens sits outside agy's total (10522 + 354 = 10876), so
+    // it has no normalized counterpart and changes nothing. The normalized
+    // total is 10522 + 8112 + 354 = 18988.
     const parsed = parseAgyResultEnvelope(AGY_STRUCTURED_ENVELOPE)!;
     expect(parsed.usage).toEqual({
-      input_tokens: 2410,
+      input_tokens: 10522,
       output_tokens: 354,
       cached_input_tokens: 8112,
-      total_tokens: 10876,
+      total_tokens: 18988,
       cost_usd: null,
     });
     expect(parsed.isError).toBe(false);
@@ -70,13 +70,13 @@ describe("parseAgyResultEnvelope", () => {
     expect(parsed.usage).toEqual(emptyUsage());
   });
 
-  test("a one-sided report stays null, never computed from a guess", () => {
-    // The uncached input needs both the raw input and the cache-read count;
-    // either one alone reports nothing, like the other totals.
+  test("a one-sided report keeps the reported count and no total", () => {
+    // Each count is published as reported. The total needs all three, so
+    // a report with one count has none.
     const inputOnly = parseAgyResultEnvelope(
       JSON.stringify({ status: "SUCCESS", response: "OK", usage: { input_tokens: 100 } })
     )!;
-    expect(inputOnly.usage).toEqual(emptyUsage());
+    expect(inputOnly.usage).toEqual({ ...emptyUsage(), input_tokens: 100 });
     const outputOnly = parseAgyResultEnvelope(
       JSON.stringify({ status: "SUCCESS", response: "OK", usage: { output_tokens: 5 } })
     )!;
@@ -113,13 +113,28 @@ describe("parseAgyResultEnvelope", () => {
     });
   });
 
-  test("cached reads over the reported input are an inconsistent snapshot, not a clamp (round 104)", () => {
-    // Rounds 17/19 computed the uncached input as input - cacheRead and
-    // clamped a negative difference to 0. A snapshot where cached > input
-    // is not a zero-uncached-input turn but a harness reporting
-    // inconsistent counts, and the clamp published components that do not
-    // sum to the published total. The two derived fields go null
-    // (unknown); the reported cached and output counts stay as knowledge.
+  test("the reported input is the uncached input: cache reads are never subtracted (review 17)", () => {
+    // The frame of a live run on 2026-12-12 (agy 1.5.29, own login, two
+    // model requests). agy's record of the requests holds 10029 and 2163
+    // input tokens, the second beside 7980 cache reads, so the reported
+    // 12192 is the sum of counts that leave the cache reads out. The old
+    // rule published 12192 - 7980 = 4212 input tokens.
+    const live = parseAgyResultEnvelope(
+      JSON.stringify({
+        status: "SUCCESS",
+        response: "OK",
+        usage: { input_tokens: 12192, output_tokens: 89, thinking_tokens: 30, cache_read_tokens: 7980, total_tokens: 12281 },
+      })
+    )!;
+    expect(live.usage).toEqual({
+      input_tokens: 12192,
+      output_tokens: 89,
+      cached_input_tokens: 7980,
+      total_tokens: 20261,
+      cost_usd: null,
+    });
+    // Cache reads above the input are an ordinary report (one request that
+    // read most of its prompt from the cache), not an inconsistent one.
     const parsed = parseAgyResultEnvelope(
       JSON.stringify({
         status: "SUCCESS",
@@ -128,13 +143,12 @@ describe("parseAgyResultEnvelope", () => {
       })
     )!;
     expect(parsed.usage).toEqual({
-      input_tokens: null,
+      input_tokens: 100,
       output_tokens: 5,
       cached_input_tokens: 120,
-      total_tokens: null,
+      total_tokens: 225,
       cost_usd: null,
     });
-    // A consistent snapshot at the same seam still normalizes fully.
     const consistent = parseAgyResultEnvelope(
       JSON.stringify({
         status: "SUCCESS",
@@ -143,10 +157,10 @@ describe("parseAgyResultEnvelope", () => {
       })
     )!;
     expect(consistent.usage).toEqual({
-      input_tokens: 20,
+      input_tokens: 120,
       output_tokens: 5,
       cached_input_tokens: 100,
-      total_tokens: 125,
+      total_tokens: 225,
       cost_usd: null,
     });
   });
@@ -206,14 +220,14 @@ describe("agyResult", () => {
       // The envelope names no model, so the block reports the selection.
       model: null,
       usage: {
-        input_tokens: 2302,
+        input_tokens: 10415,
         output_tokens: 657,
         cached_input_tokens: 8113,
-        total_tokens: 11072,
+        total_tokens: 19185,
         cost_usd: null,
       },
-      // conversation_id is agy's own; no codemux run can resume it.
-      session_id: null,
+      // agy's own conversation_id; it names the run, and no codemux run resumes it.
+      session_id: "055a398f-db14-4c5f-abbb-1bf03f8120a7",
       recording: null,
       served_model: null,
       model_alias: null,
@@ -289,7 +303,7 @@ describe("agyResult", () => {
       request
     );
     expect(JSON.parse(out.stdout).status).toBe("SUCCESS");
-    expect(JSON.parse(out.stdout).codemux.session_id).toBeNull();
+    expect(JSON.parse(out.stdout).codemux.session_id).toBe("055a398f-db14-4c5f-abbb-1bf03f8120a7");
     expect(out.exitCode).toBe(2);
     expect(out.success).toBe(false);
   });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { filteredServerCommand } from "../src/playwright-code-filter.js";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
@@ -82,7 +83,7 @@ describe("OpenCode native run and TUI parity", () => {
 
   test("Playwright reaches native local MCP config with this build's executable check", () => {
     const { adapter, cwd, binary } = fixture();
-    const request: RunRequest = { agent: "opencode", prompt: "p", cwd, sandboxed: true, enablePlaywrightMcp: true };
+    const request: RunRequest = { agent: "opencode", prompt: "p", cwd, sandboxed: true, enablePlaywrightMcp: true, autonomy: "high" };
     adapter.validateRunRequest(request);
     const context: RunContext = {};
     const command = adapter.buildRunCommand(request, context);
@@ -112,7 +113,8 @@ describe("OpenCode native run and TUI parity", () => {
     const command = adapter.buildTuiCommand(undefined, "read-only", undefined, true, true, cwd, checks);
     const config = configOf(command);
     expect(valueOf(command, "--model")).toBe("codemux/model-a");
-    expect(config.mcp.playwright.command).toEqual([binary]);
+    // At read-only codemux's tool filter is in front of the binary.
+    expect(filteredServerCommand(config.mcp.playwright.command)).toEqual([binary]);
     expect(config.provider.codemux.models["model-a"].limit).toEqual({ context: 32000, output: 4000 });
     expect(config.provider.codemux.options.apiKey).toBe("{env:CODEMUX_OPENCODE_PROVIDER_API_KEY}");
     expect(command.join(" ")).not.toContain("synthetic-secret");
@@ -121,12 +123,12 @@ describe("OpenCode native run and TUI parity", () => {
     expect(TUI_DECLARATIONS.opencode["tui.provider-override"].state).toBe("supported");
   });
 
-  test("TUI provider validation enforces model and paired token caps", () => {
+  test("TUI provider validation enforces the model and accepts one cap alone", () => {
     const { home, cwd, env } = fixture(true);
     const missing = new OpencodeAdapter({ ...env, CODEMUX_OPENCODE_PROVIDER_MODEL: undefined }, home);
     expect(() => missing.validateTuiRequest(undefined, cwd)).toThrow("needs a model");
-    const half = new OpencodeAdapter({ ...env, CODEMUX_OPENCODE_PROVIDER_MAX_OUTPUT_TOKENS: undefined }, home);
-    expect(() => half.getTuiEnv()).toThrow("one-sided token cap");
+    const half = new OpencodeAdapter({ ...env, CODEMUX_OPENCODE_PROVIDER_MAX_OUTPUT_TOKENS: undefined, CODEMUX_OPENCODE_PROVIDER_MAX_CONTEXT_TOKENS: "64000" }, home);
+    expect(() => half.getTuiEnv()).not.toThrow(); // one cap alone is accepted (opencode-provider.ts)
     expect(() => half.buildTuiCommand("{env:MODEL}", "high", undefined, true, true, cwd)).toThrow("must not contain");
     expect(new OpencodeAdapter({ HOME: home, PATH: "" }, home).getTuiEnv()).toEqual({});
   });
@@ -144,7 +146,7 @@ describe("OpenCode native run and TUI parity", () => {
     expect(() => adapter.getTuiEnv()).toThrow("remote configuration");
   });
 
-  test("native budget absence refuses before launch and model metadata is not served evidence", () => {
+  test("an unmetered request refuses the spend limit and model metadata is not served evidence", () => {
     const { adapter, cwd } = fixture();
     expect(() => adapter.validateRunRequest({ agent: "opencode", prompt: "p", cwd, maxBudgetUsd: 1 }))
       .toThrow("opencode has no spend limit flag; --max-budget-usd is unsupported");
@@ -152,11 +154,9 @@ describe("OpenCode native run and TUI parity", () => {
     const result = adapter.processRunResult({ stdout, stderr: "", exitCode: 0, success: true },
       { agent: "opencode", prompt: "p", resultJson: true, model: "requested-only" });
     expect(JSON.parse(result.stdout).codemux.served_model).toBeNull();
+    // OpenCode itself has no spend cap; codemux's default-route meter keeps one on run and check.
     const row = RUN_DECLARATIONS.opencode["run.max-budget-usd"];
-    expect(row.state).toBe("harness-limitation");
-    if (row.state === "harness-limitation") {
-      expect(row.reason).not.toContain("OPEN:");
-      expect(row.evidence).toContain("2026-11-09");
-    }
+    expect(row.state).toBe("supported");
+    if (row.state === "supported") expect(row.note).toContain("default-route meter");
   });
 });

@@ -19,6 +19,7 @@ import { OpencodeAdapter } from "../src/adapters/opencode.js";
 import {
   OPENCODE_PROVIDER_ID,
   OPENCODE_PROVIDER_KEY_ENV,
+  opencodeLimit,
   writeOpencodeProviderConfig,
 } from "../src/opencode-provider.js";
 import type { RunRequest } from "../src/types.js";
@@ -180,25 +181,33 @@ describe("opencode provider override", () => {
     });
   });
 
-  test("a one-sided cap is refused at validation and at the write", () => {
-    // The schema's limit object requires both context and output
-    // (additionalProperties false), so a one-sided cap cannot be written
-    // without silently dropping the other half.
-    const outputOnly = adapterOf({
-      ...ZAI,
-      CODEMUX_OPENCODE_PROVIDER_MAX_OUTPUT_TOKENS: "4096",
-    });
-    expect(() =>
-      outputOnly.validateRunRequest({ agent: "opencode", prompt: "p", cwd: cwdOf() })
-    ).toThrow("cannot carry a one-sided token cap");
-    expect(() => outputOnly.prepareRun({ agent: "opencode", prompt: "p" }))
-      .toThrow("also set CODEMUX_OPENCODE_PROVIDER_MAX_CONTEXT_TOKENS");
-    const contextOnly = adapterOf({
-      ...ZAI,
-      CODEMUX_OPENCODE_PROVIDER_MAX_CONTEXT_TOKENS: "32768",
-    });
-    expect(() => contextOnly.prepareRun({ agent: "opencode", prompt: "p" }))
-      .toThrow("also set CODEMUX_OPENCODE_PROVIDER_MAX_OUTPUT_TOKENS");
+  test("one cap alone is written with OpenCode's own default, 0, for the other (session-limits lane)", () => {
+    // The schema's limit object requires both keys. OpenCode 1.19.5 gives a
+    // model with no configured limit {context: 0, output: 0}, where 0 means
+    // "no limit known", so 0 for the unset side changes nothing but the set cap.
+    const request: RunRequest = { agent: "opencode", prompt: "p" };
+    const limitOf = (extra: Record<string, string>) => {
+      const adapter = adapterOf({ ...ZAI, ...extra });
+      adapter.validateRunRequest({ ...request, cwd: cwdOf() });
+      const env = adapter.getRunEnv(request, prepare(adapter, request));
+      return JSON.parse(readFileSync(env.OPENCODE_CONFIG!, "utf8")).provider[OPENCODE_PROVIDER_ID].models["glm-5.3"].limit;
+    };
+    expect(limitOf({ CODEMUX_OPENCODE_PROVIDER_MAX_OUTPUT_TOKENS: "4096" })).toEqual({ context: 0, output: 4096 });
+    expect(limitOf({ CODEMUX_OPENCODE_PROVIDER_MAX_CONTEXT_TOKENS: "32768" })).toEqual({ context: 32768, output: 0 });
+  });
+
+  test("a context cap alone at or below OpenCode's default output reserve declares a quarter of it as the output limit", () => {
+    // Live on 2026-12-23, OpenCode 1.19.5: context cap 30000 alone with output 0 compacted on every turn until --timeout,
+    // because OpenCode reserved its default 32000 output tokens inside a 30000-token context.
+    const request: RunRequest = { agent: "opencode", prompt: "p" };
+    const alone = (value: string) => adapterOf({ ...ZAI, CODEMUX_OPENCODE_PROVIDER_MAX_CONTEXT_TOKENS: value });
+    expect(() => alone("32000").validateRunRequest({ ...request, cwd: cwdOf() })).not.toThrow();
+    expect(opencodeLimit({ maxContextTokens: 32000 })).toEqual({ context: 32000, output: 8000 });
+    expect(opencodeLimit({ maxContextTokens: 30000 })).toEqual({ context: 30000, output: 7500 });
+    expect(opencodeLimit({ maxContextTokens: 3 })).toEqual({ context: 3, output: 1 });
+    // Above the reserve the output stays OpenCode's default; with an output cap the caller's value is carried.
+    expect(opencodeLimit({ maxContextTokens: 32001 })).toEqual({ context: 32001, output: 0 });
+    expect(opencodeLimit({ maxContextTokens: 30000, maxOutputTokens: 4096 })).toEqual({ context: 30000, output: 4096 });
   });
 
   test("a model containing braces is refused before it reaches the config", () => {

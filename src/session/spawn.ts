@@ -11,6 +11,7 @@
  * environment this builds match `run`'s for the same request.
  */
 
+import { sharedLoginGuardEnv } from "../claude-shared-login.js";
 import { attachProviderNet, previewProviderNet } from "../provider-net.js";
 import { guardChildKeychainHomes } from "../darwin-keychain-home.js";
 import {
@@ -32,7 +33,8 @@ import { scodeSupportsAllowRo, scodeSupportsAllowStaged, scodeSupportsNoCredenti
 import { reportSandboxLoginStore } from "../sandbox-login-notice.js";
 import { sandboxLoginUnavailable } from "../sandbox-login-policy.js";
 import { validateWorkingDirectory } from "../validation.js";
-import type { AutonomyLevel } from "../types.js";
+import { withOperatorReadOnlyGrants } from "../sandbox-operator-grants.js";
+import type { AgentId, AutonomyLevel } from "../types.js";
 import type { SessionFatal } from "./process.js";
 import { SessionProcess, type SessionProcessOptions } from "./process.js";
 import { beginKimiPrivateState } from "../kimi-auth-state.js";
@@ -46,6 +48,11 @@ export interface ResolvedSessionLaunch {
 }
 
 export interface SessionSpawnOptions {
+  /** The harness the child is. Required: what the spawn does for one
+   * harness (the Claude refresh guard) is decided from this declared
+   * identity, never from the command's file name, which a version-named
+   * or script install does not carry. */
+  agentId: AgentId;
   cwd?: string;
   sandboxed: boolean;
   /** The autonomy the caller asked for; it selects the scode policy. */
@@ -69,6 +76,8 @@ export interface SessionSpawnOptions {
   /** Recheck caller-owned state after asynchronous probes, before creating a child. */
   validateBeforeSpawn?: () => void;
   onResolvedLaunch?: (launch: ResolvedSessionLaunch) => void;
+  /** Test seams of the refresh-guard lookup: the platform it decides for and the guard it attaches. */
+  sharedLogin?: { platform?: NodeJS.Platform; guard?: Parameters<typeof sharedLoginGuardEnv>[1] };
 }
 
 /** The refusal of a spawn its caller abandoned while it was resolving. */
@@ -153,7 +162,7 @@ export async function resolveSessionSandboxSpawn(
     resolved,
     workdir,
     options.autonomy,
-    effectiveSandboxOptions,
+    withOperatorReadOnlyGrants(effectiveSandboxOptions),
     scode,
     env,
     scodeSupportsAllowRo(scodeVersion),
@@ -221,11 +230,17 @@ export async function spawnSessionChild(
       reportSandboxLoginStore(scodeCmd, options.sandboxOptions, false, undefined, undefined, env);
     }
     options.validateBeforeSpawn?.();
-    options.onResolvedLaunch?.({ command: scodeCmd, env: sandboxEnv, executablePin, programIndex });
+    // A Claude session child that shares the login never refreshes it
+    // (src/claude-refresh-guard.ts).
+    const guardedEnv = { ...sandboxEnv, ...await sharedLoginGuardEnv({
+      agentId: options.agentId, sandboxed: true, sandboxOptions: options.sandboxOptions, env, platform: options.sharedLogin?.platform },
+      options.sharedLogin?.guard) };
+    refuseAbandonedSpawn(options);
+    options.onResolvedLaunch?.({ command: scodeCmd, env: guardedEnv, executablePin, programIndex });
     return spawnWithKimiState({
       command: scodeCmd,
       cwd: workdir,
-      env: sandboxEnv,
+      env: guardedEnv,
       graceMs: options.graceMs,
       executableChecks: executablePin,
       ...hooks,
@@ -246,11 +261,14 @@ export async function spawnSessionChild(
     requiredPaths: trustCheckedCommandPaths(resolved),
     checks: [...trustCheckedCommandChecks(resolved), ...(options.extraExecutableChecks ?? [])],
   };
-  options.onResolvedLaunch?.({ command: resolved, env, executablePin, programIndex: commandProgramIndex(resolved) });
+  const directEnv = { ...env, ...await sharedLoginGuardEnv(
+    { agentId: options.agentId, sandboxed: false, env, platform: options.sharedLogin?.platform }, options.sharedLogin?.guard) };
+  refuseAbandonedSpawn(options);
+  options.onResolvedLaunch?.({ command: resolved, env: directEnv, executablePin, programIndex: commandProgramIndex(resolved) });
   return spawnWithKimiState({
     command: resolved,
     cwd: workdir,
-    env,
+    env: directEnv,
     graceMs: options.graceMs,
     executableChecks: executablePin,
     ...hooks,

@@ -13,8 +13,8 @@
  * `env -u OPENCODE_CONFIG{,_DIR,_CONTENT}` removal and appends
  * `OPENCODE_CONFIG=<path>` after it, so the blanked-variable leak stays
  * closed; nothing else changes). The override's token caps ride the model
- * entry's `limit` object (opencodeLimit below), written only as the pair the
- * schema requires.
+ * entry's `limit` object (opencodeLimit below); a cap the operator did not
+ * set is written as OpenCode's own default.
  *
  * The file lives under the real OpenCode data directory in `.codemux/`, a
  * directory no OpenCode discovery scans (config comes from the XDG config
@@ -72,38 +72,40 @@ export function opencodeProviderModel(model: string): string {
 }
 
 /**
- * The model entry's `limit` object, when the override carries caps: OpenCode
- * enforces both through one object whose published schema requires exactly
- * `context` and `output` (`limit` under a model in opencode.ai/config.json —
- * `required: ["context","output"]`, `additionalProperties: false`), so the
- * pair is written whole or not at all. A one-sided cap is refused loudly —
- * writing only the half the schema allows would silently drop the other.
+ * The model entry's `limit` object, when the override carries a cap. The
+ * published schema requires both `context` and `output` in one object
+ * (`limit` under a model in opencode.ai/config.json, `required:
+ * ["context","output"]`, `additionalProperties: false`). A side the
+ * operator did not set is written as 0, the value OpenCode itself gives a
+ * model whose config names no limit (OpenCode 1.19.5 bundle, read
+ * 2026-12-23: `limit:{context:y.limit?.context??A?.limit?.context??0,...,
+ * output:y.limit?.output??A?.limit?.output??0}`): a context of 0 turns
+ * the overflow check off (`if(e.model.limit.context===0)return!1`) and an
+ * output of 0 falls back to OpenCode's default
+ * (`Math.min(e.limit.output,t)||t`). So one cap alone is that cap and
+ * OpenCode's default for the other.
+ *
+ * One bound: that default output is 32000 (`P2=32000`), and OpenCode
+ * compacts once a turn's tokens reach the context limit minus the output
+ * limit (`Math.max(0,t-vS(e.model,e.outputTokenMax))`). A context cap
+ * alone at or below 32000 with that default leaves no usable context:
+ * every turn compacts and the run never ends (seen live on 2026-12-23,
+ * context cap 30000 alone, run stopped by --timeout). No reply of 32000
+ * tokens fits such a context anyway, so for that case codemux declares
+ * an output limit of a quarter of the context cap, which leaves three
+ * quarters for the prompt (OPENCODE_SMALL_CONTEXT_OUTPUT_SHARE).
  * Returns undefined when the override carries neither cap.
  */
+export const OPENCODE_DEFAULT_OUTPUT_TOKENS = 32000;
+export const OPENCODE_SMALL_CONTEXT_OUTPUT_SHARE = 4;
 export function opencodeLimit(
   override: ProviderOverride
 ): { context: number; output: number } | undefined {
-  if (
-    override.maxContextTokens === undefined &&
-    override.maxOutputTokens === undefined
-  ) {
-    return undefined;
+  if (override.maxContextTokens === undefined && override.maxOutputTokens === undefined) return undefined;
+  if (override.maxOutputTokens === undefined && override.maxContextTokens! <= OPENCODE_DEFAULT_OUTPUT_TOKENS) {
+    return { context: override.maxContextTokens!, output: Math.max(1, Math.floor(override.maxContextTokens! / OPENCODE_SMALL_CONTEXT_OUTPUT_SHARE)) };
   }
-  if (
-    override.maxContextTokens === undefined ||
-    override.maxOutputTokens === undefined
-  ) {
-    const missing =
-      override.maxContextTokens === undefined
-        ? "CODEMUX_OPENCODE_PROVIDER_MAX_CONTEXT_TOKENS"
-        : "CODEMUX_OPENCODE_PROVIDER_MAX_OUTPUT_TOKENS";
-    throw new UsageRefusalError(
-      "the opencode provider override cannot carry a one-sided token cap: " +
-        "the config schema's model limit object requires both context and " +
-        `output (opencode.ai/config.json, additionalProperties false); also set ${missing}`
-    );
-  }
-  return { context: override.maxContextTokens, output: override.maxOutputTokens };
+  return { context: override.maxContextTokens ?? 0, output: override.maxOutputTokens ?? 0 };
 }
 
 /**

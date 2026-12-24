@@ -12,7 +12,7 @@ import { readRegistry } from "../src/session/registry.js";
 import {
   cleanups,
   fakeRecord,
-  messageArg,
+  deliveredPrompt,
   of,
   send,
   startSession,
@@ -356,7 +356,7 @@ describe("aider session e2e - end paths", () => {
     expect(stdin?.eof).toBe(false);
     expect(stdin?.bytes % 128).toBe(0);
     expect(stdin?.bytes).toBeGreaterThanOrEqual(128);
-    expect(messageArg(session, 0)).toBe("--message=scenario:basic one");
+    expect(deliveredPrompt(session, 0)).toBe("scenario:basic one");
     const history = readFileSync(session.historyPath, "utf8");
     expect(history).toContain("#### scenario:basic one");
     expect(history).toContain("Done: scenario:basic one");

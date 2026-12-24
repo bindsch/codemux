@@ -45,8 +45,11 @@ for (const profile of [GOOSE_DRIVER_PROFILE, OPENHANDS_DRIVER_PROFILE]) {
   }
 }
 
-test("Qwen release notes distinguish run tool exclusion from the session refusal", () => {
-  expect(SESSION_AGENTS.qwen?.tools).toBe(false);
+test("Qwen release notes keep the correction and record the later session tool selection", () => {
+  // 2.0.x refused --tools for Qwen sessions; the correction in its notes
+  // stays. The session CLI accepts it since the parity work of 2026-12.
+  expect(SESSION_AGENTS.qwen?.tools).toBe(true);
+  expect(read("CHANGELOG.md")).toContain("Qwen sessions accept `--tools none`");
   const notes = read("CHANGELOG.md");
   expect(notes).toContain("Qwen session tool selection remains refused by the CLI");
   expect(notes).not.toContain("with per-turn tool exclusion");
@@ -69,12 +72,13 @@ test("Kimi machine documentation describes its supported turn timeout", () => {
   expect(source).not.toContain("no verified interrupt channel");
 });
 
-test("Agy registry comment scopes the Playwright refusal to Agy", () => {
-  expect(supportsPlaywrightMcpAgent("agy")).toBe(false);
+test("the Agy session record reports the Playwright option it was started with", () => {
+  expect(supportsPlaywrightMcpAgent("agy")).toBe(true);
   expect(supportsPlaywrightMcpAgent("codex")).toBe(true);
   expect(supportsPlaywrightMcpAgent("kimi")).toBe(true);
   const source = read("src/session/agy-finalize.ts");
-  expect(source).toContain("Agy sessions do not support --enable-playwright-mcp");
+  expect(source).toContain("playwright_mcp: this.options.playwrightMcp === true");
+  expect(source).not.toContain("Agy sessions do not support --enable-playwright-mcp");
   expect(source).not.toContain("outside the claude family");
 });
 

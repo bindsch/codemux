@@ -13,6 +13,7 @@ import {
   reservePlaywrightSocketDir,
 } from "../src/playwright-sandbox.js";
 import { buildScodeCommand, type SandboxOptions } from "../src/sandbox.js";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { buildClaudeSessionCommand } from "../src/session/claude-session.js";
 
 // 2026-11-21: with the tools granted, a sandboxed headless zai run still
@@ -30,8 +31,9 @@ function fixture(): { binDir: string; home: string; cwd: string; binary: string;
   return { binDir, home, cwd, binary, cleanup: () => { for (const dir of [binDir, home, cwd]) rmSync(dir, { recursive: true, force: true }); } };
 }
 
-function serverEntry(cmd: readonly string[]): { args: string[]; env?: Record<string, string> } {
-  return JSON.parse(cmd[cmd.indexOf("--mcp-config") + 1] ?? "").mcpServers.playwright;
+/** The server's own entry, and whether codemux's tool filter is in front of it. */
+function serverEntry(cmd: readonly string[]): { args: string[]; env?: Record<string, string>; filtered: boolean } {
+  return ownServerEntry(JSON.parse(cmd[cmd.indexOf("--mcp-config") + 1] ?? "").mcpServers.playwright);
 }
 
 /** The paths one flag grants in a scode argv, in order. */
@@ -48,6 +50,10 @@ describe("the Playwright server entry under the sandbox", () => {
       const bare = serverEntry(buildPlaywrightSandboxMcp(true, base).args);
       expect(bare.args).toEqual([]);
       expect(bare.env).toBeUndefined();
+      // No level is stated here, so the tool filter is in front; the server's own arguments are the same at every level.
+      expect(bare.filtered).toBe(true);
+      expect(serverEntry(buildPlaywrightSandboxMcp(true, { ...base, autonomy: "high", launch: { headless: true } }).args))
+        .toMatchObject({ command: f.binary, args: ["--isolated", "--headless", "--no-sandbox"], filtered: false });
       const headless = serverEntry(buildPlaywrightSandboxMcp(true, { ...base, launch: { headless: true, socketDir: "/tmp/cmx-pw-test" } }).args);
       expect(headless.args).toEqual(["--isolated", "--headless", "--no-sandbox"]);
       expect(headless.env).toEqual({ PWTEST_SOCKETS_DIR: "/tmp/cmx-pw-test", PWTEST_SERVER_REGISTRY: "/tmp/cmx-pw-test/r" });

@@ -87,15 +87,18 @@ describe("the hermetic turn context getters", () => {
     expect(goose.gooseHermeticHome?.envAssignments).toContain("GOOSE_PATH_ROOT=/tmp/session-home");
     expect(() => goose.gooseHermeticHome?.finalize()).not.toThrow();
 
-    expect(turnAgentHermeticTurnContext("cursor", home)).toEqual({});
+    const cursor = turnAgentHermeticTurnContext("cursor", home);
+    expect(cursor.cursorHermeticHome?.home).toBe("/tmp/session-home");
+    expect(cursor.cursorHermeticHome?.preview).toBeUndefined();
+    expect(() => cursor.cursorHermeticHome?.finalize()).not.toThrow();
     expect(turnAgentHermeticTurnContext("qwen", home)).toEqual({});
   });
 });
 
 describe("the agents that keep no session home", () => {
-  test("cursor and qwen answer null even when asked hermetically", () => {
+  test("qwen answers null even when asked hermetically", () => {
     withHome(() => {
-      for (const agent of ["cursor", "qwen"] as const) {
+      for (const agent of ["qwen"] as const) {
         expect(
           openTurnAgentPrivateHome({
             agent,

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_IDS, getAdapter } from "../src/adapters/index.js";
 import { REASONING_EFFORT_LEVELS, type ReasoningEffort } from "../src/types.js";
@@ -42,6 +42,8 @@ for (const agent of AGENT_IDS) {
           ZAI_API_KEY: "synthetic", CODEMUX_CALL_LOG: join(home, "calls.jsonl"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
         const args = [mode, "-a", agent, "--sandbox", "--sandbox-scrub-env", "--cwd", cwd,
           ...(agent === "opencode" ? ["--model", "provider/model"] : []),
+          // Cursor carries the effort in the model id, so an effort needs a family.
+          ...(agent === "cursor" ? ["--model", "grok-4.7"] : []),
           ...(effort === undefined ? [] : ["--effort", effort]), ...(mode === "run" ? ["-p", "unused"] : [])];
         try {
           // The preview runs the harness binary with `--version` under this
@@ -50,6 +52,12 @@ for (const agent of AGENT_IDS) {
           // snapshot shows that the preview adds nothing beyond that documented
           // link (asserted by itself in darwin-keychain-home.test.ts).
           linkAccountKeychain(home);
+          // An OpenHands run with an effort level rewrites the stored agent
+          // into a private directory, so it needs a stored agent to exist.
+          if (agent === "openhands") {
+            mkdirSync(join(home, ".openhands"), { recursive: true });
+            writeFileSync(join(home, ".openhands", "agent_settings.json"), JSON.stringify({ llm: { model: "vendor/model", api_key: "synthetic" } }));
+          }
           const before = treeSnapshot(home);
           const preview = await runCli([...args, "--print-sandbox"], env);
           expect(treeSnapshot(home)).toEqual(before);
@@ -58,8 +66,13 @@ for (const agent of AGENT_IDS) {
             ? { stdin: '{"type":"user","text":"unused"}\n{"type":"shutdown"}\n' } : undefined);
           expect(existsSync(launched)).toBe(false);
           // CLI `none` means omit effort when the adapter has no native none.
+          // Gemini and OpenHands carry a level in a private settings file, on run, TUI and session.
+          // Claude, Z.AI and Gemini turn thinking off only on a verified model;
+          // on the default model this test uses, none sends no effort setting.
+          const adapter = getAdapter(agent, {});
+          const carried = mode !== "tui" || adapter.supportsTuiEffort();
           const supported = effort === undefined || effort === "none" ||
-            getAdapter(agent, {}).capabilities().effortLevels.includes(effort);
+            (carried && adapter.capabilities().effortLevels.includes(effort));
           if (!supported) {
             expect(preview.exitCode, preview.stderr).toBe(64);
             expect(real.exitCode, real.stderr).toBe(64);

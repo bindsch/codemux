@@ -83,14 +83,14 @@ describe("agy native session deny", () => {
     expect(command.at(-1)).toBe("--conversation=conv-1");
   });
 
-  test("default on resume adds no stale denial and both native capabilities stay false", () => {
+  test("default on resume adds no stale denial, and Antigravity has no ask channel", () => {
     const fixture = home();
     buildAgySessionCommand({ autonomy: "high", privateHomeDir: fixture.dir, permissionPolicy: "deny" });
     const command = buildAgySessionCommand({ autonomy: "high", privateHomeDir: fixture.dir, permissionPolicy: "default" });
     expect(command).toContain("--dangerously-skip-permissions");
     expect(command.some((arg) => arg.startsWith("--settings="))).toBe(false);
     expect(agySessionCapabilities().permissions).toBe(false);
-    expect(opencodeSessionCapabilities().permissions).toBe(false);
+    expect(opencodeSessionCapabilities().permissions).toBe(true); // ACP turns at --auto low ask; a deny session runs `opencode run`
   });
 });
 
@@ -141,8 +141,9 @@ describe("opencode native session deny", () => {
     expect(turns.every((turn) => !turn.args.includes("--auto"))).toBe(true);
     expect(turns[1]!.args).toContain("--session");
     send(session.driver, { type: "permission_decision", request_id: "native-deny", decision: "allow" });
-    const rejection = await waitFor(session.events, of("input_rejected"), "unsupported decision");
-    expect(rejection.reason).toBe("unsupported");
+    // A deny session runs `opencode run`, which sends no request: a decision names nothing pending.
+    const rejection = await waitFor(session.events, of("input_rejected"), "unknown decision");
+    expect(rejection.reason).toBe("unknown_request");
     expect(session.events.some((event) => event.type.startsWith("permission_"))).toBe(false);
     send(session.driver, { type: "shutdown" });
     expect(await session.code).toBe(0);

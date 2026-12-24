@@ -105,8 +105,10 @@ test("CLI prompt transport prose equals the current-binary declaration", () => {
   expect(stdin).not.toBeNull();
   expect(argv).not.toBeNull();
   declaredNames(stdin![1]!, "run.prompt-stdin");
+  // The argv sentence names every harness that lacks the cell, and every one that
+  // still puts an inline `-p` prompt in its argv (Kimi, whose file and stdin prompts ride `kimi acp`).
   expect(sorted(agentNames(argv![1]!))).toEqual(sorted(AGENT_IDS.filter((agent) =>
-    PARITY[agent]["run.prompt-stdin"].state !== "supported")));
+    PARITY[agent]["run.prompt-stdin"].state !== "supported" || getAdapter(agent).promptInArgv({ agent, prompt: "synthetic" }))));
 });
 
 test("session availability equals the session table and declarations", () => {
@@ -164,4 +166,16 @@ test("provider override probe prose equals the evidence declaration", () => {
 test("CLI print-sandbox prose states the session process restriction", () => {
   const print = cli.slice(cli.indexOf("`--print-sandbox`"), cli.indexOf("`--enable-playwright-mcp`"));
   expect(print).toMatch(/session[\s\S]*(?:long-lived|per-turn|turn-per-process)/);
+});
+
+// Review 9 S5: the --permission-policy row described Droid's deny carrier
+// and the per-agent permissions table had no Droid row.
+test("every harness whose deny carrier the --permission-policy row describes has a row in the permissions table", () => {
+  const option = sessions.split("\n").find((line) => line.startsWith("| `--permission-policy <policy>`"));
+  expect(option).toBeDefined();
+  const table = sessions.split("| Agent | Ask channel | `--permission-policy deny` |\n")[1]?.split("\n\n")[0];
+  expect(table).toBeDefined();
+  const tabled = agentNames(rows(table!).map((row) => row[0]).join(", "));
+  expect(tabled).toContain("droid");
+  expect(sorted(tabled)).toEqual(sorted(agentNames(option!)));
 });

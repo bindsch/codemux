@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { getDefaultConfig } from "../src/config.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST } from "../src/mcp.js";
 import { resolveSessionRequest } from "../src/session/cli-request.js";
 import { refusingCall } from "./helpers/session-cli-hermetic.js";
 
-test("aider sessions refuse native project permission rules and MCP before launch", () => {
+test("aider sessions refuse project settings and the browser server when the request cannot carry them", () => {
   for (const [options, message] of [
-    [{ experimentProjectSettings: true, hermetic: true }, "--experiment-project-settings applies"],
-    [{ enablePlaywrightMcp: true }, `--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`],
+    [{ experimentProjectSettings: true }, "--experiment-project-settings requires --hermetic"],
+    [{ enablePlaywrightMcp: true, auto: "medium" }, "--enable-playwright-mcp requires --auto low for sessions"],
+    [{ enablePlaywrightMcp: true, hermetic: true }, "--enable-playwright-mcp cannot be combined with --hermetic"],
+    [{ enablePlaywrightMcp: true, sandbox: false }, "--enable-playwright-mcp requires --sandbox"],
   ] as const) {
     const result = refusingCall(() => resolveSessionRequest(
       { agent: "aider", sandbox: true, auto: "low", ...options }, getDefaultConfig()

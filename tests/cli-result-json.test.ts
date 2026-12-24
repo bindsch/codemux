@@ -46,7 +46,7 @@ describe("CLI - result envelopes", () => {
           total_tokens: 24532,
           cost_usd: 0.12735,
         },
-        session_id: null,
+        session_id: "8f14e45f-ea75-4c8f-9d0b-4bba9c9b1b1b",
         recording: null,
         failure_code: null,
         final_message: "OK",
@@ -84,11 +84,13 @@ describe("CLI - result envelopes", () => {
           cached_input_tokens: 800,
           total_tokens: 1050,
           cost_usd: null,
+          // The run is behind the default-route meter, and the fake harness sent it no model request.
+          cost_estimate_usd: null, cost_source: "provider-meter", cost_estimate_reason: "no-model-request",
         },
         // Every run launches with --ephemeral: the stream names a thread id,
         // but no later run can resume it, so the block does not offer it as
         // a session.
-        session_id: null,
+        session_id: "0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e",
         recording: null,
         failure_code: null,
         labels: null,
@@ -157,7 +159,7 @@ describe("CLI - result envelopes", () => {
       expect(exitCode).toBe(0);
       const envelope = JSON.parse(stdout);
       expect(envelope.result).toBe("the reply");
-      expect(envelope.codemux.session_id).toBeNull();
+      expect(envelope.codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     } finally {
       fake.cleanup();
     }

@@ -35,7 +35,10 @@ export const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 export interface ResponseSink {
   send(status: number, contentType: string, body: string): void;
   begin(status: number): void;
-  write(text: string): void;
+  /** A returned promise resolves when the client can take more: a full
+   * queue makes the caller wait before it reads the upstream further. A
+   * sink without a queue returns nothing. */
+  write(text: string): Promise<void> | void;
   end(): void;
   /** Aborted when the client goes away. */
   readonly closed: AbortSignal;
@@ -286,7 +289,7 @@ async function streamAnswer(
         if (event.data === null) continue;
         const parsedEvent = JSON.parse(event.data) as Json;
         for (const chunk of translator.translate(parsedEvent)) {
-          sink.write(`data: ${JSON.stringify(chunk)}\n\n`);
+          await sink.write(`data: ${JSON.stringify(chunk)}\n\n`);
         }
         finish = translator.finish;
         // message_stop ends the answer: stop reading, even if the
@@ -295,7 +298,7 @@ async function streamAnswer(
         continue;
       }
       if (event.data === null) {
-        sink.write(`${event.raw}\n\n`);
+        await sink.write(`${event.raw}\n\n`);
         continue;
       }
       if (event.data === "[DONE]") {
@@ -303,7 +306,7 @@ async function streamAnswer(
         // [DONE] ends the answer: stop reading, even if the upstream keeps
         // its connection open.
         sawDone = true;
-        sink.write(`${event.raw}\n\n`);
+        await sink.write(`${event.raw}\n\n`);
         break;
       }
       const chunk = JSON.parse(event.data) as Json;
@@ -325,7 +328,7 @@ async function streamAnswer(
         // content. Published moderation results still belong to the client.
         if (!clientWantsUsage && choices.length === 0 && chunk["moderation"] == null) continue;
       }
-      sink.write(`${event.raw}\n\n`);
+      await sink.write(`${event.raw}\n\n`);
     }
     if (translator !== null) {
       // A clean end before message_stop is a cut stream: its usage is
@@ -333,7 +336,7 @@ async function streamAnswer(
       if (!translator.complete) {
         throw new CompleteError(502, "upstream_malformed", "the Anthropic stream ended before its final usage and message_stop");
       }
-      sink.write("data: [DONE]\n\n");
+      await sink.write("data: [DONE]\n\n");
     } else if (!sawDone) {
       // An OpenAI-wire stream ends with [DONE]; a clean end before it is a
       // cut stream whose usage cannot be trusted as final.
@@ -345,7 +348,7 @@ async function streamAnswer(
       ? error
       : new CompleteError(502, "upstream_malformed", `the upstream stream failed: ${error instanceof Error ? error.message : String(error)}`);
     finish = abortFinish(exchange, sink, `stream_error:${failure.code}`);
-    sink.write(`data: ${errorBody(failure.code, failure.message)}\n\n`);
+    await sink.write(`data: ${errorBody(failure.code, failure.message)}\n\n`);
   } finally {
     // The translator may have read usage from the event that then failed
     // to translate; the row records the latest count it saw.

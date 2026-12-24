@@ -34,7 +34,7 @@ describe("spawnSessionChild's abandonment gate", () => {
       const command = ["/bin/sh", "-c", `: > '${marker}'`];
       const env = { PATH: "/usr/bin:/bin", HOME: dir };
       await expect(
-        spawnSessionChild(command, env, { cwd: workDir, sandboxed: false, autonomy: "high", abandoned: () => true }, HOOKS)
+        spawnSessionChild(command, env, { cwd: workDir, agentId: "codex", sandboxed: false, autonomy: "high", abandoned: () => true }, HOOKS)
       ).rejects.toThrow(REFUSAL);
       await Bun.sleep(150);
       expect(existsSync(marker)).toBe(false);
@@ -42,14 +42,14 @@ describe("spawnSessionChild's abandonment gate", () => {
       // keychain link, and so does a failed integrity check (review round 12).
       expect(existsSync(join(dir, "Library"))).toBe(false);
       await expect(
-        spawnSessionChild(command, env, { cwd: workDir, sandboxed: false, autonomy: "high",
+        spawnSessionChild(command, env, { cwd: workDir, agentId: "codex", sandboxed: false, autonomy: "high",
           validateBeforeSpawn: () => { throw new Error("home failed its integrity check"); } }, HOOKS)
       ).rejects.toThrow("home failed its integrity check");
       expect(existsSync(join(dir, "Library"))).toBe(false);
       expect(existsSync(marker)).toBe(false);
       // The same spawn, not abandoned, runs: the marker proves the probe.
       const proc = await spawnSessionChild(
-        command, env, { cwd: workDir, sandboxed: false, autonomy: "high", graceMs: 500, abandoned: () => false }, HOOKS
+        command, env, { cwd: workDir, agentId: "codex", sandboxed: false, autonomy: "high", graceMs: 500, abandoned: () => false }, HOOKS
       );
       await proc.settled;
       expect(existsSync(marker)).toBe(true);
@@ -76,7 +76,7 @@ describe("spawnSessionChild's abandonment gate", () => {
       const spawn = spawnSessionChild(
         ["/bin/echo", "late"],
         { PATH: `${binDir}:/usr/bin:/bin`, HOME: dir },
-        { cwd: workDir, sandboxed: true, autonomy: "high", graceMs: 500, abandoned: () => abandoned },
+        { cwd: workDir, agentId: "codex", sandboxed: true, autonomy: "high", graceMs: 500, abandoned: () => abandoned },
         HOOKS
       );
       // The spawn is inside its awaited resolution now; the end path gives up.

@@ -76,6 +76,9 @@ export function parseClineResultEnvelope(stdout: string) {
       if (result === null) return null;
       continue;
     }
+    // Nothing else follows run_result: an event after it is outside the
+    // result's verdict, so the stream is no answer.
+    if (result !== null) return null;
     if (event.type === "run_start" && typeof event.sessionId === "string") {
       if (sessionId !== null && sessionId !== event.sessionId) return null;
       sessionId = event.sessionId;

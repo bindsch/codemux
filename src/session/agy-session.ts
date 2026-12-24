@@ -23,6 +23,7 @@ import { featureFloor } from "../harness-contracts.js";
 import { parseAgyResultEnvelope } from "../result-envelope.js";
 import type { AutonomyLevel, ReasoningEffort, ResultUsageBlock } from "../types.js";
 import { agyPrivateHomeEnvPrefix } from "../adapters/agy-homes.js";
+import { agyProviderSettings } from "../adapters/agy-provider.js";
 import { unusableFacts } from "./process.js";
 import type { SessionCapabilities } from "./protocol.js";
 import { agySessionDenySettings } from "./agy-permission-policy.js";
@@ -56,7 +57,7 @@ export function agySessionCapabilities(): SessionCapabilities {
     live_input: true,
     user_during_turn: false,
     steer: false,
-    interrupt: false,
+    interrupt: true,
     permissions: false,
     deltas: false,
     file_changes: false,
@@ -72,11 +73,19 @@ export interface AgySessionCommand {
   effort?: ReasoningEffort;
   /** Native deny rules; print mode has no permission request channel. */
   permissionPolicy?: "default" | "deny";
+  /** `--tools none`: the deny rule for every action family, the run
+   * path's tools-none carrier, on this process's --settings. */
+  tools?: "none" | "default";
   /** The prepared login home: the same HOME/XDG prefix as the run path.
    * Hermetic homes persist across resume; plain sessions prepare a fresh
    * login home per invocation and share the native conversation store. */
   privateHomeDir?: string;
   callerHome?: CallerHarnessHome;
+  /** A provider override is active: the Gemini API route rides
+   * --settings (src/adapters/agy-provider.ts). */
+  provider?: boolean;
+  /** The session runs over `agy acp`, where Antigravity asks the caller (agy-ask-driver.ts). */
+  acp?: boolean;
 }
 
 /**
@@ -116,18 +125,24 @@ export function buildAgySessionCommand(command: AgySessionCommand): string[] {
       ? agyPrivateHomeEnvPrefix(command.privateHomeDir)
       : []),
     "agy",
+    // `agy acp` takes none of the flags below (its --help, 1.6.3): the model and the conversation travel inside the ACP connection.
+    ...(command.acp === true ? ["acp"] : []),
+  ];
+  if (command.acp === true) return argv;
+  argv.push(
     ...(command.callerHome ? [] : ["--disable-slash-commands"]),
     "--input-format=stream-json",
     "--output-format=stream-json",
-  ];
+  );
   // agy 1.5.3's printmode/headless_permissions.go soft-denies asks. Deny
   // uses explicit action rules through --settings and omits the high
   // skip-permissions flag, so it never relies on that bypass's ordering.
-  if (command.permissionPolicy === "deny") {
+  if (command.permissionPolicy === "deny" || command.tools === "none") {
     const settings = agySessionDenySettings(command.callerHome?.dir ?? command.privateHomeDir);
-    argv.push(`--settings=${settings}`);
+    argv.push(`--settings=${command.provider === true ? agyProviderSettings(settings) : settings}`);
     if (command.autonomy !== "high") argv.push(...agySessionAutonomyFlags(command.autonomy));
   } else {
+    if (command.provider === true) argv.push(`--settings=${agyProviderSettings()}`);
     argv.push(...agySessionAutonomyFlags(command.autonomy));
   }
   if (command.model !== undefined) {
@@ -140,6 +155,14 @@ export function buildAgySessionCommand(command: AgySessionCommand): string[] {
     argv.push(`--conversation=${command.resumeConversationId}`);
   }
   return argv;
+}
+
+/** The spawn command of the process that follows an interrupt
+ * (agy-interrupt.ts): the session's own command on its conversation. A
+ * resumed session's command names it already. */
+export function agyResumeArgv(argv: readonly string[], conversationId: string): string[] {
+  // The ACP server reopens the conversation with `session/resume`, not with a flag.
+  return argv.at(-1) === "acp" || argv.some((word) => word.startsWith("--conversation=")) ? [...argv] : [...argv, `--conversation=${conversationId}`];
 }
 
 /** The stream-json input frame agy documents

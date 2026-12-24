@@ -34,7 +34,8 @@ describe("aider session e2e - honest false capabilities", () => {
     );
     expect(rejections.map((event) => [event.input_seq, event.reason])).toEqual([
       [2, "unsupported"],
-      [4, "unsupported"],
+      // The permission channel exists (--auto low, src/session/aider-ask.ts): a decision that names no pending request.
+      [4, "unknown_request"],
     ]);
     expect(session.events.find((event) => event.type === "input_accepted" && event.input_seq === 3))
       .toBeDefined();

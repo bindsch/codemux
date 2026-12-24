@@ -14,6 +14,7 @@ import { ExperimentFailure, ExperimentFailureCode as Code } from "./experiment-r
 import { CodexPlainFold } from "./plain-unwrap.js";
 import { MAX_CAPTURE_BYTES, type StdoutSink } from "./process-runner.js";
 import { capturePrefix } from "./experiment-capture.js";
+import { finalizeAll, finalizeAllAsync } from "./run-finalizers.js";
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const STARTUP_TIMEOUT_SECONDS = 120;
@@ -205,11 +206,10 @@ export class ExperimentCodexRun implements StdoutSink {
 
   close(): Promise<void> {
     if (!this.state) return Promise.resolve();
-    this.closeProtocol(); this.evidence.stop(); this.preserveHarnessLog();
-    return this.closePromise ??= this.relay.close();
+    return this.closePromise ??= finalizeAllAsync(null, [() => this.closeProtocol(), () => this.evidence.stop(), () => this.preserveHarnessLog(), () => this.relay.close()]);
   }
   closeSync(): void {
     if (!this.state) return;
-    this.closeProtocol(); this.evidence.stop(); this.preserveHarnessLog(); this.relay.closeSync();
+    finalizeAll(null, [() => this.closeProtocol(), () => this.evidence.stop(), () => this.preserveHarnessLog(), () => this.relay.closeSync()]);
   }
 }

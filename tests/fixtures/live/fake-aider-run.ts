@@ -1,8 +1,8 @@
 /**
  * A scenario-driven fake of headless aider (the per-turn process behind
  * the aider session driver), built from the shapes the adapter pins
- * (src/adapters/aider.ts, 0.86.2): the prompt rides argv as
- * `--message=<text>`, the "n\n" negatives arrive on stdin repeatedly for
+ * (src/adapters/aider.ts, 0.86.2): the prompt rides the private file
+ * `--message-file` names, the "n\n" negatives arrive on stdin repeatedly for
  * the process's whole lifetime (never an EOF while it lives, review
  * round 153), stdout is a human transcript (never a protocol), and the
  * one machine-usable
@@ -11,7 +11,7 @@
  * banner at every process start, `#### `-prefixed user sections, `> `
  * tool blockquotes, the reply after them (src/aider-history.ts). The
  * e2e tests drive the real driver against this script, so every
- * round-trip — the argv prompt, the history delta, the exit-code
+ * round-trip — the prompt file, the history delta, the exit-code
  * verdict — is live. The history writes below are the fixture's own
  * copy of io.py's (0.86.2), deliberately NOT an import of
  * aiderHistoryHeader: the fixture models the harness, so codemux's
@@ -97,11 +97,12 @@ if (process.env.FAKE_SIGTERM_PERSIST === "hold") {
 }
 
 const args = process.argv.slice(2);
-record("argv.jsonl", { args, pid: process.pid });
-
-const messageIndex = args.findIndex((arg) => arg.startsWith("--message="));
-const messageArg = messageIndex !== -1 ? args[messageIndex] : undefined;
-const prompt = messageArg !== undefined ? messageArg.slice("--message=".length) : "";
+// main.py reads --message-file whole before the exchange. The record
+// holds the text that was read, so a test can compare it with argv.
+const messageFileIndex = args.indexOf("--message-file");
+const messageFile = messageFileIndex !== -1 ? args[messageFileIndex + 1] : undefined;
+const prompt = messageFile !== undefined ? readFileSync(messageFile, "utf8") : "";
+record("argv.jsonl", { args, pid: process.pid, prompt });
 const historyIndex = args.indexOf("--chat-history-file");
 const historyPath = historyIndex !== -1 ? args[historyIndex + 1] : undefined;
 
@@ -244,6 +245,9 @@ process.stdin.on("data", (chunk: string) => {
 process.stdin.on("end", () => {
   sawEof = true;
 });
+// An asking turn (--auto low: --no-fancy-input, src/session/aider-ask.ts) gets no decline feeder: codemux writes
+// only an answer to a question. The turn starts by itself, as aider's does.
+if (args.includes("--no-fancy-input")) firstDecline();
 process.on("exit", () => {
   record("stdin.jsonl", { bytes: stdinBytes, eof: sawEof });
 });

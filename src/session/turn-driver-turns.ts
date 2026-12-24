@@ -10,26 +10,24 @@ import { appendSessionTurnCallRecord } from "../call-log.js";
 import { strictLaunchFailureExitCode } from "../sandbox-command.js";
 import { emptyUsage } from "../result-envelope.js";
 import type { ResultUsageBlock } from "../types.js";
-import {
-  type SessionChildOutcome,
-  type SessionProcess,
-} from "./process.js";
+import type { SessionChildOutcome, SessionProcess } from "./process.js";
 import { buildEvent, buildUnknownEvent } from "./protocol.js";
 import { SAFE_SESSION_ID_PATTERN } from "./id-pattern.js";
 import { addUsage } from "./usage.js";
 import { lateChildRuns } from "./spawn-wait.js";
 import { touchSession } from "./registry.js";
-import { TurnDriverRecord } from "./turn-driver-record.js";
+import { TurnDriverMove } from "./turn-driver-move.js";
 import { isCallerHarnessHome } from "./harness-home.js";
-import { turnCleanup } from "./turn-cleanup.js";
+import { INTERRUPTED_REASON, turnCleanup } from "./turn-cleanup.js";
 import { scopedSessionId } from "./scoped-id.js";
 import type {
   TurnAgentStreamEvent,
   TurnAgentTurnVerdict,
+  TurnCommandInput,
   TurnProviderExtras,
 } from "./turn-driver-core.js";
 
-export abstract class TurnDriverTurns extends TurnDriverRecord {
+export abstract class TurnDriverTurns extends TurnDriverMove {
   private turnCounter = 0;
 
   /** Spawn the turn's process and deliver the prompt: on the stdin
@@ -45,8 +43,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
     // a resumed session's first turn in this process still resumes.
     const firstTurn = this.turnCounter === 1 && this.options.resumeSessionId === null;
     const cleanup = turnCleanup();
-    const buildArgv = (extras: TurnProviderExtras): string[] =>
-      this.options.profile.buildTurnCommand({
+    const input = (extras: TurnProviderExtras): TurnCommandInput => ({
         onSettled: cleanup.register,
         text,
         sessionId: this.nativeSessionId(),
@@ -56,19 +53,22 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
           this.options.hermetic && this.options.privateHome !== null
             ? this.options.privateHome.dir
             : null,
-        autonomy: this.options.autonomy,
-        model: this.options.model, cwd: this.options.cwd,
+        autonomy: this.options.autonomy, sandboxed: this.options.sandboxed, projectSettings: this.options.projectSettings === true,
+        model: this.options.model, cwd: this.options.cwd, harnessHome: this.options.harnessHome,
         effort: this.options.effort,
         tools: this.options.tools,
-        sessionDir: extras.sessionDir,
-        mcpExtensionPath: extras.mcpExtensionPath,
+        sessionDir: extras.sessionDir, nativeAgentDir: extras.nativeAgentDir, movePending: this.moveStillPending(),
+        mcpExtensionPath: extras.mcpExtensionPath, denyExtensionPath: extras.denyExtensionPath, budgetExtensionPath: extras.budgetExtensionPath, denyPolicy: extras.denyPolicy,
         providerSettingsPath: extras.providerSettingsPath,
         providerModelId: extras.providerModelId,
         geminiHome: extras.geminiHome,
         geminiPolicyPath: extras.geminiPolicyPath,
-        qwenPlaywrightPath: extras.qwenPlaywrightPath,
+        qwenPlaywrightPath: extras.qwenPlaywrightPath, openhandsPersistenceDir: extras.openhandsPersistenceDir, openhandsOwnRoute: extras.openhandsOwnRoute,
         playwrightMcp: this.options.playwrightMcp === true,
       });
+    // A --rebind-cwd move the harness makes as a copy (turn-driver-move.ts).
+    if (this.moveIsPending() && !(await this.moveNativeSession(input))) { cleanup.finalize(); return; }
+    const buildArgv = (extras: TurnProviderExtras): string[] => this.options.profile.buildTurnCommand(input(extras));
     let proc: SessionProcess;
     let spawn: Promise<SessionProcess> | null = null;
     const agent = this.options.profile.agent;
@@ -98,9 +98,9 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
       return;
     }
     this.turnProc = proc;
-    proc.exited.then((outcome) => {
-      void this.onTurnExited(proc, outcome);
-    });
+    proc.exited.then((outcome) => { if (this.turnProc === proc) this.turnLeaderExited = true; void this.onTurnExited(proc, outcome); });
+    // Interrupted while spawning: stopped, and no prompt is written (a failed write would end the session as a crash).
+    if (this.turnInterrupted) { proc.requestStop(); return; }
     if (this.options.profile.promptCarrier === "stdin") {
       const written = proc.writeRaw(text);
       if (!written.ok) {
@@ -148,11 +148,8 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
       return;
     }
     const stdout = this.turnStdout.join("\n");
-    const verdict = parse(stdout, this.nativeSessionId());
-    const exitDetail =
-      outcome.code !== null
-        ? `code ${outcome.code}`
-        : `signal ${outcome.signal ?? "unknown"}`;
+    const verdict = parse(stdout, this.nativeSessionId(), { tools: this.options.tools });
+    const exitDetail = outcome.code !== null ? `code ${outcome.code}` : `signal ${outcome.signal ?? "unknown"}`;
     if (verdict.noWire) {
       this.emitError(
         true,
@@ -214,9 +211,9 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
       this.applyStreamEvent(this.options.profile.parseStreamLine(line, this.nativeSessionId() ?? ""), line);
       return;
     }
-    // Whole-stdout wire: the line joins the buffer the turn's exit
-    // parses; nothing is emitted mid-turn.
-    this.turnStdout.push(line);
+    this.turnStdout.push(line); // the turn's exit parses the buffer; a profile's peek reports what one line already tells
+    const peek = this.fsm.state === "turn_active" ? this.options.profile.peekLine?.(line) : undefined;
+    if (peek) this.emit(buildEvent(++this.seq, this.sessionIdOrEmpty(), "delta" in peek ? "assistant_delta" : "usage", null, { ...peek, turn_id: this.fsm.activeTurn }));
   }
 
   /** The line-stream arm (gemini's stream-json): events apply as they
@@ -289,6 +286,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
         if (event.failsTurn && this.turnError === null) this.turnError = event.message;
         return;
       case "result":
+        this.turnResultSeen = true;
         this.turnUsage = event.usage;
         if (event.failed && this.turnError === null) {
           this.turnError = event.failureReason ?? "the harness reported a failed result";
@@ -300,10 +298,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
   /** The line-stream turn verdict (gemini): the events already applied;
    * the exit code and the stream's own error state decide. */
   protected applyStreamVerdict(outcome: SessionChildOutcome): void {
-    const exitDetail =
-      outcome.code !== null
-        ? `code ${outcome.code}`
-        : `signal ${outcome.signal ?? "unknown"}`;
+    const exitDetail = outcome.code !== null ? `code ${outcome.code}` : `signal ${outcome.signal ?? "unknown"}`;
     if (this.sessionId === null) {
       // A null id here means the wire never named the identity at all
       // (a line-stream deferred agent): the untrackable rule.
@@ -322,6 +317,12 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
         exitDetail
       );
       return;
+    }
+    if (this.options.profile.streamEndsWithResult === true && !this.turnResultSeen && outcome.code === 0 && this.turnError === null) {
+      // Exit 0 without the terminal event: the stream was cut short. The
+      // turn fails, and the session ends nonzero as after a failed process.
+      this.turnError = `the ${this.options.profile.agent} stream ended without its result event (the process exited with ${exitDetail})`;
+      this.sawHarnessFailure = true;
     }
     const failed = outcome.code !== 0 || this.turnError !== null;
     this.completeTurnPair(failed, exitDetail, this.turnUsage ?? emptyUsage());
@@ -349,9 +350,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
         turn_id: turnId,
         finish: "failed",
         ...this.modelFields(),
-        reason:
-          this.turnError ??
-          `the process exited with ${exitDetail} and named no session id`,
+        reason: this.turnError ?? `the process exited with ${exitDetail} and named no session id`,
         usage: verdict.usage,
       })
     );
@@ -419,7 +418,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
    * process's tree settled (onTurnExited), so this is also where a
    * mid-turn adopt (the line-stream wires) settles the private home:
    * no child is writing anymore. */
-  private completeTurnPair(
+  protected completeTurnPair(
     failed: boolean,
     exitDetail: string,
     usage: ResultUsageBlock
@@ -428,8 +427,8 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
     if (turnId === null) return;
     const homeSettled = this.settlePrivateHome();
     failed ||= !homeSettled;
-    const completion = this.out.completeTurn(turnId, failed ? "failed" : "end",
-      failed ? this.turnError ?? `the process exited with ${exitDetail}` : undefined);
+    const completion = this.turnInterrupted && homeSettled ? this.out.completeTurn(turnId, "interrupted", INTERRUPTED_REASON)
+      : this.out.completeTurn(turnId, failed ? "failed" : "end", failed ? this.turnError ?? `the process exited with ${exitDetail}` : undefined);
     const error = this.fsm.transition({ kind: "turn_completed", turnId });
     if (error !== null) {
       this.emitError(true, "codemux", error.message);
@@ -487,6 +486,7 @@ export abstract class TurnDriverTurns extends TurnDriverRecord {
     this.turnUsage = null;
     this.turnModelEffective = null;
     this.turnError = null;
+    this.turnResultSeen = false;
     this.turnPrompt = null;
     this.turnStdout = [];
     this.emit(

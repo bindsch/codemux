@@ -10,7 +10,7 @@ import { ExperimentFailure, ExperimentFailureCode } from "../src/experiment-reco
 import type { RunRequest } from "../src/types.js";
 
 const RELAY_HOSTS: string[] = ["experimentKimi", "experimentOpencode", "experimentGemini", "experimentCopilot",
-  "experimentPi", "experimentGoose", "experimentQwen"];
+  "experimentPi", "experimentQwen", "experimentChat"];
 
 function fakeHost(): { relay: { failureError: ExperimentFailure | null; failed: unknown[]; fail(error: unknown): void }; capturedOutput: string; hasOutput: boolean } {
   const relay = {

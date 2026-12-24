@@ -99,7 +99,7 @@ describe("ClaudeStreamParser", () => {
       permissions: true,
       deltas: true,
       file_changes: "derived",
-      usage_stream: false,
+      usage_stream: true,
       resume: true,
     });
   });

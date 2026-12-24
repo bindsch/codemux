@@ -54,6 +54,14 @@ reply = client.chat.completions.create(
   OpenAI shape with the same message and type. A stream that fails after it
   started ends with one `data: {"error": …}` event and no `[DONE]`, and
   codemux cancels the upstream stream so the provider stops generating.
+- The upstream API key is removed from everything a client receives: an
+  upstream that repeats the key in a body, an error or a stream event has
+  it replaced by `[codemux: provider key removed]`, in every spelling a
+  JSON or URL decoder turns back into the key.
+- A streamed answer is read from the upstream only as fast as the client
+  takes it; at most 64 KiB of events wait for a slow client.
+- A body is refused with 413 at the byte that crosses 32 MiB, without
+  waiting for the end of the upload.
   Upstream redirects are refused (`upstream_unreachable`), never followed,
   so the key never reaches another host.
 - `codemux complete once -f req.json --provider …` forwards one request from
@@ -138,8 +146,18 @@ validation, including from error envelopes, non-2xx bodies, and failing stream
 events. All use the same model and tier pricing rules. A non-2xx response
 without billing evidence is unbilled; an unreadable error body or one over
 1 MiB returns 502 and stops with `cost_unknown`. Partial counts remain visible in the ledger, with
-missing counts recorded as null. Partial charges count toward spend, while
-the unknown-cost stop still applies.
+missing counts recorded as null. A charge the provider reports in the last
+usage of a fully read response is that response's known cost, with or
+without token counts; the ledger then records the missing counts as null and
+the server keeps serving. A charge followed by a later usage event without
+one is not final. Partial charges, from a cut stream or an in-stream error,
+count toward spend, while the unknown-cost stop still applies.
+A translated Anthropic answer whose endpoint reported no count states that
+count as `null` in `usage` (`prompt_tokens`, `completion_tokens`,
+`total_tokens`, `prompt_tokens_details.cached_tokens`), never as `0`.
+Usage within one response is cumulative: each token counter and the reported
+charge keep the largest value any usage event of the response stated, so a
+later, smaller statement does not lower the recorded usage or the spend.
 Supplied non-object usage (for example, `"usage": []`) also stops with
 `cost_unknown`, even after earlier valid counts or before later valid
 usage. Earlier counts and reported charges remain in the ledger, but
@@ -319,8 +337,12 @@ Tier capacity is never served at a premium the price table undercounts.
 
 `ping` events produce nothing. Every other native event is retained in
 the top-level `anthropic` field of its translated chunk. Events without an
-OpenAI delta use empty choices. `content_block_stop` also supplies
-`arguments: "{}"` for a client tool call that streamed no arguments.
+OpenAI delta use empty choices. A client tool call's `input` at
+`content_block_start` is held until `content_block_stop`. Non-empty
+`input_json_delta` fragments replace it, as in Anthropic's own stream
+accumulation. Without them, `content_block_stop` supplies it as
+`arguments` (`"{}"` for an empty input), the same value the non-streaming
+answer carries.
 Thinking, citations, server-tool results, and other published content
 variants remain in the native extension; server tools are never presented
 as client tool calls. Invalid blocks, unknown discriminators, and error

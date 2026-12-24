@@ -14,6 +14,7 @@ import type {
   RunResult,
 } from "../types.js";
 import { copilotLoginState, loginHome, type LoginState } from "../harness-health.js";
+import { brandStateRoot } from "../harness-state-roots.js";
 import { createCopilotHermeticHome } from "../copilot-hermetic.js";
 import { copilotPlainResult, copilotResult } from "../result-envelope/copilot.js";
 import { StreamDropFold } from "../stream-drop-fold.js";
@@ -28,6 +29,8 @@ import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { CopilotExperimentRun } from "../copilot-experiment-run.js";
 import { buildCopilotRpcLaunch } from "../session/copilot-rpc-config.js";
 import { CopilotModelRun } from "../copilot-model-run.js";
+import { assertCopilotRecordBudget, copilotObservedResult, copilotRecordBudgetTried, copilotSpendWatch } from "./copilot-spend.js";
+import { sandboxRestrictsNetwork } from "../sandbox.js";
 
 const PKG_CACHE_ENV = "COPILOT_PKG_CACHE_HOME";
 const CACHE_ENV = "COPILOT_CACHE_HOME";
@@ -88,9 +91,15 @@ export class CopilotAdapter extends BaseAdapter {
       supportsHermetic: true,
       supportsToolSelection: true,
       supportsResultJson: true,
-      supportsProviderOverride: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's provider meter on an override run
     };
   }
+
+  /** On a GitHub login a run or check keeps the limit from Copilot's usage events (src/adapters/copilot-spend.ts). */
+  override recordsBudget(): boolean { return this.meteredCommand && copilotProvider(this.environment) === null && copilotRecordBudgetTried(); }
+  private keepsRecordBudget(request: RunRequest): boolean { return request.maxBudgetUsd !== undefined && this.recordsBudget(); }
+  /** Whether the run is the observed RPC session: a --result-json run, and an own-login run under a limit. */
+  observesRun(request: RunRequest): boolean { return !request.experimentMcp && (request.resultJson === true || this.keepsRecordBudget(request)); }
 
   override mapAutonomy(level: AutonomyLevel): string[] {
     switch (level) {
@@ -123,7 +132,7 @@ export class CopilotAdapter extends BaseAdapter {
 
   /** The real copilot config directory the private home's parent lives under. */
   private realConfigDir(): string {
-    return join(loginHome(this.environment), ".copilot");
+    return brandStateRoot("copilot", loginHome(this.environment));
   }
 
   override prepareRun(
@@ -133,6 +142,8 @@ export class CopilotAdapter extends BaseAdapter {
     launch: LaunchIntent = {}
   ): CopilotRunContext {
     if (launch.printOnly && request.experimentMcp) throw new UsageRefusalError("Copilot experiment MCP cannot be prepared for a print-only preview");
+    if (this.keepsRecordBudget(request)) assertCopilotRecordBudget(request, this.providerPrice(),
+      request.sandboxNoNet === true || _sandboxTrust === "untrusted" || (sandboxOptions !== undefined && sandboxRestrictsNetwork(sandboxOptions)));
     if (request.experimentProjectSettings) {
       validateCopilotProjectSettingsRun(request);
       if (sandboxOptions === undefined) {
@@ -141,7 +152,7 @@ export class CopilotAdapter extends BaseAdapter {
     }
     const context: CopilotRunContext = launch.printOnly ? previewCopilotRun(request, this.realConfigDir(), copilotProvider(this.environment)) : {};
     if (launch.printOnly) {
-      if (request.resultJson) this.prepareCopilotModelRun({ ...request, sandboxTrust: _sandboxTrust }, context, true);
+      if (this.observesRun(request)) this.prepareCopilotModelRun({ ...request, sandboxTrust: _sandboxTrust }, context, true);
       if (request.experimentProjectSettings) applyCopilotProjectSandbox(sandboxOptions!, this.realConfigDir(), context.copilotHermeticHome!.home,
         [context.copilotUsageFile?.path, context.copilotProviderFile?.path].filter((path): path is string => path !== undefined).map(dirname));
       return context;
@@ -195,13 +206,15 @@ export class CopilotAdapter extends BaseAdapter {
 
   /** Shared launch calls this only after its sandbox/network validation. */
   prepareCopilotModelRun(request: RunRequest, context: CopilotRunContext, printOnly = false): void {
-    if (request.sandboxNoNet || request.sandboxTrust === "untrusted") throw new UsageRefusalError("Copilot model-response observation requires network access; it cannot bypass sandbox network denial");
+    // The observer is a loopback endpoint a network-denied sandbox cannot reach: such a run is not observed, and its envelope is built from the wire and the usage file with served_model null.
+    if (request.sandboxNoNet || request.sandboxTrust === "untrusted") return;
     const native = buildCopilotRpcLaunch({ adapter: this, request, context, harnessHome: this.realConfigDir(),
       turn: { text: request.prompt, sessionId: null, firstTurn: true, hermeticHome: context.copilotHermeticHome?.home ?? null,
         autonomy: request.autonomy ?? "read-only", model: request.model, effort: request.effort } });
     context.copilotModelArgv = native.argv;
     if (printOnly) return;
     context.copilotModelRun = new CopilotModelRun(request.prompt, native.config, request.autonomy ?? "read-only");
+    if (this.keepsRecordBudget(request)) context.copilotModelRun.spend = copilotSpendWatch(request, this.providerPrice());
     context.stdoutSink = context.copilotModelRun;
   }
 
@@ -316,6 +329,8 @@ export class CopilotAdapter extends BaseAdapter {
     }
     if (request.autonomy) {
       cmd.push(...this.mapAutonomy(request.autonomy));
+      // A fetch asks for a URL permission and a headless run has no one to ask ("Permission denied and could not request permission from user"). The TUI keeps Copilot's prompt.
+      if (request.autonomy !== "high" && request.tools !== "none" && request.web !== false) cmd.push("--allow-all-urls");
     }
     if (request.effort) {
       cmd.push(...this.mapEffort(request.effort));
@@ -328,7 +343,7 @@ export class CopilotAdapter extends BaseAdapter {
         "--deny-tool", "github-mcp-server(web_search)");
     }
     const playwright = buildCopilotPlaywrightMcp(request.sandboxed, {
-      enabled: request.enablePlaywrightMcp,
+      enabled: request.enablePlaywrightMcp, autonomy: request.autonomy,
       forbiddenRoot: request.cwd ?? process.cwd(), pathEnv: this.executionPathEnv(),
     });
     cmd.push(...playwright.args);
@@ -353,8 +368,7 @@ export class CopilotAdapter extends BaseAdapter {
 
   override processRunResult(result: RunResult, request: RunRequest, context?: RunContext): RunResult {
     const modelRun = (context as CopilotRunContext | undefined)?.copilotModelRun;
-    if (modelRun) return copilotResult(result, request, modelRun.usage
-      ? { usage: modelRun.usage, servedModel: modelRun.evidence.servedModel } : { error: "native usage is missing" });
+    if (modelRun) return copilotObservedResult(result, request, modelRun, (shaped, metrics) => copilotResult(result, shaped, metrics));
     const experiment = (context as CopilotRunContext | undefined)?.experimentCopilot;
     if (experiment) {
       const processed = copilotResult(result, { ...request, resultJson: request.resultJson ?? false },
@@ -465,7 +479,7 @@ export class CopilotAdapter extends BaseAdapter {
     }
     const playwright = buildCopilotPlaywrightMcp(sandboxed, {
       enabled: enablePlaywrightMcp, forbiddenRoot: cwd ?? process.cwd(),
-      pathEnv: this.executionPathEnv(),
+      pathEnv: this.executionPathEnv(), autonomy,
     });
     cmd.push(...playwright.args);
     if (playwright.check !== null) nestedChecks?.push(playwright.check);

@@ -31,7 +31,8 @@ describe("opencode session e2e - honest false capabilities", () => {
     );
     expect(rejections.map((event) => [event.input_seq, event.reason])).toEqual([
       [2, "unsupported"],
-      [4, "unsupported"],
+      // The session has a permission channel (ACP turns at --auto low): a decision that names no pending request is unknown.
+      [4, "unknown_request"],
     ]);
     send(session.driver, { type: "shutdown" });
     expect(await session.code).toBe(0);

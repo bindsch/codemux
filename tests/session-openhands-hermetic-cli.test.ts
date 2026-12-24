@@ -126,7 +126,16 @@ describe("openhands hermetic sessions", () => {
       for (const entry of f.observations()) {
         expect(entry.cwdHooks).toBe(project);
         expect(entry.homeHooks).toBeNull();
+        // The mode runs at --auto low, where each turn is one connection to `openhands acp` (src/session/openhands-acp.ts).
+        // The ACP agent reads no model settings from the environment, so the override is in the private home's settings file.
+        expect(entry.acp).toBe(true);
+        expect((entry.args as string[])[0]).toBe("acp");
+        // The endpoint is the session's provider meter, which stands in front of the override's.
+        const llm = JSON.parse(entry.settings as string).llm as Record<string, string>;
+        expect(llm).toMatchObject({ model: "openai/fixture-model", api_key: "synthetic-key" });
+        expect(llm.base_url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
       }
+      expect(f.observations().map((entry) => entry.turns)).toEqual([1, 2]);
       const record = readRegistry(f.registryFile);
       if (record.outcome === "ok") expect(record.file.sessions[0]).toMatchObject({ project_settings: true, hermetic: true });
       // A plain hermetic session refuses the same working directory.

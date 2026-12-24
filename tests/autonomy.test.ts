@@ -1,6 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import { AGENT_IDS, getAdapter } from "../src/adapters/index.js";
 import { AUTONOMY_EQUIVALENCE, type AutonomyCarrier } from "../src/autonomy.js";
+import { CURSOR_LOW_TOOLS, CURSOR_READ_ONLY_TOOLS } from "../src/cursor-run-command.js";
 import {
   AUTONOMY_LEVELS,
   type AgentId,
@@ -52,8 +53,8 @@ const GOLDEN_MAP_AUTONOMY: Record<AgentId, Record<AutonomyLevel, string[]>> = {
     high: ["--allow-all"],
   },
   cursor: {
-    "read-only": ["--mode", "plan"],
-    low: [],
+    "read-only": ["--mode", "plan", "--force", "--allowed-tools", CURSOR_READ_ONLY_TOOLS.join(",")],
+    low: ["--force", "--allowed-tools", CURSOR_LOW_TOOLS.join(",")],
     medium: ["--auto-review"],
     high: ["--force"],
   },
@@ -253,7 +254,7 @@ const GOLDEN_CARRIERS: Record<AgentId, Record<AutonomyLevel, AutonomyCarrier>> =
   },
   cursor: {
     "read-only": "native",
-    low: "default",
+    low: "native",
     medium: "native",
     high: "native",
   },

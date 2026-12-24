@@ -241,6 +241,8 @@ function cloneConfig(config: CodemuxConfig): CodemuxConfig {
     defaultAgent: config.defaultAgent,
     ...(config.sandboxLoginStore === undefined ? {} : { sandboxLoginStore: config.sandboxLoginStore }),
     ...(config.sandboxNoLoginStore === undefined ? {} : { sandboxNoLoginStore: config.sandboxNoLoginStore }),
+    ...(config.sandboxAllowRo === undefined ? {} : { sandboxAllowRo: [...config.sandboxAllowRo] }),
+    ...(config.claudeSharedLoginConcurrency === undefined ? {} : { claudeSharedLoginConcurrency: config.claudeSharedLoginConcurrency }),
     models: cloneModels(config.models),
     quota: config.quota === false ? false : { ...config.quota },
   };
@@ -315,7 +317,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
     }
     const userConfig = parsed ?? {};
     const unknownKeys = Object.keys(userConfig).filter(
-      (key) => key !== "defaultAgent" && key !== "models" && key !== "quota" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore"
+      (key) => key !== "defaultAgent" && key !== "models" && key !== "quota" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore" && key !== "sandboxAllowRo" && key !== "claudeSharedLoginConcurrency"
     );
     if (unknownKeys.length > 0) {
       throw new ConfigError(
@@ -347,10 +349,24 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
       throw new ConfigError("sandboxNoLoginStore must be a boolean");
     }
 
+    const allowRo = userConfig.sandboxAllowRo;
+    if (allowRo !== undefined && (!Array.isArray(allowRo) ||
+        allowRo.some((path) => typeof path !== "string" || !isAbsolute(path) || path.includes("\0")))) {
+      throw new ConfigError("sandboxAllowRo must be a list of absolute paths");
+    }
+
+    // The same bounds as the environment variable (src/claude-shared-login.ts).
+    const sharedLogin = userConfig.claudeSharedLoginConcurrency;
+    if (sharedLogin !== undefined && (typeof sharedLogin !== "number" || !Number.isInteger(sharedLogin) || sharedLogin < 0 || sharedLogin > 1024)) {
+      throw new ConfigError("claudeSharedLoginConcurrency must be a whole number from 0 to 1024 (0 means no limit)");
+    }
+
     return {
       defaultAgent,
       models,
       quota,
+      ...(sharedLogin === undefined ? {} : { claudeSharedLoginConcurrency: sharedLogin as number }),
+      ...(allowRo === undefined ? {} : { sandboxAllowRo: [...(allowRo as string[])] }),
       ...(userConfig.sandboxLoginStore === undefined ? {} : { sandboxLoginStore: userConfig.sandboxLoginStore as boolean }),
       ...(userConfig.sandboxNoLoginStore === undefined ? {} : { sandboxNoLoginStore: userConfig.sandboxNoLoginStore as boolean }),
     };

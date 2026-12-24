@@ -41,7 +41,8 @@ export function parseClineHistoryUsage(stdout: string, sessionId: string, cwd: s
 export function clineTurnUsage(before: ResultUsageBlock | null, after: ResultUsageBlock | null): ResultUsageBlock {
   const usage = emptyUsage();
   if (before === null || after === null) return usage;
-  for (const field of Object.keys(usage) as (keyof ResultUsageBlock)[]) {
+  // The numeric fields by name: a block can also carry `cost_source`, a string.
+  for (const field of ["input_tokens", "output_tokens", "cached_input_tokens", "total_tokens", "cost_usd"] as const) {
     const prior = before[field], current = after[field];
     if (prior != null && current != null && current >= prior) usage[field] = current - prior;
   }

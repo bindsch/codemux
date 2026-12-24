@@ -9,7 +9,7 @@ export const FATAL_EXCERPT_BYTES = 4096;
 const UTF8 = new TextEncoder();
 const LOSSY_DECODER = new TextDecoder("utf-8");
 
-export type SessionFatalKind = "line-overflow" | "invalid-utf8" | "handler" | "read-error" | "write-error";
+export type SessionFatalKind = "line-overflow" | "invalid-utf8" | "handler" | "read-error" | "write-error" | "spend-limit";
 
 export type SessionFatal =
   | {
@@ -28,6 +28,13 @@ export type SessionFatal =
       bytes: number;
     }
   | {
+      /** The session's spend limit, kept from the harness's records, was reached (session-budget-carriers.ts). */
+      kind: "spend-limit";
+      /** The message, as text. */
+      error: unknown;
+      bytes: number;
+    }
+  | {
       kind: "read-error" | "write-error";
       /** A harness pipe I/O failure, not harness output. */
       error: unknown;
@@ -38,6 +45,7 @@ export type SessionFatal =
  * error instead of harness bytes; every driver reports them the same. */
 export function codemuxFatalMessage(fatal: Extract<SessionFatal, { error: unknown }>): string {
   const detail = fatal.error instanceof Error ? fatal.error.message : String(fatal.error);
+  if (fatal.kind === "spend-limit") return detail;
   return fatal.kind === "handler"
     ? `internal error while processing a harness line: ${detail}`
     : fatal.kind === "write-error" ? `writing the harness's stdin failed: ${detail}`

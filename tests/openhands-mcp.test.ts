@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { OpenHandsAdapter } from "../src/adapters/openhands.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST } from "../src/mcp.js";
+import { PLAYWRIGHT_MCP_AGENTS } from "../src/mcp.js";
 import {
   openhandsMcpConfigPath,
   plantOpenhandsPlaywrightMcp,
@@ -31,11 +31,12 @@ describe("openhands playwright MCP carrier", () => {
 
   test("plants the trust-checked server at the mcp.json path", () => {
     const root = fakePlaywrightRoot();
-    const dir = mkdtempSync(join(tmpdir(), "codemux-openhands-persist-"));
+    const home = mkdtempSync(join(tmpdir(), "codemux-openhands-persist-")), dir = join(home, ".openhands");
     try {
       const planted = plantOpenhandsPlaywrightMcp(dir, {
         pathEnv: `${root}:${process.env.PATH ?? ""}`,
-        forbiddenRoot: dir,
+        forbiddenRoot: home,
+        autonomy: "high",
       });
       expect(planted.path).toBe(join(dir, "mcp.json"));
       expect(openhandsMcpConfigPath(dir)).toBe(planted.path);
@@ -47,27 +48,55 @@ describe("openhands playwright MCP carrier", () => {
       expect(planted.check).not.toBeNull();
       // A reused dir with an existing mcp.json fails loudly, never merges.
       expect(() => plantOpenhandsPlaywrightMcp(dir, {
-        pathEnv: `${root}:${process.env.PATH ?? ""}`, forbiddenRoot: dir,
+        pathEnv: `${root}:${process.env.PATH ?? ""}`, forbiddenRoot: home,
       })).toThrow();
     } finally {
       rmSync(root, { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 
   test("the adapter refuses the flag without --hermetic", () => {
     const adapter = new OpenHandsAdapter({ HOME: "/h" });
-    // Today the shared agent gate refuses openhands outright (the
-    // activation patch extends PLAYWRIGHT_MCP_AGENTS); the adapter's own
-    // hermetic rule — the persistence dir a plant needs is private only
-    // under --hermetic — is the backstop that gate change exposes, so
-    // both refusals are pinned by shape.
+    // The shared gate lists openhands; the adapter's own rule is that the
+    // persistence dir a plant needs is private only under --hermetic.
+    expect(PLAYWRIGHT_MCP_AGENTS).toContain("openhands");
     expect(() => adapter.validateRunRequest({
       agent: "openhands", prompt: "p", sandboxed: true, enablePlaywrightMcp: true,
-    })).toThrow(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
+    })).toThrow("openhands --enable-playwright-mcp requires --hermetic");
+    // With tools removed there is nothing to call the server with.
     expect(() => adapter.validateRunRequest({
-      agent: "openhands", prompt: "p", sandboxed: true, enablePlaywrightMcp: true,
-    })).toThrow(/claude, zai, opencode/);
+      agent: "openhands", prompt: "p", sandboxed: true, enablePlaywrightMcp: true, hermetic: true, tools: "none",
+    })).toThrow("--hermetic and --tools none cannot be combined with --enable-playwright-mcp");
+    expect(() => adapter.validateTuiRequest(undefined, undefined, "low", undefined, [], true))
+      .toThrow("--enable-playwright-mcp is not available in the openhands TUI: use run --hermetic");
+  });
+
+  test("a session turn replaces its own earlier plant and refuses a directory in its place", () => {
+    const root = fakePlaywrightRoot();
+    const home = mkdtempSync(join(tmpdir(), "codemux-openhands-session-")), dir = join(home, ".openhands");
+    const options = { pathEnv: `${root}:${process.env.PATH ?? ""}`, forbiddenRoot: home, replace: true, autonomy: "high" as const };
+    try {
+      const first = plantOpenhandsPlaywrightMcp(dir, options);
+      writeFileSync(first.path, "stale");
+      const second = plantOpenhandsPlaywrightMcp(dir, options);
+      expect(JSON.parse(readFileSync(second.path, "utf8")).mcpServers.playwright.command)
+        .toBe(realpathSync(join(root, "playwright-mcp")));
+      // A link left in place is removed, never written through.
+      const outside = join(root, "outside.json");
+      writeFileSync(outside, "untouched");
+      rmSync(second.path);
+      symlinkSync(outside, second.path);
+      plantOpenhandsPlaywrightMcp(dir, options);
+      expect(readFileSync(outside, "utf8")).toBe("untouched");
+      expect(lstatSync(second.path).isSymbolicLink()).toBe(false);
+      rmSync(second.path);
+      mkdirSync(second.path);
+      expect(() => plantOpenhandsPlaywrightMcp(dir, options)).toThrow("cannot replace the directory");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("a hermetic prepareRun plants mcp.json in the private persistence dir", () => {
@@ -80,7 +109,7 @@ describe("openhands playwright MCP carrier", () => {
     try {
       const context = adapter.prepareRun({
         agent: "openhands", prompt: "p", hermetic: true, sandboxed: true,
-        enablePlaywrightMcp: true, cwd,
+        enablePlaywrightMcp: true, cwd, autonomy: "high",
       });
       const persistence = join(context.openhandsHermeticHome!.home, ".openhands");
       const config = JSON.parse(

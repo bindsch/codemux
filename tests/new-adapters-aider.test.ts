@@ -29,7 +29,9 @@ describe("AiderAdapter", () => {
       // clean-working-directory rule close the config layers the pinned
       // flags never could (docs/isolation.md names the channels).
       supportsHermetic: true,
+      supportsResultJson: true,
       supportsProviderOverride: true,
+      budgetLimit: true,
       supportsToolSelection: true,
     });
   });
@@ -239,7 +241,7 @@ describe("AiderAdapter run parity", () => {
     }
   });
 
-  test("--result-json stays refused: aider 0.86.2 has no JSON output mode", () => {
-    expect(new AiderAdapter().capabilities().supportsResultJson ?? false).toBe(false);
+  test("--result-json is accepted: codemux builds the envelope aider 0.86.2 cannot print", () => {
+    expect(new AiderAdapter().capabilities().supportsResultJson).toBe(true);
   });
 });

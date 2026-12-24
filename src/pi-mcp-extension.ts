@@ -28,7 +28,13 @@ export interface PiMcpExtensionApi {
 export interface PiMcpExtensionOptions {
   name: string;
   exclusive: boolean;
-  /** Experiment tool deadline only; ordinary MCP calls have no added timeout. */
+  /** Tools of the server whose name starts with one of these are not
+   * registered: the model is not told about them and cannot call them
+   * (the Playwright code-execution tools below medium autonomy,
+   * playwright-code-tools.ts). Data, not a function: this module is
+   * serialized into the generated extension without imports. */
+  omitToolPrefixes?: readonly string[];
+  /** Experiment tool deadline. An ordinary MCP call is bounded by the transport (pi-mcp-stdio.ts). */
   toolTimeoutMs?: number;
   record(kind: string, fields: ObjectValue): void;
 }
@@ -52,7 +58,10 @@ export async function installPiMcpExtension(
   const results = new Map<string, { content: unknown[]; isError: boolean }>();
   const calls = new Set<string>();
   const names = new Set<string>();
-  const existing = new Set(pi.getActiveTools());
+  // Pi 0.85.1 refuses getActiveTools and setActiveTools while an extension
+  // loads ("Extension runtime not initialized"), so this function calls
+  // them only inside the session_start handler. Pi's tool registry is
+  // keyed by name and the mcp__<server>__ prefix is no built-in tool name.
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -81,11 +90,13 @@ export async function installPiMcpExtension(
         const tool = object(value);
         const name = `mcp__${options.name}__${String(tool.name)}`;
         if (typeof tool.name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tool.name) ||
-            name.length > 64 || names.has(name) || existing.has(name) ||
+            name.length > 64 || names.has(name) ||
             (tool.description !== undefined && typeof tool.description !== "string")) {
           throw new Error("pi MCP tool name or description is invalid or duplicated");
         }
         object(tool.inputSchema);
+        // An omitted tool is validated like the others and then left out.
+        if ((options.omitToolPrefixes ?? []).some((prefix) => (tool.name as string).startsWith(prefix))) continue;
         names.add(name);
         definitions.push(tool);
       }

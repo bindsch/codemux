@@ -1,7 +1,7 @@
 import { executableCheck, resolveTrustedExecutable } from "./executable-security.js";
 import { compareVersions } from "./harness-compatibility.js";
 import { OUTPUT_LIMIT_EXIT_CODE, runCapturedCommand, validateTimeout } from "./process-runner.js";
-import { runOutputProbe, versionAnswer } from "./output-probe.js";
+import { PROBE_CWD, runOutputProbe, versionAnswer } from "./output-probe.js";
 import type { AgentId } from "./types.js";
 import { escapeForTerminal, parseUsageSnapshot, type UsageSnapshot } from "./usage-protocol.js";
 import { UsageRefusalError } from "./validation.js";
@@ -140,7 +140,6 @@ export const readUsagemuxVersion = async (
   }
   try {
     const result = await runOutputProbe([binary, "--version"], {
-      cwd: workdir,
       env: environment,
       timeoutMs: 10_000,
     }, versionAnswer(/usagemux\s+(\d+\.\d+\.\d+)/));
@@ -226,7 +225,8 @@ export const fetchUsageSnapshot = async (
     result = await runCapturedCommand(
       [binary, ...buildUsagemuxArguments(clients, timeoutMs)],
       {
-        cwd: workdir,
+        // Outside the sandbox, so not in the run's working directory (output-probe.ts).
+        cwd: PROBE_CWD,
         env: environment,
         timeoutMs: processTimeoutMs,
         requiredPaths: [binary],

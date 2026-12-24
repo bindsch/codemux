@@ -29,7 +29,9 @@ The [adapter registry](../src/adapters/index.ts) maps agent IDs to adapters.
 validation, per-run preparation, command/environment construction, result
 processing, and cleanup. Adapter instances do not own mutable session
 state. [harness-compatibility.ts](../src/harness-compatibility.ts) supplies
-minimum versions; session floors are separately defined in session modules.
+minimum versions. Session and experiment floors are defined in one table,
+`FEATURE_FLOORS` in [harness-contracts.ts](../src/harness-contracts.ts), which
+the session modules read.
 
 ## One-shot runs and TUI
 
@@ -68,11 +70,14 @@ the provider modules translate operator login or explicit overrides into
 the selected harness's carriers. Provider overrides reuse these seams for
 sessions. [hermetic-home.ts](../src/hermetic-home.ts) manages isolated
 per-run homes and bounded cleanup. Hermetic runs and persistent sessions
-have different state lifetimes: fourteen hermetic session agents hold
+have different state lifetimes: fifteen hermetic session agents hold
 a session-lifetime private home across turns and
 `--resume`, and `--final` or the stale sweep removes it
 ([sessions](sessions.md#hermetic-sessions)). Qwen uses safe mode and keeps
-no session-keyed home; Cursor refuses hermetic sessions.
+no session-keyed home, except in a sandboxed session under
+`--sandbox-strict` or `--experiment-project-settings`, which runs from a
+home under `.codemux-hermetic/strict-sessions/<id>` that lasts for the
+session.
 See [authentication](authentication.md) and [isolation](isolation.md).
 
 ## Sessions

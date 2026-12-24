@@ -1,3 +1,5 @@
+// Re-exported for the launch path, which applies it beside the policy.
+export { shadowHermeticInstructions } from "./hermetic-shadow.js";
 import { isAbsolute } from "node:path";
 import { canonicalSandboxBlockPath } from "./session/registry/format.js";
 import type { AgentId, AutonomyLevel } from "./types.js";
@@ -21,6 +23,8 @@ export interface SandboxPolicyOverrides {
   accountId?: string;
   /** Extra paths scode must block (see SandboxOptions). */
   blockPaths?: readonly string[];
+  /** The launch attaches the Playwright MCP server (see SandboxOptions). */
+  playwrightMcp?: boolean;
 }
 
 // These are security invariants, not defaults: callers cannot disable them.
@@ -50,6 +54,7 @@ export function resolveSandboxOptionsForAgent(
   if (overrides.noLoginStore) options.noLoginStore = true;
   if (overrides.strict) options.strict = true;
   if (overrides.scrubEnv) options.scrubEnv = true;
+  if (overrides.playwrightMcp) options.playwrightMcp = true;
   if (overrides.accountFile) options.accountFile = overrides.accountFile;
   if (overrides.accountId) options.accountId = overrides.accountId;
   if (overrides.blockPaths && overrides.blockPaths.length > 0) {

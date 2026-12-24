@@ -8,6 +8,14 @@
  * arm table stays one branch per agent family.
  */
 
+import { sandboxIsStrict } from "../sandbox.js";
+import { openPiDenyDirectory, type PiDenyDirectory } from "./pi-deny.js";
+import { PI_ASK_EXTENSION_NAME, piAskExtension } from "./pi-ask.js";
+import { PI_SESSION_BUDGET } from "./session-budget-carriers.js";
+import { prepareGooseSessionOwn } from "./goose-session-own.js";
+import { openhandsSessionStoredLlm } from "./openhands-home.js";
+import { openQwenSessionStrictHome, qwenUsesApiKey, qwenSessionStrictHomePath, removeQwenSessionStrictHome } from "../qwen-strict-home.js";
+import { plantDroidPlaywrightMcp, removeDroidPlaywrightMcp } from "../droid-mcp.js";
 import { randomUUID } from "node:crypto";
 import { effectiveLoginStoreGrant } from "../sandbox-login-policy.js";
 import { dirname, join } from "node:path";
@@ -17,6 +25,7 @@ import { CopilotRpcSessionDriver } from "./copilot-rpc-driver.js";
 import type { TurnAgentDriverOptions } from "./turn-driver-types.js";
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
 import { droidProviderModelId } from "../droid-provider.js";
+import { prepareOpenhandsSessionTurn } from "./openhands-turn.js";
 import { UsageRefusalError } from "../validation.js";
 import { assertNoCallerBlockOverStateDirs, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
 import type { ClineRunContext } from "../cline-config.js";
@@ -31,33 +40,32 @@ function clineOverlayAssignments(env: Readonly<Record<string, string>>): string[
   return ["CLINE_PROVIDER_SETTINGS_PATH", "CLINE_GLOBAL_SETTINGS_PATH", "CLINE_MCP_SETTINGS_PATH"]
     .filter((name) => env[name] !== undefined).map((name) => `${name}=${env[name]}`);
 }
-import type {
-  AgentId,
-  AutonomyLevel,
-  ReasoningEffort,
-  RunRequest,
-} from "../types.js";
+import type { AgentId, AutonomyLevel, ReasoningEffort, RunRequest } from "../types.js";
+import { acpAskLaunch, AcpAskSessionDriver, prepareOpenhandsAcpSettings } from "./acp-ask-launch.js";
+import { withholdCursorLoginStore } from "../cursor-hermetic.js";
 import { CURSOR_DRIVER_PROFILE } from "./cursor-driver.js";
-import { DROID_DRIVER_PROFILE } from "./droid-driver.js";
+import { createDroidDriverProfile, DROID_DRIVER_PROFILE, DroidAskSessionDriver } from "./droid-driver.js";
 import { PI_DRIVER_PROFILE } from "./pi-driver.js";
 import { QWEN_DRIVER_PROFILE } from "./qwen-driver.js";
+import { QwenAskSessionDriver } from "./qwen-ask-driver.js";
 import { prepareQwenSessionPlaywright } from "./qwen-playwright.js";
 import { GEMINI_ACP_DRIVER_PROFILE, GeminiAcpSessionDriver } from "./gemini-acp-driver.js";
 import { prepareGeminiSessionSettings } from "./gemini-settings.js";
+import { isGeminiStrictSession, refreshGeminiStrictSessionLogin } from "./gemini-strict-home.js";
 import { PiRpcSessionDriver } from "./pi-rpc-driver.js";
 import { piNativeSessionDir } from "../pi-launch.js";
 import type { PiMcpRunContext } from "../pi-mcp-launch.js";
 import { piProviderModelSelector } from "../pi-provider.js";
 import { COPILOT_DRIVER_PROFILE } from "./copilot-driver.js";
 import { GOOSE_DRIVER_PROFILE } from "./goose-driver.js";
-import { OPENHANDS_DRIVER_PROFILE } from "./openhands-driver.js";
+import { createOpenhandsDriverProfile, OPENHANDS_DRIVER_PROFILE } from "./openhands-driver.js";
 import { callerHarnessHomeEnvAssignments, type CallerHarnessHome } from "./harness-home.js";
 import { prepareCallerTurnContext } from "./turn-driver-caller-context.js";
 import { TurnAgentSessionDriver } from "./turn-driver.js";
 import type { TurnAgentId, TurnProviderExtras } from "./turn-driver-core.js";
 import {
   openTurnAgentPrivateHome,
-  turnAgentHermeticTurnContext,
+  turnAgentHermeticTurnContext, turnAgentStateRoot,
   turnSessionProviderOverride,
 } from "./turn-driver-homes.js";
 import type { SessionPrivateHome } from "./private-home-types.js";
@@ -91,6 +99,8 @@ export function turnArgvExtras(
 ): TurnProviderExtras {
   if (agent === "qwen") return prepareQwenSessionPlaywright(runLike, prepared, adapter.executionPathEnv());
   if (agent === "pi") return { mcpExtensionPath: (prepared as PiMcpRunContext).piMcpExtension?.path };
+  // A plain OpenHands turn with --effort runs on the run's private persistence directory (openhands-plain-settings.ts).
+  if (agent === "openhands" && prepared.openhandsPlainPersistence !== undefined) return { openhandsPersistenceDir: prepared.openhandsPlainPersistence.dir };
   return {};
 }
 
@@ -117,6 +127,7 @@ export function isTurnAgent(agentId: AgentId): agentId is TurnAgentId {
 }
 
 export interface TurnAgentDriverArmInput {
+  sink?: (line: string) => Promise<void> | void;
   agent: TurnAgentId;
   adapter: BaseAdapter;
   options: SessionCommandOptions;
@@ -135,6 +146,9 @@ export interface TurnAgentDriverArmInput {
   requestedAutonomy: AutonomyLevel;
   sessionTimeoutMs: number | null;
   turnTimeoutMs?: number | null;
+  permissionTimeoutMs?: number;
+  /** The session meter's per-turn sum (meter-tally.ts), for a driver whose wire names no usage. */
+  meterTally?: import("./meter-tally.js").MeterTally | null;
   shutdownGraceMs: number;
   registryPath: string;
   harnessHome: string;
@@ -193,7 +207,11 @@ export function createTurnAgentDriver(
     turnSandboxOptions,
     callerHome = null,
   } = input;
-  const profile = TURN_AGENT_PROFILES[agent];
+  // Droid and OpenHands keep state between a turn's command and its parse: one profile per driver.
+  // Goose and OpenHands at --auto low run their turns over ACP, where they ask the caller (acp-ask-mode.ts).
+  const asking = acpAskLaunch(agent, { autonomy, denyPolicy: options.permissionPolicy === "deny", tools: runLike.tools });
+  const profile = asking?.profile ?? (agent === "droid" ? createDroidDriverProfile() : agent === "openhands" ? createOpenhandsDriverProfile() : TURN_AGENT_PROFILES[agent]);
+  let piDeny: PiDenyDirectory | null = null;
   // The override the home populate and the per-turn chain share
   // (turn-driver-homes.ts): the four agents whose home or argv an
   // override changes. A partial override refuses here — before any
@@ -211,9 +229,14 @@ export function createTurnAgentDriver(
     profile.identity === "minted" || resumeId !== undefined
       ? (resumeId ?? randomUUID())
       : null;
+  // A strict Gemini session that is not hermetic keeps a home of its own
+  // for the session (gemini-strict-home.ts): strict grants nothing under
+  // the operator's .gemini directory.
+  const geminiStrict = isGeminiStrictSession({ agent, hermetic, callerHome: callerHome !== null, sandboxed: Boolean(options.sandbox),
+    strict: options.sandboxStrict === true, trust: sandboxTrust });
   const privateHome = callerHome ?? openTurnAgentPrivateHome({
     agent,
-    hermetic,
+    hermetic, geminiStrict,
     resumeSessionId: resumeId ?? null,
     sessionId,
     passthroughEnv,
@@ -247,18 +270,53 @@ export function createTurnAgentDriver(
       experimentProjectSettings: agent === "copilot" ? false : runLike.experimentProjectSettings,
       resultJson: agent === "copilot" ? false : runLike.resultJson })
       : prepareCallerTurnContext({ agent, adapter, request: runLike, home: callerHome,
-        override: validatedOverride, model }), (prepared) => {
+        override: validatedOverride, model, denyPolicy: options.permissionPolicy === "deny" }), (prepared) => {
+      // A strict Qwen session runs from a home of its own that lasts for
+      // the session (src/qwen-strict-home.ts); it is never the stored
+      // context's to finalize.
+      // A project-settings session takes the same kind of home without the
+      // operator's settings file, and its turns drop safe mode.
+      const qwenProject = runLike.experimentProjectSettings === true;
+      const qwenStrict = agent === "qwen" && callerHome === null && Boolean(options.sandbox) && sessionId !== null
+        && (qwenProject || sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust }))
+        ? openQwenSessionStrictHome(turnAgentStateRoot(agent, passthroughEnv), sessionId, validatedOverride !== null || qwenUsesApiKey(adapter.buildExecutionEnv({}, runLike.passthroughEnv)), !qwenProject) : null;
+      // --permission-policy deny on goose: chat mode executes no tool (GOOSE_MODE).
+      if (agent === "goose" && options.permissionPolicy === "deny") prepared = { ...prepared, gooseChatOnly: true };
       const context = agent === "cline"
         ? prepareClineSessionSettings({ request: runLike, prepared, privateHome, environment: process.env })
-        : privateHome === null || callerHome !== null ? prepared
-          : { ...prepared, ...turnAgentHermeticTurnContext(agent, privateHome) };
+        : qwenStrict !== null ? { ...prepared, qwenStrictHome: qwenStrict }
+          : privateHome === null || callerHome !== null ? prepared
+            : { ...prepared, ...turnAgentHermeticTurnContext(agent, privateHome),
+              ...(agent === "goose" && validatedOverride === null ? prepareGooseSessionOwn(runLike, privateHome.dir, adapter.ownRouteLocal?.()) : {}) };
       const extras: TurnProviderExtras = agent === "gemini"
         ? prepareGeminiSessionSettings({
           request: runLike, prepared, privateHome: privateHome?.dir ?? null,
           override: validatedOverride, permissionPolicy: options.permissionPolicy,
-          callerOwned: callerHome !== null,
+          callerOwned: callerHome !== null, inherited: geminiStrict,
         }) : turnArgvExtras(agent, runLike, prepared, adapter);
+      if (agent === "openhands" && runLike.enablePlaywrightMcp === true && (privateHome === null || callerHome !== null)) {
+        throw new UsageRefusalError("openhands --enable-playwright-mcp requires --hermetic");
+      }
+      if (agent === "openhands" && privateHome !== null && callerHome === null) {
+        // The run path's carriers, checked and reapplied in the session's
+        // own private home before every turn (openhands-turn.ts).
+        prepared.playwrightMcpCheck = prepareOpenhandsSessionTurn({
+          home: privateHome.dir, tools: runLike.tools, effort: runLike.effort, model: model ?? validatedOverride?.model ?? "codemux-placeholder", stored: openhandsSessionStoredLlm(),
+          ...(runLike.enablePlaywrightMcp === true ? { playwright: { pathEnv: adapter.executionPathEnv(), forbiddenRoot: workdir, autonomy } } : {}),
+        });
+      }
+      if (agent === "droid" && runLike.enablePlaywrightMcp === true && (privateHome === null || callerHome !== null)) {
+        throw new UsageRefusalError("droid --enable-playwright-mcp requires --hermetic");
+      }
+      if (agent === "droid" && privateHome !== null && callerHome === null) {
+        // Each turn installs what its own command asks for (src/droid-mcp.ts).
+        if (runLike.enablePlaywrightMcp === true && options.permissionPolicy !== "deny") prepared.playwrightMcpCheck = plantDroidPlaywrightMcp(privateHome.dir, { pathEnv: adapter.executionPathEnv(), forbiddenRoot: workdir, autonomy }).check;
+        else removeDroidPlaywrightMcp(privateHome.dir);
+      }
       const { runEnv, env } = buildSessionEnvironment(context);
+      if (agent === "openhands" && asking !== null) prepareOpenhandsAcpSettings({ prepared, extras, env, privateHome: privateHome !== null && callerHome === null ? privateHome.dir : null, callerHome: callerHome?.dir ?? null, effort: runLike.effort });
+      // The access token in a strict Gemini session's home expires: copied again for every turn.
+      if (geminiStrict && privateHome !== null) refreshGeminiStrictSessionLogin(privateHome.dir, turnAgentStateRoot(agent, passthroughEnv), validatedOverride !== null, env);
       const launch = {
         env,
         sandboxOptions: turnSandboxOptions(runEnv),
@@ -277,10 +335,51 @@ export function createTurnAgentDriver(
           policy.harnessStateDirs = directories;
         }
       }
+      // A strict sandbox reaches nothing under the operator's .gemini
+      // directory: the session's own home there is granted by its path.
+      if (agent === "gemini" && privateHome !== null && callerHome === null && launch.sandboxOptions !== undefined
+        && sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust })) {
+        const policy = launch.sandboxOptions, directories = [...new Set([...(policy.harnessStateDirs ?? []), privateHome.dir])];
+        assertNoCallerBlockOverStateDirs(policy.blockPaths ?? [], directories);
+        policy.harnessStateDirs = directories;
+      }
+      // A private Cursor home runs with the login store withheld (src/cursor-hermetic.ts).
+      if (agent === "cursor" && privateHome !== null && callerHome === null) withholdCursorLoginStore(launch.sandboxOptions);
+      // The cursor turn's Playwright socket directory, granted for this turn (src/cursor-mcp.ts).
+      if (agent === "cursor" && prepared.playwrightSocketDir && launch.sandboxOptions !== undefined) {
+        launch.sandboxOptions.playwrightSocketDir = prepared.playwrightSocketDir.path;
+      }
+      if (qwenStrict !== null && launch.sandboxOptions !== undefined) {
+        // The per-turn settings file sits under the operator's Qwen home
+        // in a directory codemux made for this turn: granted with the home.
+        const policy = launch.sandboxOptions;
+        const directories = [...(policy.harnessStateDirs ?? []), qwenStrict.home,
+          ...(prepared.qwenEffortSettings ? [dirname(prepared.qwenEffortSettings.path)] : [])];
+        assertNoCallerBlockOverStateDirs(policy.blockPaths ?? [], directories);
+        policy.harnessStateDirs = directories;
+      }
       turnState.launch = launch;
       return { prepared, extras, launch };
     });
     applyTurnProjectSandbox(agent, runLike, launch.sandboxOptions, harnessHome, privateHome?.dir ?? null, prepared);
+    if (agent === "openhands" && adapter.ownRouteLocal?.() !== undefined) extras.openhandsOwnRoute = true;
+    if (agent === "pi" && PI_SESSION_BUDGET.current !== null) extras.budgetExtensionPath = PI_SESSION_BUDGET.current.write();
+    if (agent === "pi" && !hermetic) extras.nativeAgentDir = callerHome === null ? harnessHome : join(callerHome.dir, ".pi", "agent");
+    // --permission-policy deny on pi: an extension that blocks every tool call (pi-deny.ts).
+    // On qwen and droid the policy removes the tools, with the carrier --tools none uses.
+    if ((agent === "qwen" || agent === "droid" || agent === "cursor" || agent === "goose" || agent === "openhands") && options.permissionPolicy === "deny") extras.denyPolicy = true;
+    // --auto low without the deny policy: an extension that asks the caller for what the level does not allow (pi-ask.ts).
+    const piAsks = agent === "pi" && options.permissionPolicy !== "deny" && autonomy === "low" && runLike.tools !== "none";
+    if (agent === "pi" && (options.permissionPolicy === "deny" || piAsks)) {
+      // One directory per session, outside pi's agent directory, granted to this session's turns alone.
+      piDeny ??= openPiDenyDirectory(registryPath, piAsks ? { name: PI_ASK_EXTENSION_NAME, source: piAskExtension() } : undefined);
+      extras.denyExtensionPath = piDeny.write();
+      if (launch.sandboxOptions !== undefined) {
+        const directories = [...new Set([...(launch.sandboxOptions.harnessStateDirs ?? []), piDeny.directory])];
+        assertNoCallerBlockOverStateDirs(launch.sandboxOptions.blockPaths ?? [], directories);
+        launch.sandboxOptions.harnessStateDirs = directories;
+      }
+    }
     if (agent === "pi" && validatedOverride !== null) {
       const selectedModel = model ?? validatedOverride.model;
       if (selectedModel === undefined) throw new UsageRefusalError("pi provider override needs a model");
@@ -302,7 +401,7 @@ export function createTurnAgentDriver(
       ...(prepared.qwenEffortSettings ? [`QWEN_CODE_SYSTEM_SETTINGS_PATH=${prepared.qwenEffortSettings.path}`] : []),
       ...(agent === "cline" ? clineOverlayAssignments(launch.env) : []), ...command];
     return spawnSessionChild(argv, launch.env, {
-      cwd: workdir,
+      cwd: workdir, agentId: agent,
       sandboxed: Boolean(options.sandbox),
       autonomy: requestedAutonomy,
       sandboxOptions: launch.sandboxOptions,
@@ -315,12 +414,12 @@ export function createTurnAgentDriver(
     }, {
       onLine: (line) => driver.handleHarnessLine(line),
       onBytes: agent === "copilot" ? (bytes) => (driver as CopilotRpcSessionDriver).handleHarnessBytes(bytes) : undefined,
-      onStdoutEnd: agent === "copilot" ? () => (driver as CopilotRpcSessionDriver).handleHarnessEnd() : undefined,
+      onStdoutEnd: () => driver.handleHarnessEnd(),
       onFatal: (fatal) => driver.handleFatal(fatal),
     });
   };
   const driverOptions: TurnAgentDriverOptions = {
-    profile,
+    profile, sink: input.sink,
     resumeSessionId: resumeId ?? null,
     // The minted identities run their fresh session under the id minted
     // above (the home and the record already name it); a resume ignores
@@ -354,15 +453,21 @@ export function createTurnAgentDriver(
     // claude-family rule): the end path removes the private home — the
     // whole two-attempt sequence — BEFORE the end stamp, and only a
     // removal that settled removed makes the resumable verdict say
-    // false. qwen and cursor have no home to remove; final on them
+    // false. qwen has no home to remove; final on it
     // decides about nothing.
-    final: Boolean(options.final) && hermetic,
+    final: Boolean(options.final) && (hermetic || geminiStrict),
+    // A strict qwen session keeps its own home beside the operator's
+    // (src/qwen-strict-home.ts). --final removes it whether or not this
+    // invocation is strict: an earlier strict turn may have made it.
+    finalStateHome: agent === "qwen" && callerHome === null && sessionId !== null
+      ? { dir: qwenSessionStrictHomePath(turnAgentStateRoot(agent, passthroughEnv), sessionId),
+        remove: () => removeQwenSessionStrictHome(turnAgentStateRoot(agent, passthroughEnv), sessionId) } : null,
     projectSettings: runLike.experimentProjectSettings === true,
     playwrightMcp: runLike.enablePlaywrightMcp === true,
   };
   if (agent === "cline") {
     driver = new ClineSessionDriver({
-      ...driverOptions, configHome: () => privateHome?.dir ?? null,
+      ...driverOptions, configHome: () => privateHome?.dir ?? null, permissionTimeoutMs: input.permissionTimeoutMs,
       permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default",
       readUsage: (sessionId) => clineLaunch === null ? Promise.resolve(null) : readClineSessionUsage({
         sessionId, cwd: workdir, home: privateHome?.dir, launch: clineLaunch,
@@ -370,7 +475,7 @@ export function createTurnAgentDriver(
     });
   } else if (agent === "copilot") {
     driver = new CopilotRpcSessionDriver({
-      ...driverOptions, adapter, request: runLike, context: () => turnState.launch?.context,
+      ...driverOptions, adapter, request: runLike, context: () => turnState.launch?.context, permissionTimeoutMs: input.permissionTimeoutMs,
       permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default",
       turnTimeoutMs: input.turnTimeoutMs ?? null,
     });
@@ -378,15 +483,18 @@ export function createTurnAgentDriver(
     // The ACP channel (session/new, session/load, prompt, cancel) carries
     // the turn; --policy deny rides the transport's deny replies.
     driver = new GeminiAcpSessionDriver({
-      ...driverOptions,
+      ...driverOptions, permissionTimeoutMs: input.permissionTimeoutMs,
       permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default",
       turnTimeoutMs: input.turnTimeoutMs ?? null,
     });
   } else if (agent === "pi") {
     // The native RPC mode (prompt/steer/abort) carries the turn.
-    driver = new PiRpcSessionDriver({ ...driverOptions, turnTimeoutMs: input.turnTimeoutMs ?? null });
+    driver = new PiRpcSessionDriver({ ...driverOptions, turnTimeoutMs: input.turnTimeoutMs ?? null, permissionTimeoutMs: input.permissionTimeoutMs });
+  } else if (agent === "qwen" || agent === "droid") { // can_use_tool, and droid.request_permission, at --auto low
+    driver = new (agent === "qwen" ? QwenAskSessionDriver : DroidAskSessionDriver)({ ...driverOptions, permissionTimeoutMs: input.permissionTimeoutMs, permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default" });
   } else {
-    driver = new TurnAgentSessionDriver(driverOptions);
+    driver = asking === null ? new TurnAgentSessionDriver(driverOptions)
+      : new AcpAskSessionDriver({ ...driverOptions, ask: asking.ask, permissionTimeoutMs: input.permissionTimeoutMs, meterTally: input.meterTally });
   }
   return { driver, privateHome, sessionId };
 }

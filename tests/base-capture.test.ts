@@ -60,13 +60,17 @@ describe("captured process execution", () => {
         },
       });
       const stderr = new ReadableStream<Uint8Array>({ start() {} });
+      let exit!: (code: number) => void;
+      const exited = new Promise<number>((resolve) => { exit = resolve; });
       Bun.spawn = (() => ({
         pid: 2147483647,
         stdin: { write() { return 0; }, end() { return 0; } },
         stdout,
         stderr,
-        exited: Promise.resolve(0),
-        kill() {},
+        // A hung child: it exits when the timeout's signal reaches it. An
+        // exit before the deadline would keep its own status (review a30).
+        exited,
+        kill() { exit(143); },
       })) as unknown as typeof Bun.spawn;
       Bun.spawnSync = (() => ({
         exitCode: 0,

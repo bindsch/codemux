@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { filteredServerCommand } from "../src/playwright-code-filter.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -131,8 +132,10 @@ test("OpenCode launcher carries trusted native Playwright MCP configuration on r
     started(await s.run(["--enable-playwright-mcp", "--resume", first.id]));
     for (const observation of s.observations()) {
       expect(observation.config?.mcp?.playwright).toMatchObject({ type: "local", enabled: true });
-      expect(observation.config?.mcp?.playwright.command).toHaveLength(1);
-      expect(observation.config?.mcp?.playwright.command[0]).toEndWith("/playwright-mcp");
+      // The session's level is below medium: codemux's tool filter is in front of the binary.
+      const own = filteredServerCommand(observation.config?.mcp?.playwright.command ?? []);
+      expect(own).toHaveLength(1);
+      expect(own![0]).toEndWith("/playwright-mcp");
     }
     const calls = readFileSync(join(s.state, "argv.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     expect(calls[1].args).toContain("--session");

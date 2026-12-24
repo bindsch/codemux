@@ -24,8 +24,19 @@ export function assertClineExperimentResult(result: JsonObject): void {
   }
 }
 
+const CLINE_DEFINITION_KEYS = ["name", "description", "inputSchema"];
+/** The definitions Cline can carry: name, description and schema. */
 function nativeDefinitions(name: string, tools: readonly JsonObject[]): JsonObject[] {
-  return tools.map((tool) => ({ ...tool, name: clineExperimentToolName(name, tool.name), description: tool.description ?? "" }));
+  return tools.map((tool) => ({ name: clineExperimentToolName(name, tool.name), description: tool.description ?? "", inputSchema: tool.inputSchema }));
+}
+/** The server definition keys Cline cannot carry, by native tool name. */
+function droppedDefinitionKeys(name: string, tools: readonly JsonObject[]): JsonObject {
+  const dropped: JsonObject = {};
+  for (const tool of tools) {
+    const extra = Object.keys(tool).filter((key) => !CLINE_DEFINITION_KEYS.includes(key)).sort();
+    if (extra.length) dropped[clineExperimentToolName(name, tool.name)] = extra;
+  }
+  return dropped;
 }
 
 /** The custom provider uses OpenAI Chat Completions. Verify the actual body
@@ -68,6 +79,7 @@ type Source = { spec: { name: string }; calls: readonly ExperimentRelayCall[]; t
 export function verifyClineExperimentEvidence(source: Source, evidence: JsonObject[], captures: JsonObject[], stdout: string): void {
   if (!source.toolDefinitions?.length) throw new ExperimentFailure(Code.InventoryMismatch, "Cline experiment lacks its server inventory");
   const definitions = nativeDefinitions(source.spec.name, source.toolDefinitions);
+  const dropped = droppedDefinitionKeys(source.spec.name, source.toolDefinitions);
   const calls = new Map<string, ExperimentRelayCall>();
   for (const call of source.calls) {
     if (!call.call_id || calls.has(call.call_id) || !call.result) throw new ExperimentFailure(Code.CallIdUnresolved, "Cline relay calls are incomplete or repeated");
@@ -92,8 +104,10 @@ export function verifyClineExperimentEvidence(source: Source, evidence: JsonObje
     source.record("cline_plugin_evidence", { event_kind: event.kind, evidence: fields, t: event.t });
     switch (event.kind) {
       case "ready":
-        if (ready || !isDeepStrictEqual(fields.tools, definitions)) throw new ExperimentFailure(Code.InventoryMismatch, "Cline plugin registered a different inventory");
+        if (ready || !isDeepStrictEqual(fields.tools, definitions) || !isDeepStrictEqual(fields.dropped_keys ?? {}, dropped)) throw new ExperimentFailure(Code.InventoryMismatch, "Cline plugin registered a different inventory");
         ready = true; break;
+      case "setup_refused":
+        throw new ExperimentFailure(Code.InventoryMismatch, `Cline plugin refused the server inventory: ${String(fields.reason)}`);
       case "request": {
         const id = key(fields);
         if (!ready || requests.has(id) || !isDeepStrictEqual(fields.tools, definitions)) throw new ExperimentFailure(Code.InventoryMismatch, "Cline native request has an invalid inventory or identity");
@@ -145,7 +159,7 @@ export function verifyClineExperimentEvidence(source: Source, evidence: JsonObje
       }
       delivered.add(callId);
     }
-    source.record("tool_inventory", { tools: definitions.map((tool) => tool.name), equal: true });
+    source.record("tool_inventory", { tools: definitions.map((tool) => tool.name), equal: true, dropped_keys: dropped });
   }
   if (!ready || !requests.size || requests.size !== turns.size || requests.size !== wired.size ||
       [native, dispatched, returned, delivered].some((set) => set.size !== calls.size) || parseClineResultEnvelope(stdout)?.finishReason !== "completed") {

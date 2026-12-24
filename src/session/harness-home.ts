@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readlinkSync, r
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { UsageRefusalError } from "../validation.js";
 import type { AgentId } from "../types.js";
+import { HARNESS_AUTH_ENV_NAMES } from "../credential-env-names.js";
 import type { SessionPrivateHome } from "./private-home-types.js";
 import { settledPrivateHomePath } from "./private-home-key.js";
 import { scodeDefaultBlockedPaths } from "../launch/scode-default-blocks.js";
@@ -159,18 +160,8 @@ const MIXED_STORE = "its native login store also contains settings";
 
 /** Only credential names count: an endpoint or model alone is not authentication. */
 export function callerHarnessHomeAuthEnvironment(agent: AgentId, env: HomeEnvironment): Record<string, string> {
-  const names: Record<AgentId, readonly string[]> = {
-    agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    aider: ["ANTHROPIC_API_KEY", "AZURE_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-      "GROQ_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"],
-    claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], cline: [],
-    codex: ["CODEX_API_KEY", "OPENAI_API_KEY"], copilot: ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
-    cursor: ["CURSOR_API_KEY"], droid: ["FACTORY_API_KEY"], gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    goose: [], kimi: ["KIMI_API_KEY", "OPENAI_API_KEY"], opencode: [], openhands: ["LLM_API_KEY"], pi: [],
-    qwen: ["DASHSCOPE_API_KEY", "OPENAI_API_KEY", "QWEN_API_KEY"], zai: ["ANTHROPIC_AUTH_TOKEN", "ZAI_API_KEY"],
-  };
   const credentials: Record<string, string> = {};
-  for (const name of names[agent]) {
+  for (const name of HARNESS_AUTH_ENV_NAMES[agent]) {
     const value = env[name];
     if (value?.trim()) credentials[name] = value;
   }

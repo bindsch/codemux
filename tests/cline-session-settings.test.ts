@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openClineSessionHome, prepareClineSessionSettings, previewClineSessionSettings } from "../src/session/cline-settings.js";
@@ -42,7 +43,11 @@ describe("Cline session settings and private state", () => {
     const providers = JSON.parse(readFileSync(env.CLINE_PROVIDER_SETTINGS_PATH!, "utf8"));
     expect(providers.providers["codemux-override"].settings).toMatchObject({ model: "explicit", maxTokens: 17, contextWindow: 31 });
     expect(JSON.parse(readFileSync(env.CLINE_GLOBAL_SETTINGS_PATH!, "utf8"))).toMatchObject({ disabledTools: ["fetch_web_content"], tools: { web_search: { enabled: false } } });
-    expect(JSON.parse(readFileSync(env.CLINE_MCP_SETTINGS_PATH!, "utf8"))).toMatchObject({ mcpServers: { playwright: { transport: { type: "stdio", command: check.path } } } });
+    expect(JSON.parse(readFileSync(env.CLINE_MCP_SETTINGS_PATH!, "utf8"))).toMatchObject({ mcpServers: { playwright: { transport: { type: "stdio" } } } });
+    // The session runs at low: codemux's tool filter is in front of the checked binary.
+    expect(ownServerEntry(JSON.parse(readFileSync(env.CLINE_MCP_SETTINGS_PATH!, "utf8")).mcpServers.playwright.transport)).toMatchObject({ command: check.path, args: [], filtered: true });
+    const high = prepareClineSessionSettings({ request: { ...request, autonomy: "high", enablePlaywrightMcp: true }, prepared: { playwrightMcpCheck: check }, privateHome: home, environment });
+    expect(JSON.parse(readFileSync(high.clineConfig!.env.CLINE_MCP_SETTINGS_PATH!, "utf8")).mcpServers.playwright.transport).toMatchObject({ command: check.path, args: [] });
     expect(context.playwrightMcpCheck).toBe(check);
     expect(() => prepareClineSessionSettings({ request: { ...request, enablePlaywrightMcp: true }, prepared: {}, privateHome: home, environment })).toThrow("verified MCP executable");
   });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { buildScodeCommand } from "../src/sandbox.js";
 import { buildAiderSessionPreview } from "../src/session/aider-preview.js";
 import { aiderSessionAnalyticsPath } from "../src/session/aider-analytics.js";
@@ -33,7 +33,7 @@ describe("aider session preview", () => {
       analyticsPath: aiderSessionAnalyticsPath(historyPath), modelSettingsPath: undefined,
       argv: buildAiderSessionCommand({
         autonomy: "read-only", historyPath,
-        analyticsPath: aiderSessionAnalyticsPath(historyPath), prompt: "codemux session",
+        analyticsPath: aiderSessionAnalyticsPath(historyPath), promptPath: join(dirname(historyPath), "prompt.txt"),
       }),
     });
     expect(preview.argv).toContain("--restore-chat-history");
@@ -42,7 +42,7 @@ describe("aider session preview", () => {
     expect(flagValue(preview.argv, "--analytics-log")).toBe(preview.analyticsPath);
     expect(flagValue(preview.argv, "--model")).toBeUndefined();
     expect(flagValue(preview.argv, "--weak-model")).toBeUndefined();
-    expect(preview.argv.at(-1)).toBe("--message=codemux session");
+    expect(preview.argv.slice(-2)).toEqual(["--message-file", join(dirname(preview.historyPath), "prompt.txt")]);
     expect(existsSync(harnessHome)).toBe(false);
   });
 
@@ -80,7 +80,7 @@ describe("aider session preview", () => {
     expect(preview.argv).toEqual(buildAiderSessionCommand({
       autonomy: "high", permissionPolicy: "deny", tools: "none",
       historyPath: preview.historyPath, analyticsPath: preview.analyticsPath,
-      hermeticEnvAssignments: [`HOME=${preview.privateHome}`], prompt: "codemux session",
+      hermeticEnvAssignments: [`HOME=${preview.privateHome}`], promptPath: join(dirname(preview.historyPath), "prompt.txt"),
     }));
   });
 
@@ -111,7 +111,7 @@ describe("aider session preview", () => {
     expect(command.slice(-preview.argv.length)).toEqual(preview.argv);
     expect(command[0]).toBe("/preview-only/scode");
     expect(command).toContain("--no-net");
-    expect(command.map(escapeArgvForPrint).join("\n")).toContain("--message=codemux session");
+    expect(command.map(escapeArgvForPrint).join("\n")).toContain("--message-file");
   });
 
   test.each(["../escape", "", SESSION_ID.toUpperCase()])("refuses an invalid ID: %s", (sessionId) => {

@@ -276,10 +276,10 @@ describe("agy session e2e - stream tiers", () => {
     expect(ended.reason).toBe("shutdown");
     // Two identical turns, summed field-wise by the drain's fold.
     expect(ended.usage).toEqual({
-      input_tokens: 120,
+      input_tokens: 200,
       output_tokens: 40,
       cached_input_tokens: 80,
-      total_tokens: 240,
+      total_tokens: 320,
       cost_usd: null,
     });
     expect(session.events[session.events.length - 1]).toBe(ended);

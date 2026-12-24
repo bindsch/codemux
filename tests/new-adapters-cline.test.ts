@@ -20,6 +20,7 @@ describe("ClineAdapter", () => {
       supportsToolSelection: true,
       supportsResultJson: true,
       supportsProviderOverride: true,
+      budgetLimit: true,
     });
   });
 

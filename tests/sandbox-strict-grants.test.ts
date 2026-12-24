@@ -154,16 +154,21 @@ test("B5: goose gets its XDG state and data directories", () => {
 test("B6: OpenCode's install directory is read-only when scode has read-only grants", () => {
   const executable = join(home, ".opencode/bin/opencode");
   const cwd = dir(join(root, "b6-project"));
-  // A home without the install directory (a private home) holds no executable
-  // there: OpenCode creates it, so it stays writable and gets no read-only grant.
-  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], env, undefined, undefined, true)).toContain(join(home, ".opencode"));
+  // A private home without the install directory holds no executable there:
+  // OpenCode creates it, so it is writable and gets no read-only grant.
+  const privateHome = join(root, "b6-private");
+  expect(strictRuntimeGrants("opencode", ["/usr/bin/env", `HOME=${privateHome}`, "/opt/bin/opencode"], env, undefined, undefined, true)).toContain(join(privateHome, ".opencode"));
+  // In the operator's home a missing install directory is never granted:
+  // a run could create ~/.opencode/bin/opencode there (review 20).
+  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], env, undefined, undefined, true)).toEqual([]);
   expect(strictReadOnlyRuntimeGrants("opencode", ["/opt/bin/opencode"], env)).toEqual([]);
   dir(join(home, ".opencode/bin"));
   expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], env, undefined, undefined, true)).not.toContain(join(home, ".opencode"));
   const argv = build([executable], cwd, { agentId: "opencode" });
   expect(values(argv, "--allow-ro").filter((path) => path !== executable)).toEqual([repoManifest, join(home, ".opencode")]);
-  expect(values(argv, "--allow")).toEqual([join(home, ".local/state/opencode"), join(home, ".cache/opencode")]);
-  expect(() => build([executable], cwd, { agentId: "opencode" }, false)).toThrow("writable executable grant");
+  // Nothing in the operator's home is writable: cache and state are granted only where the command moved them.
+  expect(values(argv, "--allow")).toEqual([]);
+  expect(() => build([executable], cwd, { agentId: "opencode" }, false)).toThrow("requires scode 0.6.7 or newer");
   const wrapped = build(["/usr/bin/env", "A=b", executable], cwd, { agentId: "opencode" });
   expect(values(wrapped, "--allow-ro")).toEqual([executable, repoManifest, join(home, ".opencode")]);
   // A caller block over the install directory wins over the grant.
@@ -171,9 +176,12 @@ test("B6: OpenCode's install directory is read-only when scode has read-only gra
     .toEqual([repoManifest]);
   const redirected = dir(join(root, "b6-home"));
   symlinkSync(home, join(redirected, ".opencode"));
-  // A symlinked install directory is not a directory to grant read-only; the state grant refuses it.
-  expect(() => strictRuntimeGrants("opencode", ["/opt/bin/opencode"], { ...env, HOME: redirected }, undefined, undefined, true)).toThrow("redirected by a symlink");
-  expect(() => build(["/opt/bin/opencode"], cwd, { agentId: "opencode" }, true, { ...env, HOME: redirected })).toThrow("redirected by a symlink");
+  // A symlinked install directory in the operator's home is granted neither way.
+  expect(strictRuntimeGrants("opencode", ["/opt/bin/opencode"], { ...env, HOME: redirected }, undefined, undefined, true)).toEqual([]);
+  const linked = build(["/opt/bin/opencode"], cwd, { agentId: "opencode" }, true, { ...env, HOME: redirected });
+  expect([...values(linked, "--allow"), ...values(linked, "--allow-ro")]).toEqual([repoManifest]);
+  // In a home the command moved, the state grant refuses it.
+  expect(() => strictRuntimeGrants("opencode", ["/usr/bin/env", `HOME=${redirected}`, "/opt/bin/opencode"], env, undefined, undefined, true)).toThrow("redirected by a symlink");
 });
 
 test("B8: kimi gets the shared skills directory only under the launch HOME", () => {
@@ -215,3 +223,80 @@ test.skipIf(process.platform !== "darwin" || scode === null)("macOS scode reads 
     expect(stderr).toContain("Operation not permitted");
   }
 }, 20_000);
+
+test("B9: a Node harness installed as a package under HOME gets its node_modules directory read-only", () => {
+  const modules = dir(join(home, ".bun/install/global/node_modules"));
+  const launcher = file(join(modules, "cline/bin/cline"), "#!/usr/bin/env node\n");
+  const cwd = dir(join(root, "b9/project"));
+  for (const agent of ["cline", "copilot", "gemini", "kimi", "pi", "qwen"] as const) {
+    expect(strictReadOnlyRuntimeGrants(agent, [launcher], env, cwd)).toContain(modules);
+  }
+  // A scoped package resolves to the same directory.
+  const scoped = file(join(modules, "@scope/tool/dist/cli.js"));
+  expect(strictReadOnlyRuntimeGrants("qwen", [scoped], env, cwd)).toContain(modules);
+  // Other harnesses, and an executable outside any node_modules, get nothing of the kind.
+  expect(strictReadOnlyRuntimeGrants("claude", [launcher], env, cwd)).not.toContain(modules);
+  expect(strictReadOnlyRuntimeGrants("cline", [file(join(home, "tools/cline"))], env, cwd).filter((path) => path.startsWith(home))).toEqual([]);
+  // A system install needs no grant.
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/homebrew/lib/node_modules/pkg/cli.js"], env, cwd).some((path) => path.startsWith("/opt"))).toBe(false);
+  expect(values(build([launcher], cwd, { agentId: "cline" }), "--allow-ro")).toContain(modules);
+  // A block inside the directory suppresses the grant.
+  const sibling = dir(join(modules, "other"));
+  expect(values(build([launcher], cwd, { agentId: "cline", blockPaths: [sibling] }), "--allow-ro")).not.toContain(modules);
+});
+
+test("B10: codemux's own resource files named in the launch are granted by exact path", () => {
+  const resources = realpathSync(join(import.meta.dir, "../resources"));
+  const empty = join(resources, "aider-empty.yml");
+  const settings = join(resources, "aider-model-settings.yml");
+  const cwd = dir(join(root, "b10/project"));
+  const granted = strictReadOnlyRuntimeGrants("aider", ["/opt/bin/aider", "--config", empty, `--model-settings-file=${settings}`], env, cwd);
+  expect(granted).toContain(empty);
+  expect(granted).toContain(settings);
+  expect(granted).not.toContain(resources);
+  // A file elsewhere, a missing resource, and the directory itself are not granted.
+  const other = file(join(root, "b10/other.yml"));
+  const none = strictReadOnlyRuntimeGrants("aider", ["/opt/bin/aider", "--config", other, join(resources, "absent.yml"), resources], env, cwd);
+  expect(none.filter((path) => path === other || path.startsWith(resources))).toEqual([]);
+});
+
+test("B11: agy, claude, zai, codex, and droid run under strict on the grants they already had", () => {
+  const cwd = dir(join(root, "b11/project"));
+  // agy is started through env: its executable outside the system roots is granted by exact path.
+  const agy = file(join(root, "b11/prefix/bin/agy"), "#!/bin/sh\n");
+  const wrapped = build(["/usr/bin/env", "HOME=/private-home", agy], cwd, { agentId: "agy" });
+  expect(values(wrapped, "--allow-ro")).toContain(agy);
+  expect(values(wrapped, "--allow")).not.toContain(agy);
+  // claude and zai share Claude Code's per-user scratch directory on macOS, and nothing on Linux.
+  for (const agent of ["claude", "zai"] as const) {
+    expect(strictRuntimeGrants(agent, ["/opt/bin/claude"], env, "darwin", 501)).toEqual(["/private/tmp/claude-501"]);
+    expect(strictRuntimeGrants(agent, ["/opt/bin/claude"], env, "linux", 501)).toEqual([]);
+  }
+  // codex and droid need no runtime grant of their own: scode's harness detection covers their state.
+  for (const agent of ["codex", "droid"] as const) {
+    expect(strictRuntimeGrants(agent, [`/opt/bin/${agent}`], env, "linux", 501)).toEqual([]);
+    expect(strictReadOnlyRuntimeGrants(agent, [`/opt/bin/${agent}`], env, cwd).filter((path) => path.startsWith(root))).toEqual([]);
+  }
+});
+
+// Seen live on 2026-12-09 with Kimi 2.9.1 installed as @moonshot-ai/kimi-code
+// under a bun prefix: scode said the package's main.mjs "is not a known
+// harness" and Kimi ended with "EPERM: operation not permitted, mkdir
+// '~/.kimi-code'". The native binary lives inside that directory and scode
+// allows it there itself.
+test("B12: kimi as an npm package gets its package directory read-only and no writable state grant", () => {
+  const state = dir(join(home, ".kimi-code"));
+  const modules = dir(join(home, ".bun/install/global/node_modules"));
+  const packaged = file(join(modules, "@moonshot-ai/kimi-code/dist/main.mjs"), "#!/usr/bin/env node\n");
+  const native = file(join(state, "bin/kimi"), "#!/bin/sh\n");
+  const cwd = dir(join(root, "b12/project"));
+  // Review of 2026-12-10: ~/.kimi-code holds hook commands an unsandboxed
+  // Kimi runs later, so strict never makes it writable, in either form.
+  expect(strictRuntimeGrants("kimi", [packaged], env, "darwin", 501)).toEqual([]);
+  expect(strictRuntimeGrants("kimi", [native], env, "darwin", 501)).toEqual([]);
+  const argv = build([packaged], cwd, { agentId: "kimi" });
+  expect(values(argv, "--allow")).not.toContain(state);
+  // The package directory is still readable.
+  expect(strictReadOnlyRuntimeGrants("kimi", [packaged], env, cwd)).toContain(modules);
+  expect(values(argv, "--allow-ro")).toContain(modules);
+});

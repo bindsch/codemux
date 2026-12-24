@@ -31,9 +31,12 @@ import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
 import type { RunRequest } from "./types.js";
 import { validateGeminiProjectSettings } from "./gemini-project-settings.js";
 import { validateCodexProjectSettings } from "./codex-project-settings.js";
+import { validateAiderProjectSettings } from "./aider-project-settings.js";
 import { validateClineProjectSettings } from "./cline-project-settings.js";
 import { validateKimiProjectSettings } from "./kimi-project-settings.js";
 import { validateOpenhandsProjectSettings } from "./openhands-project-settings.js";
+import { isCwdProjectSettingsAgent, validateCwdProjectSettings } from "./cwd-project-settings.js";
+import { validateCursorProjectSettings } from "./cursor-project-settings.js";
 import {
   OPENCODE_PASSTHROUGH_REFUSALS,
   OPENCODE_RUN_AUTONOMIES,
@@ -73,7 +76,7 @@ export const PROJECT_SETTING_SOURCES = "project,local";
  * (assertProjectSettingsAgent), so an --experiment-project-settings
  * request can never be silently ignored by an agent that loads nothing
  * for it. */
-export const PROJECT_SETTINGS_AGENTS = ["claude", "zai", "opencode", "copilot", "gemini", "kimi", "openhands", "codex", "cline"] as const;
+export const PROJECT_SETTINGS_AGENTS = ["claude", "zai", "opencode", "copilot", "gemini", "kimi", "openhands", "codex", "cline", "droid", "goose", "agy", "pi", "qwen", "aider", "cursor"] as const;
 
 /** The unmapped-agent refusal base.ts validateRunRequest runs: a
  * project-settings request names a trade (the repository's rules in
@@ -113,6 +116,14 @@ export function validateProjectSettingsRequest(request: ProjectSettingsRequest):
     validateClineProjectSettings(request);
     return;
   }
+  if (request.agent === "aider") {
+    validateAiderProjectSettings(request);
+    return;
+  }
+  if (request.agent === "cursor") {
+    validateCursorProjectSettings(request);
+    return;
+  }
   if (request.agent === "copilot") {
     validateCopilotProjectSettings(request);
     return;
@@ -131,6 +142,10 @@ export function validateProjectSettingsRequest(request: ProjectSettingsRequest):
   }
   if (request.agent === "openhands") {
     validateOpenhandsProjectSettings(request);
+    return;
+  }
+  if (isCwdProjectSettingsAgent(request.agent)) {
+    validateCwdProjectSettings(request);
     return;
   }
   if (request.agent === "opencode") {

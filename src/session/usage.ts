@@ -14,6 +14,12 @@
  * carry null for it, the same field the envelope reports null. Cost is
  * the one exception a session-lifetime wire forces: `addTurnUsage`
  * adopts the harness's latest figure rather than summing per-turn ones.
+ *
+ * The harness's statement that a cost is its own estimate
+ * (`cost_source: "harness-estimate"`, src/cost-source.ts) follows the
+ * cost through both folds: a sum with one estimated part is an estimate,
+ * and an adopted figure keeps the statement of the block it came from.
+ * A block with a null cost carries no statement.
  */
 
 import type { ResultUsageBlock } from "../types.js";
@@ -115,9 +121,13 @@ export function addUsage(
         : null,
     cost_usd: sumCost(total.cost_usd, addend.cost_usd),
   };
+  if (result.cost_usd !== null && (statesEstimate(total) || statesEstimate(addend))) result.cost_source = "harness-estimate";
   if (overflowed.size > 0) overflowMarks.set(result, overflowed);
   return result;
 }
+
+/** Whether the block reports a cost and calls it the harness's estimate. */
+const statesEstimate = (block: ResultUsageBlock): boolean => block.cost_usd !== null && block.cost_source === "harness-estimate";
 
 /** Fold one reported delta into a per-turn accumulator that starts
  * unreported (`null`): the first delta replaces, later ones add, so a
@@ -154,6 +164,10 @@ export function addTurnUsage(
   const folded = addUsage(stripCostMark(total), tokenOnly);
   const cost = addend.cost_usd ?? (costLost(addend) ? null : total.cost_usd);
   const result: ResultUsageBlock = { ...folded, cost_usd: cost };
+  // The statement belongs to the figure: the addend's when its cost is
+  // adopted, the standing total's when that cost stands.
+  delete result.cost_source;
+  if (cost !== null && statesEstimate(addend.cost_usd !== null ? addend : total)) result.cost_source = "harness-estimate";
   const marks = new Set<OverflowField>(overflowMarks.get(folded) ?? []);
   if (addend.cost_usd === null && (costLost(addend) || costLost(total))) marks.add("cost_usd");
   if (marks.size > 0) overflowMarks.set(result, marks);

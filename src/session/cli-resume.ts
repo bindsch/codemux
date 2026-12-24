@@ -17,8 +17,11 @@ import {
   requireProviderOverride,
   type ProviderOverride,
 } from "../provider-override.js";
-import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
-import type { AgentId, AutonomyLevel } from "../types.js";
+import { sandboxIsStrict, sandboxRestrictsNetwork, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
+import type { BaseAdapter } from "../adapters/base.js";
+import { openSessionMeter } from "./session-meter.js";
+import { qwenSessionStrictHomePath } from "../qwen-strict-home.js";
+import type { AgentId, AutonomyLevel, RunRequest } from "../types.js";
 import type { SessionAgentSupport } from "./cli-agents.js";
 import {
   aiderHarnessHome,
@@ -28,11 +31,14 @@ import {
   kimiHarnessHome,
   opencodeHarnessHome,
   turnAgentHarnessHome,
+  turnAgentHermeticParent,
 } from "./cli-homes.js";
+import { turnAgentStateRoot } from "./turn-driver-homes.js";
 import { isTurnAgent } from "./turn-driver-launch.js";
+import { isGeminiStrictSession } from "./gemini-strict-home.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { sessionKeyedHomePath } from "./private-home-key.js";
-import { CWD_REBIND } from "./rebind-state.js";
+import { CWD_REBIND, NATIVE_SESSION } from "./rebind-state.js";
 import { PROVIDER_NET_SESSION } from "../provider-net-env.js";
 import { assertResumeIdShape, exitOnResumeRefusal, exitWithCode, usageError } from "./cli-usage.js";
 import {
@@ -51,7 +57,22 @@ import {
  * passes the guard with another directory. */
 export function settleResumeClaim(id: string, registryPath: string, claimed: ResumeLookup, cwd: string): void {
   exitOnResumeRefusal(id, registryPath, claimed);
-  if (claimed.outcome === "ok" && claimed.entry.cwd !== cwd) Object.assign(CWD_REBIND, { from: claimed.entry.cwd, to: cwd });
+  if (claimed.outcome !== "ok") return;
+  const moved = claimed.entry.cwd !== cwd;
+  if (moved) Object.assign(CWD_REBIND, { from: claimed.entry.cwd, to: cwd });
+  Object.assign(NATIVE_SESSION, { id: null, movePending: false, cwd: null, ...claimed.native });
+}
+
+/** The home a resumed Qwen session's transcript lives in, or null when the
+ * session keeps none. A sandboxed strict or project-settings session runs
+ * from `strict-sessions/<id>` under the Qwen home (the turn launch opens it
+ * under the same condition, turn-driver-launch.ts), and that launch would
+ * create a missing one empty. The resume checks it first. */
+export function qwenResumeSessionHome(input: {
+  brandHome: string; sessionId: string; sandboxed: boolean; projectSettings: boolean; strict: boolean;
+}): string | null {
+  return input.sandboxed && (input.projectSettings || input.strict)
+    ? qwenSessionStrictHomePath(input.brandHome, input.sessionId) : null;
 }
 
 export function resolveSessionContext({
@@ -71,7 +92,16 @@ export function resolveSessionContext({
   sandboxScrubEnv,
   sandboxBlock,
   workdir,
+  adapter,
+  model,
+  maxBudgetUsd,
+  runLike,
 }: {
+  runLike?: RunRequest | undefined;
+  /** The session's adapter, model and spend limit: what its provider meter is opened from (session-meter.ts). */
+  adapter?: BaseAdapter;
+  model?: string | undefined;
+  maxBudgetUsd?: number | undefined;
   options: SessionCommandOptions;
   agentId: AgentId;
   sessionSupport: SessionAgentSupport;
@@ -156,6 +186,11 @@ export function resolveSessionContext({
   // directory too high (review round 412, blocker).
   const hermeticSessionKey = (parent: string): string =>
     resumeId !== undefined ? sessionKeyedHomePath(parent, resumeId) : parent;
+  const geminiStrict = isGeminiStrictSession({ agent: agentId, hermetic, callerHome: options.harnessHome !== undefined,
+    sandboxed: Boolean(options.sandbox), strict: options.sandboxStrict === true, trust: sandboxTrust });
+  const qwenBrand = (): string => turnAgentStateRoot("qwen", passthroughEnv);
+  const qwenOwnHome = Boolean(options.sandbox) &&
+    (experimentProjectSettings || sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust }));
   const harnessHome =
     options.harnessHome !== undefined ? options.harnessHome : agentId === "codex"
       ? hermetic
@@ -189,7 +224,8 @@ export function resolveSessionContext({
               ? hermeticSessionKey(join(aiderHarnessHome(), ".codemux-hermetic"))
               : aiderHarnessHome()
             : agentId === "kimi"
-              ? hermetic || enablePlaywrightMcp
+              // A strict session has a private home too (src/kimi-run-policy.ts).
+              ? hermetic || enablePlaywrightMcp || (Boolean(options.sandbox) && (options.sandboxStrict === true || sandboxTrust === "untrusted"))
                 ? resumeId !== undefined
                   ? kimiPrivateBrandHome(
                       hermeticSessionKey(
@@ -199,19 +235,15 @@ export function resolveSessionContext({
                   : join(kimiHarnessHome(passthroughEnv), ".codemux-hermetic")
                 : kimiHarnessHome(passthroughEnv)
               : isTurnAgent(agentId)
-                ? agentId === "qwen" || !hermetic
-                  ? turnAgentHarnessHome(agentId, passthroughEnv)
-                  : resumeId !== undefined
-                    ? hermeticSessionKey(
-                        join(
-                          turnAgentHarnessHome(agentId, passthroughEnv),
-                          ".codemux-hermetic"
-                        )
-                      )
-                    : join(
-                        turnAgentHarnessHome(agentId, passthroughEnv),
-                        ".codemux-hermetic"
-                      )
+                // A Qwen session that runs from a home of its own
+                // (qwenResumeSessionHome) pins both Qwen directories
+                // there, so no redirect reaches its store: it records
+                // the brand root that home is keyed under.
+                ? agentId === "qwen" && qwenOwnHome
+                  ? qwenBrand()
+                  : agentId === "qwen" || !(hermetic || geminiStrict)
+                    ? turnAgentHarnessHome(agentId, passthroughEnv, workdir)
+                    : hermeticSessionKey(turnAgentHermeticParent(agentId, passthroughEnv))
               : claudeSessionId !== undefined &&
                   (hermetic || experimentProjectSettings)
                 ? projectSettingsSessionDirPath(
@@ -283,17 +315,19 @@ export function resolveSessionContext({
       options.harnessHome !== undefined ? harnessHome
       : claudeSessionId !== undefined && (hermetic || experimentProjectSettings) ? harnessHome
       : agentId === "codex" && hermetic ? harnessHome
-      : agentId === "kimi" && (hermetic || enablePlaywrightMcp) ? harnessHome
+      : agentId === "kimi" && (hermetic || enablePlaywrightMcp || (Boolean(options.sandbox) && (options.sandboxStrict === true || sandboxTrust === "untrusted"))) ? harnessHome
       : agentId === "agy" && hermetic ? harnessHome
       // The hermetic aider session's private home carries the history
       // file (cli-drivers.ts opens it settled): removed by --final or
       // the stale sweep, the transcript is gone with it.
       : agentId === "opencode" && hermetic ? harnessHome
       : agentId === "aider" && hermetic ? harnessHome
+      : agentId === "qwen" ? qwenResumeSessionHome({ brandHome: qwenBrand(), sessionId: resumeId, sandboxed: Boolean(options.sandbox),
+        projectSettings: experimentProjectSettings, strict: sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust }) })
       // The five hermetic-capable second-wave agents with a home
-      // (turn-driver-homes.ts); qwen keeps none
-      // and cursor's --hermetic is refused at the request gate.
-      : isTurnAgent(agentId) && hermetic && agentId !== "qwen" ? harnessHome
+      // (turn-driver-homes.ts); a plain or hermetic qwen session keeps none.
+      // A strict Gemini session keeps its store in a home of its own too.
+      : isTurnAgent(agentId) && (hermetic || geminiStrict) ? harnessHome
       : null;
     if (sessionKeyedHome !== null && !existsSync(sessionKeyedHome)) {
       exitWithCode(
@@ -323,7 +357,14 @@ export function resolveSessionContext({
         "choose a --cwd outside the registry's path"
     );
   }
+  // Identity is settled above from the operator's endpoint. From here the
+  // launch code delivers the meter's address in its place (session-meter.ts).
+  const sessionMeter = adapter === undefined ? null : openSessionMeter(adapter, {
+    model, maxBudgetUsd, runLike, overrides: [override, codexOverride], registryPath, resumeId, printOnly: Boolean(options.printSandbox),
+    networkRestricted: sandboxOptions !== undefined && (sandboxNoNet || sandboxTrust === "untrusted" || Boolean(options.sandboxProviderNet) || sandboxRestrictsNetwork(sandboxOptions)),
+  });
   return {
+    sessionMeter,
     registryPath,
     codexHome,
     codexOverride,

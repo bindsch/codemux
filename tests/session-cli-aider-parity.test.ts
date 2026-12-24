@@ -210,7 +210,7 @@ describe("Aider parity through the session launcher", () => {
     try {
       const fresh = await preview(s, flags);
       const history = flag(fresh, "--chat-history-file")!;
-      expect(fresh).toContain("--message=codemux session");
+      expect(flag(fresh, "--message-file")).toBe(join(dirname(history), "prompt.txt"));
       expect(fresh).toContain("AIDER_YES_ALWAYS=false");
       expect(fresh).toContain("--no-git");
       expect(fresh).not.toContain("--yes-always");

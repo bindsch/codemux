@@ -21,6 +21,7 @@
  * json) and older captures keep parsing. */
 import { AnswerCollector, completeAnswer, type AnswerTranscript } from "./answer-complete.js";
 import { AnswerStreamFold } from "./answer-stream-fold.js";
+import { malformedFrameLine, malformedFrameText } from "./stream-frame-lines.js";
 
 export interface GooseTranscript {
   /** The assistant messages after the last user text message. */
@@ -95,6 +96,16 @@ function walk(messages: Record<string, unknown>[], complete: Record<string, unkn
   return { transcript, answer: completeAnswer(transcript, finalText), finalText, messages: assistants, complete, errorMessage, sessionId };
 }
 
+const GOOSE_BANNER_ID = /^\s*\\____\)\s+(\d{8}_\d+)\s+·[^\r\n]*$/m;
+
+/** The session id of goose's startup banner, from the text before any
+ * structured output. A turn stopped before its JSON has only that text. */
+export function gooseBannerSessionId(stdout: string): string | null {
+  const start = stdout.search(/^\s*\{/m);
+  const prefix = (start < 0 ? stdout : stdout.slice(0, start)).replace(/\x1b\[[0-9;]*m/g, "");
+  return GOOSE_BANNER_ID.exec(prefix)?.[1] ?? null;
+}
+
 /** Reads goose stdout as a transcript, or null when it carries neither
  * stream events nor a `{messages}` object (the caller's legacy
  * single-message path then applies). */
@@ -103,13 +114,13 @@ export function parseGooseTranscript(stdout: string): GooseTranscript | null {
   // Only the prefix before structured output may supply a banner identity:
   // an assistant's quoted banner must never become session evidence.
   const start = stdout.search(/^\s*\{/m);
-  const prefix = start < 0 ? "" : stdout.slice(0, start).replace(/\x1b\[[0-9;]*m/g, "");
-  const sessionId = /^\s*\\____\)\s+(\d{8}_\d+)\s+·[^\r\n]*$/m.exec(prefix)?.[1] ?? null;
+  const sessionId = start < 0 ? null : gooseBannerSessionId(stdout);
   const whole = (() => { try { return record(JSON.parse(start < 0 ? stdout : stdout.slice(start))); } catch { return null; } })();
   if (whole !== null && Array.isArray(whole.messages)) {
     const metadata = record(whole.metadata);
     const status = metadata?.status;
-    const error = typeof status === "string" && status !== "completed" ? `session status: ${status}` : null;
+    // Only the string "completed" is a success; a missing or mistyped status states none (review 24).
+    const error = status === "completed" ? null : typeof status === "string" ? `session status: ${status}` : "session output without a status";
     return walk(whole.messages.map(record).filter((m): m is Record<string, unknown> => m !== null), metadata, error,
       typeof whole.session_id === "string" ? whole.session_id : sessionId);
   }
@@ -123,6 +134,12 @@ export function parseGooseTranscript(stdout: string): GooseTranscript | null {
     let event: Record<string, unknown> | null;
     try { event = record(JSON.parse(trimmed)); } catch { continue; }
     if (event === null) continue;
+    if (complete !== null) {
+      // The complete event ends the stream, and no fixture carries a frame
+      // after it. A later frame is not read and is an error of the stream.
+      errorMessage ??= `a ${typeof event.type === "string" ? event.type : "untyped"} frame after the complete event`;
+      continue;
+    }
     if (event.type === "message" && record(event.message) !== null) {
       sawStream = true;
       messages.push(record(event.message)!);
@@ -136,8 +153,12 @@ export function parseGooseTranscript(stdout: string): GooseTranscript | null {
       sawStream = true;
     }
   }
-  return sawStream ? walk(messages, complete,
-    errorMessage ?? (complete === null ? "stream ended without a complete event" : null), sessionId) : null;
+  if (!sawStream) return null;
+  // A line that is not a frame (stream-frame-lines.ts) is an error of the
+  // stream: the answer may lack that frame's message.
+  const malformed = malformedFrameLine(stdout);
+  return walk(messages, complete, errorMessage ?? (complete === null ? "stream ended without a complete event"
+    : malformed !== null ? malformedFrameText(malformed) : null), sessionId);
 }
 
 /** Goose stream lines the answer never reads: extension notifications and

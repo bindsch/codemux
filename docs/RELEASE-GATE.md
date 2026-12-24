@@ -44,8 +44,99 @@ parity gate as its own job, so the workflow stays red while a gap is open
 and the test jobs remain readable. It fails while any harness lacks a
 feature codemux offers: every cell of the parity declaration
 (`src/parity/`) that is not `supported` blocks the release. That includes
-a feature no harness supports yet, such as `--sandbox-strict`, which has
-no certified launch on any harness.
+a cell a single harness lacks, such as `--sandbox-strict` on `tui`, which
+has no live answer on droid. `--sandbox-strict` on `run`, `check`,
+and `session` is declared supported on every harness.
+
+### What `supported` means
+
+A broad cell such as `run.hermetic` says the feature works on some route.
+That is not enough: a feature that works only with a provider override,
+only with `--hermetic`, only at one autonomy level, or only on `run` is not
+uniform. Each such condition has its own narrow cell
+(`src/parity/narrow-features.ts` and `src/parity/narrow-more-features.ts`),
+named after the broad cell:
+`run.hermetic.own-login`, `run.max-budget-usd.own-login`, `session.effort`,
+`tui.max-budget-usd`. A narrow cell is `supported` when the plain request
+works: the harness's own login, no `--hermetic`, default autonomy, any
+model, any directory. A harness that refuses there, or reports nothing
+there, is a gap in that cell and blocks the release like any other gap.
+Its evidence is the place in codemux's source that states the behavior.
+
+`tests/parity-narrow.test.ts` checks every narrow cell in one of three
+ways. A probe sends the plain request through the real validator for all
+16 harnesses. A table check requires the declared gaps to equal a
+capability table of the source. A pin requires the source text that states
+the behavior. Cells checked by a pin alone are listed in that test: their
+supported side has no executable check.
+
+`tests/parity-classes.test.ts` checks the second set of narrow cells. Most
+of them are scan cells: the declared gaps must include every harness that
+a refusal of `src/` tied to the cell is bound to. For a scan cell,
+`supported` means the scan finds no refusal bound to that harness. It is
+not a live proof. Some cells record that nobody has checked a behavior
+(`run.autonomy.equivalent-grants`, `run.sandbox-scrub-env.every-credential-route`,
+`session.driver.capabilities-shown-by-events`): they are gaps on all 16
+harnesses until someone does.
+
+`tests/parity-plain.test.ts` sends the plain request of each broad feature
+that an option selects through the real validator for all 16 harnesses: no
+provider override, no `--hermetic`, no `--sandbox` (a session keeps the
+sandbox, which every harness requires at the default autonomy), default
+autonomy. A harness whose broad cell is supported must accept it, or a
+narrow cell under that feature must quote the refusal. A refusal that all
+16 harnesses give with one text is a rule of the feature and is listed in
+that test.
+
+Six rules keep a difference from passing unseen:
+
+- **Refusals.** Every refusal in `src/` that is bound to one harness (its
+  text names the harness, or it sits in the harness's adapter) is tied by
+  `REFUSAL_FEATURE` or by a row of `src/parity/refusal-classes.ts` to a
+  cell that is a gap for that harness, or a row shows it to be input
+  validation that holds for every harness, or it is listed in
+  `PARITY-UNCLASSIFIED.json`. `tests/parity-unclassified.test.ts` requires
+  the list to equal a scan of the source. The scan reads usage refusals,
+  `throw new Error`, strings pushed onto an issue list, and strings that a
+  `...Refusal`, `...Issue` or `...Problem` function returns.
+- **Input validation.** A row of `refusal-classes.ts` that names a rule
+  instead of a cell carries a one-line justification and a check that
+  `tests/parity-classes.test.ts` runs against the code: the harness
+  restates a rule that shared code enforces (the shared text must be in a
+  file that belongs to no harness); `--pass-env` names a variable codemux
+  sets itself; a file the launch must read is missing or malformed; an
+  internal precondition that names no option; the harness has no login;
+  the validation of a setting only one harness has, whose cell must be a
+  gap for the other 15. A plain `throw new Error` that names no option is
+  a fault, not a refusal of a request; the files whose plain errors were
+  read are listed in `FAULT_FILES`. A row that matches no refusal fails
+  the test.
+- **Citations.** The test a supported broad cell cites must name the
+  harness and the feature (`tests/parity-citations.test.ts`).
+  `src/parity/citations.ts` lists the citations corrected on 2026-12-23.
+- **Options.** Every option of `run`, `tui`, `session`, and `check` names
+  its scope in `src/parity/cli-option-features.ts`: a cell, a stated reason
+  it cannot differ by harness, or an open item of the ledger
+  (`tests/parity-options.test.ts`).
+- **Notes.** The gate does not read a supported cell's note. A note that
+  states a condition needs a narrow cell; the cells that still lack one are
+  listed in `tests/fixtures/parity/notes-with-conditions.json`, which is
+  empty and may not grow (`tests/parity-notes.test.ts`). A sentence that
+  the notes of at least eight other harnesses carry word for word, for a
+  feature they all support, is a rule of the feature and is not counted;
+  neither are option names nor the autonomy level `read-only`.
+- **Open items.** A finding of a parity audit that has no cell yet is an
+  entry in the `open` list of `PARITY-UNCLASSIFIED.json`.
+
+Every entry of `PARITY-UNCLASSIFIED.json` blocks the release. An entry
+leaves the file when a cell records the difference, which then blocks as a
+gap until it is implemented or approved, or when the difference is gone
+from the code. `bun scripts/gen-parity-unclassified.ts` rewrites the
+refusal list from the scan; the open list is written by hand. The gate
+prints two counts: the blocking gaps, and the unclassified refusals and
+open items.
+
+### Approvals
 
 A documented limitation does not pass this gate. The declaration records
 why a gap exists; the gate decides whether a release may ship with it. A
@@ -119,10 +210,10 @@ harness for every probe that harness supports:
 | B | `medium` | In a fresh `--cwd`, execute `sh probe.sh`; the answer's last line must be its exact stdout. |
 | C | `read-only` | `--result-json` exits 0 and the envelope parses as the documented schema for the probed agent: the reply (or result) field the harness's shape promises is the requested `OK` answer (trimmed, the same padding the run probes accept), `codemux.agent` equals the probed agent, every documented `codemux` block key is present (`model`, `served_model`, `labels`, `session_id`, `recording`, `failure_code`), and `codemux.usage` carries its five documented fields (`input_tokens`, `output_tokens`, `cached_input_tokens`, `total_tokens`, `cost_usd`). A cross-wired or truncated envelope builder fails instead of passing on a bare agent string, and a well-formed envelope whose answer is not `OK` fails too. Runs only on adapters that declare the result-JSON capability. |
 | D | — | `codemux check -a <harness> --hermetic` exits 0: the hermetic probe and its control. Runs only where `check.hermetic` declares a supported positive control, independently of `run.hermetic`. The probe's outer deadline is `2 × --timeout + 30` seconds — the check performs two sequential launches (the probe, then the control), each with the full `--timeout`; every single-launch probe gets `--timeout + 30`. |
-| E | `read-only` | Run the tools-none control wherever `run.tools-none` is supported. The probe uses plain `--tools none`, adding `--hermetic` only where the adapter requires it (OpenCode). A candidate listing without `toolsNone` is refused as an older build. |
+| E | `read-only` | Run the tools-none control wherever `run.tools-none` is supported. The probe uses plain `--tools none`, adding `--hermetic` only for a harness whose listing declares `toolsNoneRequiresHermetic`. No adapter declares it today (OpenHands removes its tools on a plain run too), so every harness runs the plain spelling. A candidate listing without `toolsNone` is refused as an older build. |
 | F | `read-only` | One session turn over the session protocol's JSONL stdin grammar: the gate writes one user frame naming a fresh nonce, keeps stdin open while the turn runs, and writes the `shutdown` frame only after the turn's `turn_completed` event, then ends stdin. EOF initiates orderly draining of accepted work; this probe waits so it can require an explicit shutdown reason. A `turn_completed` event with `finish: "end"` for the turn that carried it and an `assistant_message` carrying the nonce must appear on stdout, and the session must end with a `session_ended` event whose `reason` is `shutdown` and whose `exit_code` is 0 — a session that exits 0 without a completed turn fails, and so does a turn that completed `failed` or `interrupted`, a session ended by stdin EOF, signal, or crash, or one whose drain grace expired before the child stopped — and the live-session registry entry must be removed or marked ended. |
-| G | `read-only` | One hermetic experiment-MCP run against the repository's echo fixture server. The reply must carry the fixture's marker — the bare marker passes for every experiment harness, and codex and kimi may also echo their own wall-time header under its production boundary (codex: four-decimal `Wall time: <seconds> seconds\nOutput:` then one newline and the marker; kimi: three-decimal `Wall time: <seconds> seconds\n` glued directly to the marker). Models drop that header when they echo, so the reply alone proves nothing about delivery; the proof is the recording the probe's spec writes into its run directory. The gate reads it and requires exactly one `model_tool_result` record holding the result as delivered to the model — for codex and kimi opening with that harness's own header (parsed with the harness's own content module) followed by the marker, for claude and zai the SDK block's bare marker, for Gemini the recorded `content` holding the marker in its exact opted-in untrusted-context wrapper, and for OpenCode, Pi, Qwen, Copilot, and Cline the recorded `content` holding the bare marker — plus one `result_comparison` record with `equal: true`. OpenCode, Pi, Qwen, Gemini, Copilot, and Cline write both records only after their native delivery and terminal checks pass. Goose's stored ledger does not prove that a model request consumed the result; it emits neither delivery record and probe G fails. A missing, unreadable, or unparseable recording fails the probe naming its path. The codex probe carries `-m worker` by default, because a codex experiment refuses a request without an explicit model; `worker` is the operator's model alias (`models.worker.codex` in the codemux config), and `--codex-model <name>` names another alias or model for a machine without that alias. |
-| H | `read-only` | Provider override through `CODEMUX_<AGENT>_PROVIDER_*` environment variables, run with `--result-json`: the envelope's `codemux.served_model` — the model the provider reported serving the run, not codemux's own `codemux.model` selection — must be the model the override selected, so a harness answering from default credentials, or one the override silently ignored, fails. Opt-in only: `--probe provider-override` with `LIVE_GATE_PROVIDER_OVERRIDE=1`. Probe H applies to claude/zai/copilot/gemini/goose/pi, whose provider overrides and result envelopes provide served-model evidence. Codex names a served model only in a reroute notice, so a run the override served without rerouting reports `served_model: null`; its cell prints UNSUPPORTED rather than assert an override on evidence that arrives only sometimes. Qwen reports its configured model only; opencode's and kimi's wires expose no served-model field, so their cells print UNSUPPORTED rather than assert an override on evidence that cannot exist. Before any probe runs, a preflight refuses the opt-in unless every harness that will run H exports all three of its `CODEMUX_<AGENT>_PROVIDER_{BASE_URL,API_KEY,MODEL}` variables nonempty — a missing one would probe the operator's default credentials instead of the override. |
+| G | `read-only` | One hermetic experiment-MCP run against the repository's echo fixture server. The reply must carry the fixture's marker — the bare marker passes for every experiment harness, and codex and kimi may also echo their own wall-time header under its production boundary (codex: four-decimal `Wall time: <seconds> seconds\nOutput:` then one newline and the marker; kimi: three-decimal `Wall time: <seconds> seconds\n` glued directly to the marker). Models drop that header when they echo, so the reply alone proves nothing about delivery; the proof is the recording the probe's spec writes into its run directory. The gate reads it and requires exactly one `model_tool_result` record holding the result as delivered to the model — for codex and kimi opening with that harness's own header (parsed with the harness's own content module) followed by the marker, for claude and zai the SDK block's bare marker, for Gemini the recorded `content` holding the marker in its exact opted-in untrusted-context wrapper, and for OpenCode, Pi, Qwen, Copilot, Cline, Antigravity, Droid, OpenHands, Aider, and Goose the recorded `content` holding the bare marker — plus one `result_comparison` record with `equal: true`. Five of these must also name their evidence. Antigravity's record carries `evidence_boundary: agy-generation-record` and, as `output`, the bare marker read from its generation record. Droid, OpenHands, Aider, and Goose carry `evidence_boundary: captured-provider-request`, and the recording must hold a provider request (`droid_provider_request`, `openhands_provider_request`, `aider_provider_request`, `goose_provider_request`) whose `tool` message answers one of that request's tool calls with the model-bound text: the bare marker, or on OpenHands the marker after its `[Tool '<name>' executed.]` line. For all five the `result_comparison` must name the probed harness. OpenCode, Pi, Qwen, Gemini, Copilot, Cline, Antigravity, Droid, OpenHands, Aider, and Goose write both records only after their native delivery and terminal checks pass. Goose, like Droid, OpenHands, and Aider, runs an experiment only on a provider override, so probe G needs `CODEMUX_GOOSE_PROVIDER_BASE_URL`, `_API_KEY`, and `_MODEL` for it; without them the run is refused with exit 64 and the probe fails. A missing, unreadable, or unparseable recording fails the probe naming its path. The codex probe carries `-m worker` by default, because a codex experiment refuses a request without an explicit model; `worker` is the operator's model alias (`models.worker.codex` in the codemux config), and `--codex-model <name>` names another alias or model for a machine without that alias. |
+| H | `read-only` | Provider override through `CODEMUX_<AGENT>_PROVIDER_*` environment variables, run with `--result-json`: the envelope's `codemux.served_model` — the model the provider reported serving the run, not codemux's own `codemux.model` selection — must be the model the override selected, so a harness answering from default credentials, or one the override silently ignored, fails. Opt-in only: `--probe provider-override` with `LIVE_GATE_PROVIDER_OVERRIDE=1`. Probe H applies to claude/zai/copilot/gemini/goose/pi/agy/aider/cline/codex/droid/kimi/opencode/openhands/qwen, the first six on the served-model evidence of their own result envelopes, agy on its own conversation record, and the other eight on the reading of codemux's provider meter: on an override run the meter forwards the harness's model requests to the override endpoint and reads the model the endpoint names in each response (docs/provider-overrides.md, "Provider meter"). The meter is a loopback proxy, so probe H does not combine with `--sandbox-no-net`, `--sandbox-provider-net`, or `--sandbox-trust untrusted` on those eight. Before any probe runs, a preflight refuses the opt-in unless every harness that will run H exports all three of its `CODEMUX_<AGENT>_PROVIDER_{BASE_URL,API_KEY,MODEL}` variables nonempty — a missing one would probe the operator's default credentials instead of the override. |
 | H2 | `read-only` | The loopback twin of probe H: no real provider is in play when the candidate honors the override, and then no provider quota is spent. The launch carries `--sandbox-scrub-env`, so the operator's real credentials never reach the child's environment and a candidate that ignored the override could spend nothing from them; credential files inside the harness state directories remain the residual (the sandbox allows that state), so a run that ignored the override fails the log check after at most one real request. The gate serves a fake provider on loopback, generates a throwaway override key and model, and points the run's `CODEMUX_<AGENT>_PROVIDER_{BASE_URL,API_KEY,MODEL}` variables at it; the three names also ride `--pass-env`, so a scrubbed sandbox still passes them to the harness. The fake refuses every request that does not carry the override key. The proof is the fake's request log, never the envelope or the exit code — the run may fail on the fake's minimal answer and the probe still pass: at least one request must reach the fake (no request means the override did not route the run), no request may carry a credential other than the override key (one that does means the run spent the operator's own account), and at least one request carrying the override key must name the override model. A request with no credential leaks none and does not fail the log, as long as some request carried the key: Claude Code opens with an unauthenticated connectivity check (`HEAD /api/hello`). A credential failure names the method and path of the requests behind it; a model failure names the models the keyed requests carried. The launch is bounded at 120 seconds whatever `--timeout` says, because the log is complete within seconds and some harnesses retry the fake's minimal answer until their own timeout. Costs no provider quota. The login pre-check never skips H2, because its credentials are the loopback override, not the operator's store. Runs only on adapters that declare the provider-override capability. |
 | I | `read-only` | Run a model alias with `-m` alone. The selected model must equal the alias target; where served-model evidence exists, it must identify that target or its documented versioned spelling. Runs wherever model selection is supported. |
 | I2 | `read-only` | Run `--effort low` alone, wherever the adapter supports effort selection. The harness must accept the level and return the requested reply. |

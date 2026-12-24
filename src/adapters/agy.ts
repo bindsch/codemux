@@ -1,3 +1,7 @@
+import { agyNoneFallback, agyThinkingOffModels } from "./agy-effort-none.js";
+import { AGY_PROVIDER_ENV_OMISSIONS, agyProvider, agyProviderEnv, agyProviderSettings, withAgyServedModel, type AgyProvider } from "./agy-provider.js";
+import { AGY_SPEND_EXPERIMENT_REFUSAL, agyStoppedResult, attachAgySpendMonitor, withAgyRecordedSpend } from "./agy-spend-monitor.js";
+import { shadowsHermeticInstructions } from "../hermetic-shadow.js";
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
 import { BaseAdapter, type RunContext } from "./base.js";
 import { claudeLoginAdvice } from "../claude-login-advice.js";
@@ -8,13 +12,15 @@ import { dirname, join } from "node:path";
 import type { AgyProbeMode } from "../agy-isolation-probe.js";
 import { summarizeAgyStream } from "../agy-stream.js";
 import { agyPrivateHomeEnvPrefix, sweepStaleHomes } from "./agy-homes.js";
-import { agySharedStateEntries } from "./agy-shared-state.js";
+import { AGY_CONFIG_DIR, AGY_MCP_CONFIG_NAME, agySharedStateEntries } from "./agy-shared-state.js";
 import { createAgyProbeHome, ownedProbeHomes, removeAgyProbeHome } from "./agy-probe-home.js";
 import { linkAgyLogin, removeRetiredAgyMirror } from "../agy-auth.js";
 import { callLogPath } from "../call-log.js";
 import { assertNoAgyProjectExecutionConfig } from "../project-safety.js";
-import { AGY_DENIED_ACTIONS, headlessMediumSettings } from "./agy-settings.js";
-import { plantAgyPlaywrightMcpConfig } from "../agy-playwright-mcp.js";
+import { AGY_DENIED_ACTIONS, headlessSettings } from "./agy-settings.js";
+import { AGY_NO_WEB_AGENT, plantAgyNoWebAgent } from "./agy-no-web.js";
+import { AGY_PLAYWRIGHT_GRANT, agyPlaywrightDenies, plantAgyPlaywrightMcpConfig } from "../agy-playwright-mcp.js";
+import { agyAnswerTranscript, agyTerminalEnvelope } from "../agy-answer.js";
 import { AGY_EXPERIMENT_AGENT, AgyExperimentRun } from "../agy-experiment-run.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
@@ -30,7 +36,7 @@ import type {
   RunRequest,
   RunResult,
   AdapterCapabilities,
- LaunchIntent } from "../types.js";
+ LaunchIntent, NoneLaunch } from "../types.js";
 import { agyLoginState, loginHome, type LoginState } from "../harness-health.js";
 
 /** The refusal reason `--tools none` reports; the live-gate runner matches
@@ -56,38 +62,29 @@ export function markAgyIsolationProbe(request: RunRequest, mode: AgyProbeMode, o
 }
 
 /**
- * Google Antigravity CLI (`agy`), pinned against 1.2.14 -- the binary
- * installed while this adapter was written -- and the official docs
- * (https://antigravity.google/docs/cli/overview,
- * https://antigravity.google/docs/cli/headless).
+ * Google Antigravity CLI (`agy`), pinned against 1.2.14 and the official docs
+ * (https://antigravity.google/docs/cli/overview, https://antigravity.google/docs/cli/headless).
  *
- * Flag forms are load-bearing here: agy pre-parses its enum flags
- * (`--effort`, `--mode`, `--input-format`, `--output-format`) and rejects
- * the space form outright (`--effort high` exits 2 with "flags provided
- * but not defined: -effort high"), so the adapter always emits
- * `--flag=value` for those. `--model` rides in the same single-token
- * form: the `=`-form is the one the live captures ran.
+ * Flag forms matter: agy pre-parses its enum flags (`--effort`, `--mode`,
+ * `--input-format`, `--output-format`) and rejects the space form (`--effort high`
+ * exits 2 with "flags provided but not defined: -effort high"), so the adapter
+ * always emits `--flag=value` for those, and for `--model`.
  *
- * The prompt rides stdin, never argv: print mode's stream-json input
- * reads one NDJSON message per line — `{"event":"user","message":{
- * "content":"<prompt>"}}` — and requires stream-json output (official
- * headless docs and the binary strings "stream input \"user\" message is
- * missing the \"message\" field" / "--input-format %s requires
- * --output-format %s", agy 1.5.3, read 2026-11-09). Closing stdin after
- * the one line ends the session after that turn, exit 0: one frame in,
- * one result event out, and no prompt is ever bounded by argv.
+ * The prompt goes on stdin, never argv: print mode's stream-json input reads one
+ * NDJSON message per line, `{"event":"user","message":{"content":"<prompt>"}}`,
+ * and requires stream-json output (official headless docs and the binary strings
+ * "stream input \"user\" message is missing the \"message\" field" and
+ * "--input-format %s requires --output-format %s", agy 1.5.3, read 2026-11-09).
+ * Closing stdin after the one line ends the session after that turn, exit 0.
  *
- * An unrecognized `--mode` value only warns and continues with the
- * default mode, so this adapter must never emit a value outside
- * {plan, accept-edits} -- a typo would silently change autonomy rather
- * than fail the launch.
+ * An unrecognized `--mode` value only warns and continues with the default mode,
+ * so this adapter never emits a value outside {plan, accept-edits}: a typo would
+ * change autonomy instead of failing the launch.
  *
- * A fourth mode, `--mode auto`, exists at 1.5.3 and is gated on a
- * terminal sandbox this host does not provide (binary strings, read
- * 2026-11-08); it is a carrier for no codemux level. Headless low is
- * that default mode itself: print mode soft-denies every tool
- * confirmation it cannot show and still exits 0, so the level needs no
- * flag.
+ * A fourth mode, `--mode auto`, exists at 1.5.3 and needs a terminal sandbox this
+ * host does not provide (binary strings, read 2026-11-08); no codemux level uses
+ * it. Headless low is the default mode: print mode soft-denies every tool
+ * confirmation it cannot show and still exits 0, so the level needs no flag.
  */
 export class AgyAdapter extends BaseAdapter {
   // The environment the adapter sees is the one its factory was handed:
@@ -110,15 +107,28 @@ export class AgyAdapter extends BaseAdapter {
       // only low/medium/high. The binary is the contract, so all five are
       // accepted and the docs gap is recorded in the ledger.
       supportsEffort: true,
-      effortLevels: ["low", "medium", "high", "xhigh", "max"],
+      effortLevels: ["none", "low", "medium", "high", "xhigh", "max"], // none: agy-effort-none.ts
       // Every run emits the documented result envelope (status/response/
       // usage) inside its terminal stream result event; result-envelope.ts.
       supportsResultJson: true,
       // VERIFIED on the Round 11 tree with agy 1.3.3 and scode 0.6.0.
       supportsHermetic: true,
       supportsToolSelection: true,
+      // The Gemini API route (agy-provider.ts); the limit: codemux's provider meter on an
+      // override run, agy's own request records on its own login (agy-spend-monitor.ts).
+      supportsProviderOverride: true, budgetLimit: true,
     };
   }
+  override recordsBudget(): boolean { return this.meteredCommand && this.validatedProvider() === null; }
+  /** Own login with --max-budget-usd: the stdout sink that keeps the limit. */
+  private spendContext(request: RunRequest, context: RunContext, printOnly: boolean, homes: Array<string | undefined>): RunContext {
+    return printOnly || this.validatedProvider() !== null ? context : attachAgySpendMonitor(context, request, this.getStdinInput(request)!, homes);
+  }
+
+  /** The provider override, validated (agy-provider.ts). */
+  private validatedProvider(): AgyProvider | null { return agyProvider(this.environment, this.meteredCommand); }
+  override getEnvOmissions(): readonly string[] { return this.validatedProvider() === null ? [] : AGY_PROVIDER_ENV_OMISSIONS; }
+  override getTuiEnv(): Record<string, string> { return agyProviderEnv(this.validatedProvider()); }
 
   override mapAutonomy(level: AutonomyLevel): string[] {
     switch (level) {
@@ -136,7 +146,15 @@ export class AgyAdapter extends BaseAdapter {
   }
 
   override mapEffort(level: ReasoningEffort): string[] {
-    return [`--effort=${level}`]; // `=` form; see the class comment
+    return level === "none" ? [] : [`--effort=${level}`]; // `=` form; see the class comment. none: the meter's rewrite (agy-effort-none.ts)
+  }
+  override nativeNoneFallback(model?: string, _passthroughEnv?: readonly string[], _cwd?: string, launch?: NoneLaunch): string | null {
+    const provider = this.providerOverride();
+    return agyNoneFallback(model ?? provider?.model, provider !== null, launch);
+  }
+  override meterThinkingOffModels(request: RunRequest): readonly string[] | null {
+    const provider = this.providerOverride();
+    return agyThinkingOffModels(request.effort, request.model ?? provider?.model, provider !== null);
   }
 
   override prepareRun(request: RunRequest, sandboxTrust?: ScodeTrustLevel, sandboxOptions: SandboxOptions = {}, launch: LaunchIntent = {}): RunContext {
@@ -144,7 +162,7 @@ export class AgyAdapter extends BaseAdapter {
     const mode = probe?.mode ?? (request.tools === "none" ? "tools" : request.hermetic ? "hermetic" : undefined);
     const operatorHome = probe?.operatorHome ?? this.environment.HOME ?? homedir();
     const printOnly = launch.printOnly === true;
-    if (!request.sandboxed) return {};
+    if (!request.sandboxed) return this.spendContext(request, {}, printOnly, [operatorHome]);
     const context: RunContext = { agyProbe: { mode: mode ?? "plain", diagnostic: Boolean(probe),
       operatorHome, printOnly } };
     const prepared = this.preparePrivateHome(context, operatorHome,
@@ -163,15 +181,27 @@ export class AgyAdapter extends BaseAdapter {
         prepared.experimentRecording = experiment.recordingPath;
       } catch (error) { this.cleanupRunSync(prepared, true); throw error; }
     }
-    if (request.enablePlaywrightMcp && prepared.agyProbe?.home) {
-      const planted = plantAgyPlaywrightMcpConfig(prepared.agyProbe.home, {
-        pathEnv: this.executionPathEnv(),
-        forbiddenRoot: request.cwd ?? process.cwd(),
-        printOnly,
-      });
-      prepared.playwrightMcpCheck = planted.check;
+    if (request.web === false && request.experimentMcp === undefined && !printOnly && prepared.agyProbe?.home) {
+      try { plantAgyNoWebAgent(prepared.agyProbe.home, !probe && !request.hermetic && request.tools !== "none" ? operatorHome : null); }
+      catch (error) { this.cleanupRunSync(prepared, true); throw error; }
     }
-    return prepared;
+    if (request.enablePlaywrightMcp && prepared.agyProbe?.home) {
+      try {
+        const planted = plantAgyPlaywrightMcpConfig(prepared.agyProbe.home, {
+          pathEnv: this.executionPathEnv(),
+          forbiddenRoot: request.cwd ?? process.cwd(),
+          printOnly, autonomy: request.autonomy,
+          // A plain launch keeps the operator's own servers beside it.
+          operatorConfig: join(operatorHome, AGY_CONFIG_DIR, AGY_MCP_CONFIG_NAME),
+        });
+        prepared.playwrightMcpCheck = planted.check;
+      } catch (error) {
+        // The private home exists; a refusal here must not leak it.
+        if (!printOnly) this.cleanupRunSync(prepared, true);
+        throw error;
+      }
+    }
+    return this.spendContext(request, prepared, printOnly, [prepared.agyProbe?.home, operatorHome]);
   }
 
   /** Private homes expose the same login agy uses under the real HOME. */
@@ -203,13 +233,19 @@ export class AgyAdapter extends BaseAdapter {
       // services, so the key alone still selects authentication.
       linkAccountKeychain(home);
       if (shareState) {
-        const grantCommands = request.autonomy === "medium";
+        // A grant of this launch's own needs a private settings.json:
+        // commands at medium, the Playwright server's tools when it rides.
+        const playwright = request.enablePlaywrightMcp === true;
+        const grants = [...(request.autonomy === "medium" ? ["command(*)"] : []), ...(playwright ? [AGY_PLAYWRIGHT_GRANT] : [])];
+        // The Playwright launch owns its config directory: the planted
+        // mcp_config.json must never land in the operator's own.
+        if (playwright) mkdirSync(join(home, AGY_CONFIG_DIR), { recursive: true, mode: 0o700 });
         // Share entries individually; an unused token must never become a link.
-        for (const entry of agySharedStateEntries(realHome, grantCommands)) {
+        for (const entry of agySharedStateEntries(realHome, grants.length > 0, playwright)) {
           symlinkSync(entry.source, join(home, entry.relative));
         }
-        if (grantCommands) writeFileSync(join(state, "settings.json"),
-          headlessMediumSettings(join(realHome, ".gemini/antigravity-cli/settings.json")), { flag: "wx", mode: 0o600 });
+        if (grants.length > 0) writeFileSync(join(state, "settings.json"),
+          headlessSettings(join(realHome, ".gemini/antigravity-cli/settings.json"), grants, playwright ? agyPlaywrightDenies(request.autonomy) : []), { flag: "wx", mode: 0o600 });
         return context;
       }
       if (context.agyProbe!.mode === "tools" && request.experimentMcp === undefined) writeFileSync(join(state, "settings.json"), JSON.stringify({
@@ -240,7 +276,7 @@ export class AgyAdapter extends BaseAdapter {
    * finished: a failed removal keeps the descriptors for another attempt. */
   override cleanupRetryPending(context?: RunContext): boolean {
     const owned = context ? ownedProbeHomes.get(context) : undefined;
-    return owned !== undefined && owned.finished !== true;
+    return super.cleanupRetryPending(context) || (owned !== undefined && owned.finished !== true);
   }
 
   /** `atExit` marks the process-exit backstop's call: the last attempt
@@ -275,15 +311,18 @@ export class AgyAdapter extends BaseAdapter {
     const cmd = ["agy", "--disable-slash-commands"];
     const mode = isolationProbes.get(request)?.mode;
 
-    if (request.model) {
-      cmd.push(`--model=${request.model}`);
-    }
+    const provider = this.validatedProvider();
+    const model = request.model ?? provider?.model;
+    if (model) cmd.push(`--model=${model}`);
+    if (provider !== null) cmd.push(`--settings=${agyProviderSettings()}`);
     if (request.effort) {
       cmd.push(...this.mapEffort(request.effort));
     }
     // The experiment's own agent: no built-in tools in the model request
-    // (src/agy-experiment-run.ts plants it in the private home).
+    // (src/agy-experiment-run.ts plants it in the private home). --no-web
+    // starts the agent without the web tools (agy-no-web.ts).
     if (request.experimentMcp !== undefined) cmd.push(`--agent=${AGY_EXPERIMENT_AGENT}`);
+    else if (request.web === false) cmd.push(`--agent=${AGY_NO_WEB_AGENT}`);
     if (mode === "tools-control") {
       cmd.push("--dangerously-skip-permissions");
     } else if (request.tools === "none") {
@@ -318,7 +357,7 @@ export class AgyAdapter extends BaseAdapter {
         !context?.agyProbe?.home) {
       throw new Error("agy isolation home was not prepared before launch");
     }
-    return {};
+    return agyProviderEnv(this.validatedProvider());
   }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: RunContext): RunResult {
@@ -327,22 +366,17 @@ export class AgyAdapter extends BaseAdapter {
       writeFileSync(join(request.cwd, "..", "native-events.jsonl"), result.stdout, { mode: 0o600 });
       writeFileSync(join(request.cwd, "..", "native-stderr.txt"), result.stderr, { mode: 0o600 });
     }
+    // The spend monitor stopped agy before its result frame: the envelope is codemux's.
+    if (context?.agySpend?.stopped) return agyStoppedResult(result, request, context.agySpend.homes, context.agySpend);
     // Every run is a stream run, so every run extracts the terminal
-    // envelope from the last result event; an absent event becomes invalid
-    // JSON-shaped output and fails there.
-    let envelope = "{}";
-    for (const line of result.stdout.split("\n").reverse()) {
-      let frame: unknown;
-      try { frame = JSON.parse(line); } catch { continue; }
-      if (frame !== null && typeof frame === "object" && !Array.isArray(frame) &&
-          (frame as { event?: unknown }).event === "result") {
-        envelope = JSON.stringify((frame as { result?: unknown }).result ?? {});
-        break;
-      }
-    }
+    // envelope from its result event, which must be the last frame; an
+    // absent event becomes invalid JSON-shaped output and fails there.
+    // Every agent text of the run, where the stream carries it (1.5.25).
+    const transcript = agyAnswerTranscript(result.stdout);
+    const envelope = agyTerminalEnvelope(result.stdout, transcript);
     const summary = summarizeAgyStream(result.stdout);
     let normalized = request.resultJson
-      ? agyResult({ ...result, stdout: envelope }, request)
+      ? agyResult({ ...result, stdout: envelope }, request, transcript)
       : agyPlainResult({ ...result, stdout: envelope });
     if (request.resultJson && context?.experimentRecording) {
       // The verified run's recording, as on every other experiment harness.
@@ -365,13 +399,23 @@ export class AgyAdapter extends BaseAdapter {
       normalized = { ...normalized, success: false, exitCode: result.exitCode || 1,
         stderr: `${normalized.stderr}\ncodemux: agy ${reason}\n` };
     }
+    // A private home shares the operator's conversation store through a
+    // link, which the reader does not follow: the operator's home is next.
+    const homes = [probe?.home, probe?.operatorHome, this.environment.HOME], provider = this.validatedProvider(), override = provider !== null;
+    normalized = withAgyServedModel(normalized, result.stdout, request, homes, override, request.model ?? provider?.model);
+    if (!override) normalized = withAgyRecordedSpend(normalized, request, result.stdout, homes, context?.agySpend);
     return { ...normalized, scanSurface: result.stdout,
       stdout: probe?.diagnostic ? result.stdout : normalized.stdout };
   }
 
   override validateRunRequest(request: RunRequest): void {
     super.validateRunRequest(request);
+    this.validatedProvider();
+    if (request.maxBudgetUsd !== undefined && request.experimentMcp !== undefined && this.recordsBudget()) throw new UsageRefusalError(AGY_SPEND_EXPERIMENT_REFUSAL);
     const isolated = request.hermetic || request.tools === "none";
+    if (request.web === false && !request.sandboxed) {
+      throw new UsageRefusalError("agy --no-web requires --sandbox: the agent without web tools lives in the private home only a sandboxed launch owns");
+    }
     if (isolated && !request.sandboxed) {
       // The isolation boundary is scode's, not a harness flag: the launch
       // blocks the operator's real ~/.gemini and re-allows only the private
@@ -389,10 +433,14 @@ export class AgyAdapter extends BaseAdapter {
     if (request.enablePlaywrightMcp && !request.sandboxed) {
       throw new UsageRefusalError("--enable-playwright-mcp requires --sandbox");
     }
-    if (request.hermetic || isolationProbes.get(request)?.mode === "hermetic") {
+    // Inside scode the rule files are hidden instead (src/hermetic-shadow.ts).
+    if ((request.hermetic || isolationProbes.get(request)?.mode === "hermetic") && !shadowsHermeticInstructions(request)) {
       if (!request.cwd) throw new UsageRefusalError("agy --hermetic requires an explicit --cwd owned by this run");
       let directory = validateWorkingDirectory(request.cwd)!;
-      while (true) {
+      // --experiment-project-settings lifts the rule for the working
+      // directory itself and keeps it for every directory above it
+      // (validateRunRequestFor runs that gate on every path).
+      while (!request.experimentProjectSettings) {
         for (const name of ["GEMINI.md", "AGENTS.md", ".agents"]) {
           const path = join(directory, name);
           if (lstatSync(path, { throwIfNoEntry: false })) {
@@ -403,7 +451,7 @@ export class AgyAdapter extends BaseAdapter {
         directory = dirname(directory);
       }
     }
-    assertNoAgyProjectExecutionConfig(
+    if (!request.experimentProjectSettings) assertNoAgyProjectExecutionConfig(
       validateWorkingDirectory(request.cwd) ?? process.cwd()
     );
   }
@@ -417,6 +465,9 @@ export class AgyAdapter extends BaseAdapter {
     enablePlaywrightMcp = false
   ): void {
     super.validateTuiRequest(model, cwd, autonomy, effort, passthroughEnv, enablePlaywrightMcp);
+    this.validatedProvider();
+    // The carrier is a run's private home; a TUI launch mints none.
+    if (enablePlaywrightMcp) throw new UsageRefusalError("--enable-playwright-mcp is not available in the agy TUI: use run");
     assertNoAgyProjectExecutionConfig(
       validateWorkingDirectory(cwd) ?? process.cwd()
     );
@@ -429,9 +480,9 @@ export class AgyAdapter extends BaseAdapter {
     _sandboxed?: boolean
   ): string[] {
     const cmd = ["agy"];
-    if (model) {
-      cmd.push(`--model=${model}`);
-    }
+    const provider = this.validatedProvider();
+    if (model ?? provider?.model) cmd.push(`--model=${model ?? provider?.model}`);
+    if (provider !== null) cmd.push(`--settings=${agyProviderSettings()}`);
     if (effort) {
       cmd.push(...this.mapEffort(effort));
     }

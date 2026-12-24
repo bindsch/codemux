@@ -8,6 +8,10 @@ import {
   CURSOR_SESSION_ID_PATTERN,
   parseCursorSessionTurn,
 } from "../src/session/cursor-session.js";
+import { CURSOR_LOW_TOOLS, CURSOR_READ_ONLY_TOOLS } from "../src/cursor-run-command.js";
+
+/** The low flags of a turn: --force with the tool allowlist that approves the web tools. */
+const LOW = ["--force", "--allowed-tools", CURSOR_LOW_TOOLS.join(",")];
 
 /** A codemux-style mint: lowercase UUIDv4 (version nibble 4, variant 8). */
 const ID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
@@ -58,12 +62,12 @@ describe("cursor session wiring", () => {
     expect(CURSOR_SESSION_ID_PATTERN.test("1a2b3c4d-5e6f-4a7b-8c9d")).toBe(false);
   });
 
-  test("capabilities: live input and resume; nothing else", () => {
+  test("capabilities: live input, interrupt and resume; nothing else", () => {
     expect(cursorSessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
-      interrupt: false,
+      interrupt: true,
       permissions: false,
       deltas: false,
       file_changes: false,
@@ -77,8 +81,8 @@ describe("cursor session wiring", () => {
     for (const level of ["read-only", "low", "medium", "high"] as const) {
       expect(cursorSessionAutonomyFlags(level)).toEqual(adapter.mapAutonomy(level));
     }
-    expect(cursorSessionAutonomyFlags("read-only")).toEqual(["--mode", "plan"]);
-    expect(cursorSessionAutonomyFlags("low")).toEqual([]);
+    expect(cursorSessionAutonomyFlags("read-only")).toEqual(["--mode", "plan", "--force", "--allowed-tools", CURSOR_READ_ONLY_TOOLS.join(",")]);
+    expect(cursorSessionAutonomyFlags("low")).toEqual(["--force", "--allowed-tools", CURSOR_LOW_TOOLS.join(",")]);
     expect(cursorSessionAutonomyFlags("medium")).toEqual(["--auto-review"]);
     expect(cursorSessionAutonomyFlags("high")).toEqual(["--force"]);
   });
@@ -94,6 +98,7 @@ describe("cursor session wiring", () => {
       "--trust",
       "--new-session-id",
       ID,
+      ...LOW,
     ]);
     expect(
       buildCursorSessionCommand({ autonomy: "low", sessionId: ID, startSession: false })
@@ -105,6 +110,7 @@ describe("cursor session wiring", () => {
       "--trust",
       "--resume",
       ID,
+      ...LOW,
     ]);
   });
 
@@ -140,7 +146,13 @@ describe("cursor session wiring", () => {
       ID,
       "--mode",
       "plan",
+      "--force",
+      "--allowed-tools",
+      CURSOR_READ_ONLY_TOOLS.join(","),
     ]);
+    // --experiment-project-settings keeps Cursor's own approvals: the project's lists decide each call.
+    expect(buildCursorSessionCommand({ autonomy: "low", sessionId: ID, startSession: true, projectSettings: true }).slice(-2))
+      .toEqual(["--new-session-id", ID]);
     expect(
       buildCursorSessionCommand({ autonomy: "high", sessionId: ID, startSession: false })
     ).toEqual([
@@ -268,10 +280,12 @@ describe("cursor session wiring", () => {
     expect(resumed.wrongSession).toBe(true);
   });
 
-  test("the last result line wins, as the run parser folds it", () => {
+  test("the first result line ends the turn, and a second one fails it (review 20, edges 7)", () => {
     const two = resultLine({ result: "first" }) + resultLine({ result: "second" });
     const parsed = parseCursorSessionTurn(two, { sessionId: ID });
-    expect(parsed.answer).toBe("second");
+    expect(parsed.answer).toBe("first");
+    expect(parsed.failed).toBe(true);
+    expect(parsed.failureReason).toContain("a result frame after its result line");
     expect(parsed.wrongSession).toBe(false);
   });
 });

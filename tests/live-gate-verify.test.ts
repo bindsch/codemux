@@ -22,6 +22,7 @@ import { AGENT_IDS } from "../src/adapters/index.js";
 import { SERVED_MODEL_EVIDENCE_HARNESSES } from "../src/result-envelope/index.js";
 import { agentsSupporting } from "../src/parity/index.js";
 import type { AgentId } from "../src/types.js";
+import { METER_SERVED_AGENTS } from "../src/provider-meter/route.js";
 import * as registry from "../src/session/registry.js";
 import { cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv } from "./helpers/live-gate.js";
 
@@ -296,7 +297,10 @@ test("probe C's envelope check requires the documented schema for the probed age
   expect(verifyResultEnvelope(`${JSON.stringify({ reply: "OK\n", codemux: block })}\n`, "claude"))
     .toContain("carries no 'result' text");
   const kimiBlock = { ...block, agent: "kimi" };
-  expect(verifyResultEnvelope(`${JSON.stringify({ reply: "OK\n", codemux: kimiBlock })}\n`, "kimi")).toBeNull();
+  expect(verifyResultEnvelope(`${JSON.stringify({ reply: "OK\n", result: "OK\n", codemux: kimiBlock })}\n`, "kimi")).toBeNull();
+  // The common field rides beside the harness's own: an envelope without it, or with another text in it, fails.
+  expect(verifyResultEnvelope(`${JSON.stringify({ reply: "OK\n", codemux: kimiBlock })}\n`, "kimi")).toContain("'result' is not the answer in 'reply'");
+  expect(verifyResultEnvelope(`${JSON.stringify({ reply: "OK\n", result: "NO", codemux: kimiBlock })}\n`, "kimi")).toContain("'result' is not the answer in 'reply'");
   expect(verifyResultEnvelope(`${JSON.stringify({ result: "OK\n", codemux: kimiBlock })}\n`, "kimi"))
     .toContain("carries no 'reply' text");
   expect(verifyResultEnvelope(`${JSON.stringify({ result: "OK\n", codemux: { ...block, agent: "opencode" } })}\n`, "claude"))
@@ -322,7 +326,7 @@ test("probe C fails a present key with an undocumented type, naming the field (r
   expect(verifyResultEnvelope(`${JSON.stringify({ result: "OK\n", codemux: { ...block, labels: { team: 7 } } })}\n`, "claude"))
     .toContain("codemux.labels must be an object of strings or null");
   expect(verifyResultEnvelope(`${JSON.stringify({ result: "OK\n", codemux: { ...block, usage: { ...usageBlock, input_tokens: "12" } } })}\n`, "claude"))
-    .toContain("codemux.usage.input_tokens must be a non-negative integer or null");
+    .toContain("codemux.usage.input_tokens must be a non-negative safe integer or null");
   expect(verifyResultEnvelope(`${JSON.stringify({ result: "OK\n", codemux: { ...block, usage: { ...usageBlock, cost_usd: -1 } } })}\n`, "claude"))
     .toContain("codemux.usage.cost_usd must be a non-negative number or null");
 });
@@ -354,7 +358,8 @@ test("probe H requires provider routing, result JSON, and served-model evidence"
     .toEqual(agentsSupporting("check.provider-override.served-model").sort());
   for (const id of AGENT_IDS) {
     const facts = factsFor(id);
-    expect(probeApplies("H", facts)).toBe(facts.providerOverride && facts.resultJson && SERVED_MODEL_EVIDENCE.has(id));
+    expect(probeApplies("H", facts)).toBe(facts.providerOverride && facts.resultJson &&
+      (SERVED_MODEL_EVIDENCE.has(id) || METER_SERVED_AGENTS.has(id)));
   }
 });
 

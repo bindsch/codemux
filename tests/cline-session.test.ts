@@ -111,7 +111,7 @@ describe("Cline session carriers", () => {
   test("command uses ACP/local backend and no headless id or private prompt", () => {
     expect(buildClineSessionCommand({ home: "/private" })).toEqual(["env", "CLINE_SESSION_BACKEND_MODE=local", "cline", "--acp", "--auto-approve", "false", "--config", "/private/.cline"]);
     expect(buildClineSessionCommand({ effort: "high" }).slice(-2)).toEqual(["--thinking", "high"]);
-    expect(clineSessionCapabilities()).toMatchObject({ interrupt: true, resume: true, permissions: false, usage_stream: false });
+    expect(clineSessionCapabilities()).toMatchObject({ interrupt: true, resume: true, permissions: true, usage_stream: false });
     expect(CLINE_SESSION_ID_PATTERN.test(id)).toBe(true); expect(CLINE_SESSION_ID_PATTERN.test("../oops")).toBe(false);
     expect(CLINE_ACP_DRIVER_PROFILE.buildTurnCommand({ hermeticHome: null } as any)).toContain("--acp");
     expect(CLINE_ACP_DRIVER_PROFILE.parseStreamLine!("", "")).toEqual({ kind: "unknown" });
@@ -155,14 +155,36 @@ describe("Cline session carriers", () => {
     expect(await h.end()).toBe(1);
   });
 
-  test("all permissions are rejected while native automatic approval is false", async () => {
-    const h = rig(); h.user(); await h.tick(); await h.ready();
+  test("under the deny policy every permission is rejected and recorded, with native automatic approval false", async () => {
+    const h = rig({ permissionPolicy: "deny" }); h.user(); await h.tick(); await h.ready();
     h.line({ jsonrpc: "2.0", id: 80, method: "session/request_permission", params: {
       sessionId: id, toolCall: { toolCallId: "t" }, options: [
         { optionId: "always", kind: "allow_always" }, { optionId: "reject", kind: "reject_once" }],
     } }); await h.tick();
     expect(h.last()).toEqual({ jsonrpc: "2.0", id: 80, result: { outcome: { outcome: "selected", optionId: "reject" } } });
+    expect(h.events.filter((e) => e.type.startsWith("permission_")).map((e) => e.type)).toEqual(["permission_request", "permission_denied"]);
     await h.complete(); expect(await h.end()).toBe(0);
+  });
+
+  test("without the deny policy a permission request goes to the caller, who allows once or denies", async () => {
+    const h = rig(); h.user(); await h.tick(); await h.ready();
+    const ask = (rpc: number) => h.line({ jsonrpc: "2.0", id: rpc, method: "session/request_permission", params: {
+      sessionId: id, toolCall: { toolCallId: "t", kind: "execute", title: "ls" }, options: [
+        { optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }],
+    } });
+    ask(80); await h.tick();
+    expect(h.events.find((e) => e.type === "permission_request")).toMatchObject({ request_id: "permission-1", tool: "execute", options: ["allow", "deny"] });
+    expect(h.last().method).toBe("session/prompt");
+    h.send({ type: "permission_decision", request_id: "permission-1", decision: "allow" }); await h.tick();
+    expect(h.last()).toEqual({ jsonrpc: "2.0", id: 80, result: { outcome: { outcome: "selected", optionId: "once" } } });
+    ask(81); await h.tick();
+    h.send({ type: "permission_decision", request_id: "permission-2", decision: "deny" }); await h.tick();
+    expect(h.last()).toEqual({ jsonrpc: "2.0", id: 81, result: { outcome: { outcome: "selected", optionId: "reject" } } });
+    ask(82); await h.tick();
+    await h.complete();
+    expect(h.events.filter((e) => e.type === "permission_resolved").map((e) => e.resolution)).toEqual(["allow", "deny", "superseded"]);
+    assertSessionConformance(h.events);
+    expect(await h.end()).toBe(0);
   });
 
   test("medium and high autonomy honor explicit permission denial on fresh and resumed turns", async () => {

@@ -1,3 +1,5 @@
+import { codexDefaultRoute, codexDefaultRouteFlags, type CodexRouteReading } from "../codex-default-route.js";
+import { shadowsHermeticInstructions } from "../hermetic-shadow.js";
 import { homedir } from "node:os";
 import { previewFinalize } from "../run-preview.js";
 import { isAbsolute, join } from "node:path";
@@ -36,6 +38,10 @@ import type {
 export abstract class CodexPolicy extends BaseAdapter {
   readonly id: AgentId = "codex";
   readonly binaryName = "codex";
+  /** The installed Codex version, set by `codemux tui` from its harness
+   * gate before it builds the TUI command (src/codex-tui-daemon.ts).
+   * Null where nothing probed one: `verify`, and a gate that read none. */
+  tuiHarnessVersion: string | null = null;
 
   // Seams so tests can point the real CODEX_HOME at a scratch directory.
   constructor(
@@ -64,6 +70,8 @@ export abstract class CodexPolicy extends BaseAdapter {
       // reduces to the result envelope.
       supportsResultJson: true,
       supportsProviderOverride: true,
+      // Kept by codemux's default-route meter on run and check (codex-default-route.ts).
+      budgetLimit: true,
     };
   }
 
@@ -111,6 +119,26 @@ export abstract class CodexPolicy extends BaseAdapter {
    * empty value while codemux falls back to the default home, so the run's
    * directories and the harness state would disagree.
    */
+  /** The endpoint this login uses; the default-route meter forwards to it (codex-default-route.ts). */
+  override defaultRouteUpstream(request?: RunRequest): string | null {
+    const reading = this.defaultRoute(request);
+    return "route" in reading ? reading.route.upstream : null;
+  }
+  /** Why this run has no default-route meter: the operator's own config decides a route codemux cannot read. */
+  override defaultRouteRefusal(request?: RunRequest): string | null {
+    const reading = this.defaultRoute(request);
+    return "unknown" in reading ? reading.unknown : null;
+  }
+  override defaultRouteFlags(request: RunRequest): string[] {
+    const reading = this.defaultRoute(request);
+    return "route" in reading ? codexDefaultRouteFlags(this.environment, reading.route.provider, reading.route.profile) : [];
+  }
+  /** A hermetic run's private CODEX_HOME holds no operator config.toml. */
+  private defaultRoute(request?: RunRequest): CodexRouteReading {
+    return codexDefaultRoute(this.realCodexHome(request ?? { agent: "codex", prompt: "" }), this.environment,
+      { ...(request === undefined ? {} : { cwd: request.cwd ?? process.cwd() }), ownConfig: request?.hermetic !== true });
+  }
+
   protected realCodexHome(request: RunRequest): string {
     const passedThrough = request.passthroughEnv?.includes("CODEX_HOME") ?? false;
     const configured = this.environment.CODEX_HOME;
@@ -175,7 +203,8 @@ export abstract class CodexPolicy extends BaseAdapter {
       "maxOutputTokens",
       "Codex 0.166.0 has no model output cap in its config schema, native " +
         "ModelInfo catalog, or ResponsesApiRequest; context/compaction limits " +
-        "and tool-output truncation do not cap generated model tokens"
+        "and tool-output truncation do not cap generated model tokens",
+      this.meteredCommand
     );
     return requireProviderOverride("codex", override, [
       "baseUrl",
@@ -279,7 +308,8 @@ export abstract class CodexPolicy extends BaseAdapter {
     // fire (codex-project-settings.ts).
     if (request.experimentProjectSettings !== true) {
       assertNoCodexProjectExecutionConfig(cwd);
-      if (request.hermetic) {
+      // Inside scode the skill directories are hidden instead (src/hermetic-shadow.ts).
+      if (request.hermetic && !shadowsHermeticInstructions(request)) {
         assertNoCodexProjectSkills(cwd, this.effectiveHome());
       }
     }

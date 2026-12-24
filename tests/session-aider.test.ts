@@ -38,7 +38,7 @@ describe("aider session - contract", () => {
       user_during_turn: false,
       steer: false,
       interrupt: true,
-      permissions: false,
+      permissions: true,
       deltas: false,
       file_changes: false,
       usage_stream: false,
@@ -70,7 +70,7 @@ describe("aider session - spawn command", () => {
     const argv = buildAiderSessionCommand({
       autonomy: "low",
       historyPath,
-      prompt: "fix the bug",
+      promptPath: "/s/prompt.txt",
     });
     // The shared headless surface rides first, exactly as the run path
     // builds it, with the session's history file as the chat target.
@@ -82,12 +82,12 @@ describe("aider session - spawn command", () => {
     expect(argv[historyIndex + 1]).toBe(historyPath);
     // The replay flag: the session's whole state carrier.
     expect(argv).toContain("--restore-chat-history");
-    // The prompt is the argv tail, on the = form the adapter pins.
-    expect(argv[argv.length - 1]).toBe("--message=fix the bug");
+    // The prompt file is the argv tail, on the run path's flag.
+    expect(argv.slice(-2)).toEqual(["--message-file", "/s/prompt.txt"]);
   });
 
   test("model rides before the weak model; the weak model appears only when passed", () => {
-    const base = { autonomy: "high", historyPath: "/h.md", prompt: "p" } as const;
+    const base = { autonomy: "high", historyPath: "/h.md", promptPath: "/p.txt" } as const;
     const withWeak = buildAiderSessionCommand({
       ...base,
       model: "openai/clawvm-qwen32b-coder",
@@ -100,7 +100,7 @@ describe("aider session - spawn command", () => {
     const withoutWeak = buildAiderSessionCommand({
       autonomy: "high",
       historyPath: "/h.md",
-      prompt: "p",
+      promptPath: "/p.txt",
       model: "gpt-5.1",
     });
     expect(withoutWeak).not.toContain("--weak-model");
@@ -108,7 +108,7 @@ describe("aider session - spawn command", () => {
 
   test("read-only maps to --dry-run; medium and high map to --yes-always", () => {
     const flags = (autonomy: AutonomyLevel): string[] =>
-      buildAiderSessionCommand({ autonomy, historyPath: "/h.md", prompt: "p" });
+      buildAiderSessionCommand({ autonomy, historyPath: "/h.md", promptPath: "/p.txt" });
     expect(flags("read-only")).toContain("--dry-run");
     expect(flags("read-only")).not.toContain("--yes-always");
     expect(flags("low")).not.toContain("--yes-always");
@@ -120,12 +120,12 @@ describe("aider session - spawn command", () => {
     const argv = buildAiderSessionCommand({
       autonomy: "low",
       historyPath: "/h.md",
-      prompt: "p",
+      promptPath: "/p.txt",
       effort: "high",
     });
     expect(argv).toContain("--reasoning-effort");
     expect(argv.indexOf("--reasoning-effort")).toBeLessThan(argv.length - 1);
-    expect(argv[argv.length - 1]).toBe("--message=p");
+    expect(argv.slice(-2)).toEqual(["--message-file", "/p.txt"]);
   });
 });
 

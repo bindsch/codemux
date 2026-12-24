@@ -38,7 +38,7 @@ describe("codexResult", () => {
       // The run launched with --ephemeral: the stream names a thread id,
       // but no later run can resume it, so it is not reported as though
       // one could.
-      session_id: null,
+      session_id: "0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e",
       recording: null,
       served_model: null,
       failure_code: null,
@@ -105,7 +105,7 @@ describe("codexResult", () => {
     );
     const envelope = JSON.parse(out.stdout);
     expect(envelope.result).toBeNull();
-    expect(envelope.codemux.session_id).toBeNull();
+    expect(envelope.codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     expect(out.exitCode).toBe(1);
     expect(out.success).toBe(false);
     expect(out.stderr).toContain("turn.completed");
@@ -166,7 +166,7 @@ describe("codexResult", () => {
     );
     const envelope = JSON.parse(out.stdout);
     expect(envelope.result).toBeNull();
-    expect(envelope.codemux.session_id).toBeNull();
+    expect(envelope.codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     expect(out.exitCode).toBe(1);
     expect(out.success).toBe(false);
     expect(out.stderr).toContain("Usage limit reached");
@@ -297,7 +297,7 @@ describe("codexResult", () => {
     );
     const envelope = JSON.parse(out.stdout);
     expect(envelope.result).toBe("1. Inspect the tree.\n2. Plan the change.");
-    expect(envelope.codemux.session_id).toBeNull();
+    expect(envelope.codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     expect(out.exitCode).toBe(0);
     expect(out.success).toBe(true);
     expect(out.stderr).toContain(CODEX_FINAL_MESSAGE_FALLBACK_NOTE);
@@ -388,7 +388,7 @@ describe("codexResult", () => {
     );
     const envelope = JSON.parse(out.stdout);
     expect(envelope.result).toBeNull();
-    expect(envelope.codemux.session_id).toBeNull();
+    expect(envelope.codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     expect(out.exitCode).toBe(1);
     expect(out.success).toBe(false);
     expect(out.stderr).toContain("without a final assistant message");

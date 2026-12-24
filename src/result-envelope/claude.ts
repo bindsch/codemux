@@ -1,6 +1,6 @@
 import type { AgentId, CodemuxResultBlock, ResultUsageBlock, RunRequest, RunResult } from "../types.js";
 import type { AnswerBlockFields } from "../answer-complete.js";
-import { appendDiagnostic, boundResultEnvelope, normalizeClaudeUsage } from "./common.js";
+import { appendDiagnostic, boundResultEnvelope, nativeRunId, normalizeClaudeUsage } from "./common.js";
 import { settleUnmeasuredUsage } from "../cost-estimate.js";
 
 export interface ClaudeEnvelopeInfo {
@@ -78,6 +78,12 @@ export function parseClaudeResultEnvelope(
   if ("is_error" in envelope && typeof envelope.is_error !== "boolean") {
     return null;
   }
+  // A present `subtype` that is not a string is malformed the same way
+  // (review 24). An absent verdict field is not: this envelope's success
+  // evidence is its string `result`, required below, and the single
+  // `json` object of older Claude Code builds and of wrappers carries
+  // `result` without `subtype`.
+  if ("subtype" in envelope && typeof envelope.subtype !== "string") return null;
   const errorSubtype =
     typeof envelope.subtype === "string" && envelope.subtype.startsWith("error")
       ? envelope.subtype
@@ -174,10 +180,10 @@ export function claudeFamilyResult(
     // selection (several models served is a null, not a pick).
     served_model: parsed.multipleModels ? null : parsed.servedModel,
     usage: parsed.usage,
-    // Null for one-shot runs: the adapter passes
+    // The id the result frame names. The adapter passes
     // --no-session-persistence, so no run leaves a session a later resume
-    // could reach. Live sessions use their separate driver.
-    session_id: null,
+    // could reach: the id identifies the run, nothing more.
+    session_id: nativeRunId(parsed.envelope.session_id),
     // The experiment bridge's JSONL path on an --experiment-mcp run, so the
     // caller can find the recording without scraping stderr; null otherwise.
     recording,

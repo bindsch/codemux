@@ -5,6 +5,7 @@ import { resolveSandboxOptionsForAgent } from "../../src/sandbox-policy.js";
 import { buildScodeCommand } from "../../src/sandbox.js";
 import { STRICT_LIVE_FAILURES, STRICT_LIVE_OK, strictOkProbePassed, type StrictMode } from "./strict-live-evidence.js";
 import type { FeatureState, ParityFeature } from "../../src/parity/features.js";
+export { aiderInstallEnvironment } from "./aider-install.js";
 
 /** Login-store policy is universal, including harnesses with no native grant. */
 export function loginStoreOutcome(agent: AgentId) {

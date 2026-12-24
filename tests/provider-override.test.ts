@@ -185,34 +185,34 @@ describe("provider override: unsupported harnesses", () => {
     }
   };
 
-  const agyOverride: Record<string, string> = {
-    CODEMUX_AGY_PROVIDER_BASE_URL: "http://localhost:8011",
-    CODEMUX_AGY_PROVIDER_API_KEY: "k",
-    CODEMUX_AGY_PROVIDER_MODEL: "m",
+  const cursorOverride: Record<string, string> = {
+    CODEMUX_CURSOR_PROVIDER_BASE_URL: "http://localhost:8011",
+    CODEMUX_CURSOR_PROVIDER_API_KEY: "k",
+    CODEMUX_CURSOR_PROVIDER_MODEL: "m",
   };
 
   test("an override set for a harness without support fails the run loudly", () => {
-    withEnv(agyOverride, () => {
+    withEnv(cursorOverride, () => {
       expect(() =>
-        getAdapter("agy").validateRunRequest({ agent: "agy", prompt: "p" } as RunRequest)
-      ).toThrow("agy does not support a provider override");
-      expect(() => getAdapter("agy").validateTuiRequest(undefined, undefined))
-        .toThrow("agy does not support a provider override");
+        getAdapter("cursor").validateRunRequest({ agent: "cursor", prompt: "p" } as RunRequest)
+      ).toThrow(/cursor (does not support a provider override|provider override is unsupported)/);
+      expect(() => getAdapter("cursor").validateTuiRequest(undefined, undefined))
+        .toThrow(/cursor (does not support a provider override|provider override is unsupported)/);
     });
   });
 
   test("an explicit environment view hides the refusal (verify's contract)", () => {
     // Round-5 regression: the base check read process.env directly, so the
-    // exported trio made `codemux verify` FAIL agy ("run command generation
-    // failed: agy does not support a provider override") although verify
+    // exported trio made `codemux verify` FAIL the harness ("run command generation
+    // failed: cursor does not support a provider override") although verify
     // builds its adapters against an explicitly empty view. The refusal
     // must read the adapter's own view: the empty view hides the override,
     // the launch view above still refuses it.
-    withEnv(agyOverride, () => {
+    withEnv(cursorOverride, () => {
       expect(() =>
-        getAdapter("agy", {}).validateRunRequest({ agent: "agy", prompt: "p" } as RunRequest)
+        getAdapter("cursor", {}).validateRunRequest({ agent: "cursor", prompt: "p" } as RunRequest)
       ).not.toThrow();
-      expect(() => getAdapter("agy", {}).validateTuiRequest(undefined, undefined))
+      expect(() => getAdapter("cursor", {}).validateTuiRequest(undefined, undefined))
         .not.toThrow();
     });
   });

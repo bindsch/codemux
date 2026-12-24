@@ -39,10 +39,10 @@ describe("opencode session - contract", () => {
       user_during_turn: false,
       steer: false,
       interrupt: true,
-      permissions: false,
+      permissions: true,
       deltas: false,
       file_changes: false,
-      usage_stream: false,
+      usage_stream: true,
       resume: true,
     });
   });

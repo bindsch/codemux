@@ -77,8 +77,12 @@ import {
   type InputRejectionReason,
 } from "./protocol.js";
 import { AiderCallerInput } from "./aider-input.js";
+import { AiderAsk, aiderSessionAsks } from "./aider-ask.js";
+import type { InputMessage } from "./protocol.js";
+import type { SessionChildOutcome } from "./process.js";
 import type { AiderDriverOptions } from "./aider-finalize.js";
 import { prepareAiderSessionAnalytics } from "./aider-analytics.js";
+import { prepareAiderSessionPrompt } from "./aider-prompt-file.js";
 import { prepareAiderSessionModelSettings } from "./aider-model-settings.js";
 
 export type { AiderDriverOptions } from "./aider-finalize.js";
@@ -87,6 +91,8 @@ type Timer = ReturnType<typeof setTimeout>;
 
 export class AiderSessionDriver extends AiderCallerInput {
   private sessionTimer: Timer | null = null;
+  /** The permission channel of a session at --auto low (aider-ask.ts); null where the turns keep the decline carrier. */
+  private readonly asking: AiderAsk | null;
 
   constructor(options: AiderDriverOptions) {
     super();
@@ -133,7 +139,32 @@ export class AiderSessionDriver extends AiderCallerInput {
       () => void this.finish("signal", SESSION_SIGNAL_EXIT_CODE),
       () => [this.turnProc]
     );
+    this.asking = !aiderSessionAsks(options) ? null : new AiderAsk({
+      cwd: options.cwd, permissionTimeoutMs: options.permissionTimeoutMs, settleMs: options.askSettleMs,
+      emit: (build) => this.emit(build(++this.seq, this.options.sessionId)),
+      ack: (inputSeq, ok, reason) => this.ack(inputSeq, ok, reason),
+      line: (text) => this.handleHarnessLine(text),
+      fatal: (fatal) => this.handleFatal(fatal),
+      warn: (message) => this.emit(buildEvent(++this.seq, this.options.sessionId, "warning", null, { message })),
+      open: () => !this.finished,
+    });
   }
+
+  /** The stdout hooks of an asking session's turn processes: the driver reads the bytes itself, because a question
+   * of aider's ends without a newline (aider-ask.ts). Undefined where the shared line reader serves the turns. */
+  harnessBytesHooks(): { onBytes(bytes: Uint8Array): void; onStdoutEnd(): void } | undefined {
+    const asking = this.asking;
+    return asking === null ? undefined : { onBytes: (bytes) => asking.bytes(bytes), onStdoutEnd: () => asking.end() };
+  }
+
+  protected override pendingPermissionIds(): Set<string> { return this.asking?.ids() ?? new Set(); }
+  protected override decidePermission(inputSeq: number, message: Extract<InputMessage, { type: "permission_decision" }>): void {
+    if (this.asking === null) this.ack(inputSeq, false, "unknown_request");
+    else this.asking.decide(inputSeq, message);
+  }
+  /** An interrupt stops the turn's process: nothing pending can be answered after it. */
+  protected override interruptTurn(): void { this.asking?.supersede(); super.interruptTurn(); }
+  protected override completeTurn(outcome: SessionChildOutcome): void { this.asking?.supersede(); super.completeTurn(outcome); }
 
   /** The CLI's resume claim succeeded: this process owns the record from
    * now on, whether or not the session start is ever reached. */
@@ -239,13 +270,15 @@ export class AiderSessionDriver extends AiderCallerInput {
     // session deliberately.
     let analyticsPath: string;
     let modelSettingsPath: string | undefined;
+    let promptPath: string;
     try {
       this.options.callerHome?.verify();
       assertAiderHistoryForTurn(this.options.historyPath);
       modelSettingsPath = prepareAiderSessionModelSettings(
-        this.options.historyPath, this.options.maxOutputTokens
+        this.options.historyPath, this.options.maxOutputTokens, this.options.ownRouteLocal?.()
       );
       analyticsPath = prepareAiderSessionAnalytics(this.options.historyPath);
+      promptPath = prepareAiderSessionPrompt(this.options.historyPath, text);
       this.turnAnalyticsReady = true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -265,6 +298,7 @@ export class AiderSessionDriver extends AiderCallerInput {
       return;
     }
     this.turnPrompt = text;
+    this.asking?.reset();
     const argv = buildAiderSessionCommand({
       autonomy: this.options.autonomy,
       model: this.options.model,
@@ -275,7 +309,8 @@ export class AiderSessionDriver extends AiderCallerInput {
       analyticsPath,
       modelSettingsPath,
       historyPath: this.options.historyPath,
-      prompt: text,
+      promptPath,
+      start: this.options.runStart?.(),
       callerHome: this.options.callerHome,
       // A hermetic session wraps every turn in the run path's env(1)
       // HOME redirect (aider-session.ts); a plain session passes none
@@ -330,6 +365,7 @@ export class AiderSessionDriver extends AiderCallerInput {
     }
     this.turnProc = proc;
     proc.exited.then((outcome) => {
+      if (this.turnProc === proc) this.turnLeaderExited = true;
       void this.onTurnExited(proc, outcome);
     });
     if (this.turnInterrupted) {
@@ -340,6 +376,9 @@ export class AiderSessionDriver extends AiderCallerInput {
     // acceptance of its yes-default prompts, so while this child is alive
     // every read of its stdin returns a decline, never EOF (one canned
     // block ran out). The feeder itself stops on the child's exit.
+    // An asking turn answers each question once, with the caller's decision (aider-ask.ts): its stdin stays open
+    // and empty between questions, so no answer waits in the pipe for a later one.
+    if (this.asking !== null) { this.asking.attach(proc); return; }
     const written = proc.repeatRawUntilExit(HEADLESS_NEGATIVE_RESPONSES);
     if (!written.ok) {
       if (!this.finished) {
@@ -433,6 +472,7 @@ export class AiderSessionDriver extends AiderCallerInput {
   }
 
   protected clearTimers(): void {
+    this.asking?.supersede();
     this.clearTurnTimer();
     if (this.sessionTimer !== null) {
       clearTimeout(this.sessionTimer);

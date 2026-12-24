@@ -4,6 +4,7 @@
  * unchanged. */
 
 import { signalProcess } from "./process-signal.js";
+import { signalTreeFromMemory, watchTree } from "./process-tree-watch.js";
 import {
   createTerminationTarget,
   waitForDescendantsGrace,
@@ -17,20 +18,56 @@ import { beginGuardedWait, endGuardedWait } from "./process-runner-signals.js";
 export const SIGNAL_BURST_WINDOW_MS = 1_000;
 const TIMEOUT_EXIT_CODE = 124;
 
+/** The stop of each guarded wait in progress: it ends the child that wait spawned. */
+const stoppers = new Set<() => void>();
+/** Stops every child a guarded wait of this process spawned and is still
+ * waiting for: SIGTERM to the child and its whole tree, SIGKILL to the tree
+ * after the grace period, exit 143. A spend limit kept from a harness's own
+ * records ends a TUI launch with it (src/tui-budget.ts).
+ *
+ * The SIGTERM is tree-scoped, unlike the one a SIGTERM sent to codemux
+ * forwards. A sandboxed child is scode's shell, which runs its own TERM
+ * trap only after the harness beneath it exits, so a SIGTERM to that child
+ * alone never reaches the harness. Live on 2026-12-24 (macOS, Claude Code
+ * 2.1.337): with the child-only signal the TUI stayed open for the whole
+ * grace period, 25 s after the limit was read, took another prompt and
+ * sent another paid request. Returns whether any wait was in progress. */
+export function stopGuardedChildren(): boolean {
+  for (const stop of [...stoppers]) stop();
+  return stoppers.size > 0;
+}
+
+let treesWatched = false;
+/** Called by a launch that may call `stopGuardedChildren`: from now on
+ * every guarded wait of this process samples its child's tree while it
+ * waits (src/process-tree-watch.ts), so the stop does not depend on a
+ * process-table read made at that moment. A guarded child leads no
+ * process group, so without a remembered tree a stop whose read failed
+ * reached only the child itself. */
+export function watchGuardedTrees(): void {
+  treesWatched = true;
+  for (const watch of [...unwatched]) watch();
+}
+/** Starts the watch of each wait in progress that has none yet. */
+const unwatched = new Set<() => void>();
+
 /**
  * SIGTERM now, SIGKILL after the grace period. `termScope` decides whether the
  * initial SIGTERM reaches the whole tree (non-interactive runs) or only the
  * child (interactive runs, which get the grace period to shut down their own
- * children). The SIGKILL escalation always covers the tree.
+ * children); "memory" is the tree-scoped stop that does not wait for a table
+ * read. The SIGKILL escalation always covers the tree.
  */
 function forceKillAfterGrace(
   target: TerminationTarget,
-  termScope: "process" | "tree"
+  termScope: "process" | "tree" | "memory",
+  graceMs: number
 ): ReturnType<typeof setTimeout> {
-  signalProcess(target, "SIGTERM", termScope);
+  if (termScope === "memory") signalTreeFromMemory(target, "SIGTERM");
+  else signalProcess(target, "SIGTERM", termScope);
   return setTimeout(
     () => signalProcess(target, "SIGKILL", "tree"),
-    FORCE_KILL_DELAY_MS
+    graceMs
   );
 }
 
@@ -68,9 +105,13 @@ function forceKillAfterGrace(
  */
 export async function guardedWait(
   spawn: () => ReturnType<typeof Bun.spawn>,
-  timeoutMs?: number
+  timeoutMs?: number,
+  /** SIGTERM-to-SIGKILL interval when longer than FORCE_KILL_DELAY_MS
+   * (a Claude launch on the shared login, src/claude-shared-login.ts). */
+  terminationGraceMs?: number
 ): Promise<number> {
   if (timeoutMs !== undefined) validateTimeout(timeoutMs);
+  const graceMs = Math.max(FORCE_KILL_DELAY_MS, terminationGraceMs ?? 0);
   // Null until the spawn returned. No handler can run inside the
   // synchronous stretch that installs it and spawns, but the handler
   // checks anyway, so the type says what the code does (as in
@@ -81,17 +122,17 @@ export async function guardedWait(
   // burst escalation; a timeout arms the same path but 124 wins first):
   // the wait then reports 143 whatever the child exited with.
   let terminated = false;
-  const armForceKill = (): void => {
+  const armForceKill = (termScope: "process" | "memory" = "process"): void => {
     terminated = true;
     if (target === null || forceKillTimer !== null) return;
     if (target.childExited) {
       signalProcess(target, "SIGTERM", "tree");
       return; // the existing descendant grace deadline still owns SIGKILL
     }
-    forceKillTimer = forceKillAfterGrace(target, "process");
+    forceKillTimer = forceKillAfterGrace(target, termScope, graceMs);
     // Measured from SIGTERM delivery, after the table read inside it, so a
     // slow enumeration cannot eat into the grace period.
-    forceKillDeadline = performance.now() + FORCE_KILL_DELAY_MS;
+    forceKillDeadline = performance.now() + graceMs;
   };
   let sigintCount = 0;
   let sigintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -142,7 +183,12 @@ export async function guardedWait(
     endGuardedWait();
     throw error;
   }
-  target = createTerminationTarget(proc);
+  const tree = target = createTerminationTarget(proc);
+  const stopTree = (): void => { armForceKill("memory"); };
+  stoppers.add(stopTree);
+  const watch: { end: (() => void) | null } = { end: null };
+  const beginWatch = (): void => { unwatched.delete(beginWatch); watch.end ??= watchTree(tree); };
+  if (treesWatched) beginWatch(); else unwatched.add(beginWatch);
 
   if (timeoutMs !== undefined) {
     timeoutTimer = setTimeout(() => {
@@ -155,6 +201,9 @@ export async function guardedWait(
     const exitCode = await proc.exited;
     return timedOut ? TIMEOUT_EXIT_CODE : terminated ? SIGNAL_EXIT_CODE : exitCode;
   } finally {
+    stoppers.delete(stopTree);
+    unwatched.delete(beginWatch);
+    watch.end?.();
     if (sigintTimer) clearTimeout(sigintTimer);
     if (timeoutTimer) clearTimeout(timeoutTimer);
     if (forceKillTimer) {

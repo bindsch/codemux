@@ -1,7 +1,7 @@
 import { PROJECT_SETTING_SOURCES, validateProjectSettingsRunRequest } from "../claude-project-settings.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import { UsageRefusalError } from "../validation.js";
-import { claudeEffortFlags, validateClaudeEffort } from "../claude-effort.js";
+import { claudeEffortFlags, claudeNoneFallback, claudeSettingsFiles, validateClaudeEffort } from "../claude-effort.js";
 import { createProjectSettingsConfigDir, projectSettingsOrHermeticHome } from "../claude-project-config.js";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -42,8 +42,9 @@ import type {
 } from "../types.js";
 import { zaiLoginState, loginHome, type LoginState } from "../harness-health.js";
 import { validatedClaudeProvider, claudeProviderModel, claudeProviderEnv } from "../claude-provider.js";
+import { defaultMeterUrl } from "../provider-meter/route.js";
 
-const ZAI_BASE_URL = "https://api.z.ai/api/anthropic";
+export const ZAI_BASE_URL = "https://api.z.ai/api/anthropic";
 const PREVIEW_API_KEY = "codemux-preview";
 const MAX_KEY_FILE_BYTES = 16 * 1024;
 const DEFAULT_API_TIMEOUT_MS = 3_000_000;
@@ -71,7 +72,7 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
       autonomyLevels: ["read-only", "low", "medium", "high"],
       // Native none needs the same version/model-override checks as Claude.
       supportsEffort: true,
-      effortLevels: ["low", "medium", "high", "xhigh", "max"],
+      effortLevels: ["none", "low", "medium", "high", "xhigh", "max"],
       supportsHermetic: true,
       supportsToolSelection: true,
       supportsProviderOverride: true,
@@ -87,9 +88,16 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
     return claudeEffortFlags(level);
   }
 
-  private validateEffort(effort?: ReasoningEffort, model?: string, passthroughEnv?: readonly string[]): void {
+  override nativeNoneFallback(model?: string, passthroughEnv?: readonly string[], cwd?: string): string | null {
+    const resolved = this.modelFor(model);
+    return claudeNoneFallback({ agent: "zai", model: resolved, passthroughEnv, settingsFiles: claudeSettingsFiles(this.environment, cwd ?? process.cwd()),
+      providerSettings: claudeModelNeedsPickerSettings(resolved) ? claudeProviderPickerSettings(resolved) : undefined });
+  }
+
+  private validateEffort(effort?: ReasoningEffort, model?: string, passthroughEnv?: readonly string[], cwd?: string): void {
     const resolved = this.modelFor(model);
     validateClaudeEffort({ agent: "zai", effort, model: resolved, passthroughEnv,
+      settingsFiles: effort === "none" ? claudeSettingsFiles(this.environment, cwd ?? process.cwd()) : undefined,
       providerSettings: claudeModelNeedsPickerSettings(resolved) ? claudeProviderPickerSettings(resolved) : undefined });
   }
 
@@ -192,7 +200,8 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
       // The shared gateway mechanism (claude-family.ts): the token wins over
       // the operator's on-disk login, and the endpoint serves the Anthropic
       // Messages API.
-      ...claudeGatewayEnv(apiKey, ZAI_BASE_URL),
+      // Behind a TUI launch's or a session's meter the endpoint is the meter's (provider-meter/launch.ts, ownUpstream).
+      ...claudeGatewayEnv(apiKey, defaultMeterUrl(this.meterRouteKey(), "zai") ?? ZAI_BASE_URL),
       API_TIMEOUT_MS: this.getApiTimeout(),
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
     };
@@ -228,7 +237,7 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
   override validateRunRequest(request: RunRequest): void {
     super.validateRunRequest(request);
     this.modelFor(request.model);
-    this.validateEffort(request.effort, request.model, request.passthroughEnv);
+    this.validateEffort(request.effort, request.model, request.passthroughEnv, request.cwd);
     // The adapter pins no CLAUDE_CONFIG_DIR, so a passed-through one is the
     // only redirect -- and a relative one would resolve against the child's
     // working directory, landing the config store somewhere --cwd decides.
@@ -314,12 +323,12 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
   ): void {
     super.validateTuiRequest(model, cwd, autonomy, _effort, passthroughEnv, enablePlaywrightMcp);
     this.modelFor(model);
-    this.validateEffort(_effort, model, passthroughEnv);
+    this.validateEffort(_effort, model, passthroughEnv, cwd);
     assertAbsoluteClaudeConfigDir(passthroughEnv, this.environment);
   }
 
   buildRunCommand(request: RunRequest, context?: RunContext): string[] {
-    this.validateEffort(request.effort, request.model, request.passthroughEnv);
+    this.validateEffort(request.effort, request.model, request.passthroughEnv, request.cwd);
     // The Playwright build is decided first, because the settings branch
     // reads it: the Playwright binary's trust check rides the context
     // (review round 110) — its path is embedded in the --mcp-config JSON
@@ -327,7 +336,7 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
     // launcher re-stats it through the recorded check instead.
     const playwright = buildPlaywrightSandboxMcp(request.sandboxed, {
       enabled: request.enablePlaywrightMcp, forbiddenRoot: request.cwd ?? process.cwd(),
-      pathEnv: this.executionPathEnv(),
+      pathEnv: this.executionPathEnv(), autonomy: request.autonomy,
       launch: { headless: true, socketDir: context?.playwrightSocketDir?.path },
     });
     // True when the request asked for the Playwright server and none can
@@ -460,7 +469,7 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
     // Playwright needs the user source; other TUI launches use --safe-mode.
     const playwright = buildPlaywrightSandboxMcp(sandboxed, {
       enabled: enablePlaywrightMcp, forbiddenRoot: cwd ?? process.cwd(),
-      pathEnv: this.executionPathEnv(),
+      pathEnv: this.executionPathEnv(), autonomy,
       // A person is watching: the browser window stays visible.
       launch: { headless: false, socketDir: playwrightSocketDir },
     });

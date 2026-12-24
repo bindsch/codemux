@@ -1,15 +1,16 @@
 import type { AgentId } from "../types.js";
-import { limitation, supported, type FeatureState } from "./features.js";
+import { supported, type FeatureState } from "./features.js";
 
 const TEST = "tests/session-rebind-cwd.test.ts";
-const REFUSAL = "--rebind-cwd cannot move a";
 const asIs = (note: string): FeatureState => supported(TEST, note);
 
 /** `session --resume <id> --rebind-cwd`: whether the harness's own resume
  * opens a session from a directory other than the one it was created in.
- * Codemux never rewrites a native session store to make a move work, so a
- * harness whose resume is bound to the creation directory is a limitation
- * with the harness's own code as evidence (read 2026-12-03). */
+ * Codemux never changes an existing file of a native session store to make
+ * a move work. A harness whose resume is bound to the creation directory
+ * moves as a copy where one can be made (by the harness, or as new files
+ * codemux writes), and is otherwise a limitation with the harness's own
+ * code as evidence (read 2026-12-03). */
 export const REBIND_CWD: Readonly<Record<AgentId, FeatureState>> = {
   claude: asIs("--resume finds <id>.jsonl by a scan of every projects/ directory; tools run in the process directory."),
   zai: asIs("The Claude Code CLI: --resume finds <id>.jsonl by a scan of every projects/ directory."),
@@ -21,28 +22,16 @@ export const REBIND_CWD: Readonly<Record<AgentId, FeatureState>> = {
   agy: asIs("Conversations are stored flat as conversations/<id>.db."),
   droid: asIs("Session lookup scans every sessions/ directory; every resumed turn names the session directory with --cwd, so droid never restores an older one."),
   cline: asIs("session/load looks the id up and runs in the cwd of the request. The moving resume reads usage from the creation directory's history row; later resumes report unknown usage."),
-  cursor: limitation(
-    "cursor-agent opens a resumed chat only from chats/<md5 of the current directory>/<id>; a resume from another directory starts an empty conversation under the same id without an error.",
-    "2026-12-03: cursor-agent 2026.12.02-5c6ebdc 9125.index.js offset 742827 case\"resume\": dt=Ve.cwd?wk(Ve.cwd):r7(), mt=join(dt,ut), gt=join(mt,\"store.db\"); 9545.index.js offset 9829 tryResetFromDb returns an empty conversation when the store has no latestRootBlobId.",
-    REFUSAL, TEST),
-  gemini: limitation(
-    "Gemini CLI resolves a session id only among the chats of the current directory's project; it has no lookup across projects.",
-    "2026-12-03: gemini 0.60.0 chunk-OCLZG6C5.js:10059-10112 SessionSelector reads path.join(this.storage.getProjectTempDir(), \"chats\") only and a miss throws SessionError.invalidSessionIdentifier; gemini-LUNNHKPJ.js:16097-16105 loadSession builds the config from the request cwd.",
-    REFUSAL, TEST),
-  qwen: limitation(
-    "Qwen Code reads a session only from the current directory's project and requires the recorded cwd to hash to the current project.",
-    "2026-12-03: qwen 0.24.0 chunk-SNPYTKXI.js:37702-37716 loadSessionFromState reads getSessionFilePath(sessionId) in the current project and requires sessionBelongsToCurrentProject(firstRecord.sessionId, firstRecord.cwd) (:36132-36149, getProjectHash(recordCwd) === this.projectHash); chunk-HWKWZSZY.js:48505 a miss exits 1 with \"No saved session found with ID\".",
-    REFUSAL, TEST),
-  pi: limitation(
-    "pi looks a --session-id up only among the sessions of the current directory and creates an empty session under the same id on a miss; an opened session runs its tools in the stored directory.",
-    "2026-12-03: pi-coding-agent 0.85.1 main.js:186-190,338-345 findLocalSessionByExactId(parsed.sessionId, cwd, sessionDir), else \"No project session found with id ...; creating a new session with that id\"; core/session-manager.js:1234 cwd = getSessionHeaderCwd(header); main.js:536-548 a missing stored directory exits 1.",
-    REFUSAL, TEST),
-  kimi: limitation(
-    "Kimi Code refuses to resume a session from a directory other than the one it was created in.",
-    "2026-12-03: kimi 2.7.2 resolveNativeSession (after bundle offset 115950268): if (target.cwd !== void 0 && resolve(target.cwd) !== resolve(workDir)) throw new Error(`Session \"${opts.session}\" was created under a different directory.`); doResume returns undefined when summary.workspaceId !== this.workspaceId.",
-    REFUSAL, TEST),
-  goose: limitation(
-    "goose run --resume keeps the session's stored working directory: tools run there, and the command has no option that changes it.",
-    "2026-12-03: goose 1.50.1 crates/goose-cli/src/session/builder.rs:506-571 handle_resumed_session_workdir only warns \"Working directory differs from session\" in non-interactive mode and never updates the row; crates/goose/src/agents/platform_extensions/developer/shell.rs:734-735 command.current_dir(session.working_dir).",
-    REFUSAL, TEST),
+  cursor: supported("tests/session-rebind-cursor.test.ts",
+    "cursor-agent opens a resumed chat from no place but chats/<md5 of the current directory>/<id> (src/state/index.ts in its bundle), so the first turn after the move copies the chat directory into the new directory's hash under the same id: the store files as they are, and a meta.json naming the new directory. The old chat directory is not written. An older copy in a directory the session was in before is renamed beside itself (<id>.codemux-stale-<milliseconds>). Live on 2026-12-13, macOS, Cursor 2026.12.10: a session told a code word in one directory was resumed with --rebind-cwd in another and answered the code word; session_started named cwd_rebound_from."),
+  gemini: supported("tests/session-rebind-gemini.test.ts",
+    "Gemini CLI resolves a session id only among the current directory's project (chunk-OCLZG6C5.js:10059-10112), so the first turn after the move runs gemini --session-file <old session file> --list-sessions in the new directory: Gemini reads that file by path and writes its user and model messages into the new directory's project under a new id (gemini-LUNNHKPJ.js:16821-16875); codemux finds the copy by the import record that names the old file, maps the codemux session id to the new id in the registry (native_id), and names it in session/load. The old session is left as it was; info and error records are not carried. Live on 2026-12-11, Linux, scode 0.7.0, Gemini CLI 0.60.0, through the provider override on a loopback stand-in that reports what each request carried and asks for one pwd tool call: a session created in one directory was refused in another without the flag (exit 78), then resumed there with --rebind-cwd (exit 0); the request of that turn carried the word of the first turn and the pwd tool reported the new directory; a resume from the old directory was then refused (exit 78). Not proven: a second resume. Gemini 0.60.0 fails session/load with 'Internal error' on the second resume of any session, moved or not (same result on a session that never moved)."),
+  qwen: supported("tests/session-rebind-qwen.test.ts",
+    "Qwen Code reads a session from no place but projects/<directory name>/chats/<id>.jsonl of the current directory and checks that the first record's cwd hashes to it (chunk-SNPYTKXI.js:36132-36149, 37710-37725, 0.24.0); it has no export or import, and --fork-session and ACP session/load do not open another project's session. So on the first turn after the move codemux writes a copy: a new file under the same session id in the new directory's project, inside the same Qwen runtime directory (the operator's, a strict session's own, or a caller-owned home's), with the top-level cwd of every record that named the old directory set to the new one. No other field changes; the records carry no hash of the path. The old file is read and never written, the side files <id>.runtime.json, <id>.worktree.json and <id>.pr.json are not copied, and a different file already under that id in the new project (an older copy, after a move back) is renamed beside itself to <id>.jsonl.codemux-stale-<milliseconds>, content unchanged, before the new copy is written. The native-session file records the directory the copy is in; the id does not change. Live on 2026-12-11, Linux 6.18, scode 0.7.0, Qwen Code 0.24.0, through the provider override on a loopback stand-in that reports what each request carried and asks for one pwd tool call, under a private HOME, once with -s and once with -s --sandbox-strict: a session created in one directory was refused in another without the flag (exit 78, session_cwd_mismatch), then resumed there with --rebind-cwd (exit 0); the request of that turn carried the word of the first turn and the pwd tool reported the new directory; a later resume there without the flag did the same (exit 0); a resume from the old directory was then refused (exit 78); the old file's SHA-256 was the same before and after."),
+  pi: supported("tests/session-rebind-pi.test.ts",
+    "pi --session-id finds a session among the current directory's sessions and no others, so the first turn after the move passes --fork <the old session file> with the same --session-id: pi copies the history into the new directory under that id and runs its tools there; the old file is left as it was. An older file of the session already in the new directory (after a move back) is renamed beside itself to <name>.jsonl.codemux-stale-<milliseconds>, content unchanged, before the fork. Live on 2026-12-09, Linux, scode 0.7.0, through the provider override on a GLM 5.3 endpoint, Pi 0.85.1: a session created in one directory was resumed with --rebind-cwd in another; the next turn there reported the new directory from pwd and recalled a word from the first turn."),
+  kimi: supported("tests/session-rebind-kimi.test.ts",
+    "Kimi Code resumes a session only in the workspace its directory sits in (doResume, summary.workspaceId) and only from the directory it records (print mode: \"was created under a different directory\"); kimi fork stays in one workspace and there is no import. So on the first turn after the move codemux writes a copy, modeled on kimi fork (agent-core-v2 sessionLifecycleService.ts): a new directory sessions/<workspace id of the new directory>/<new session id>/ with every regular file of the old one except state.json, logs/ and upcoming-goals.json, a forked record appended to each agent wire log, and a state.json with id, cwd, createdAt, archived, forkedFrom and agents.<name>.homedir set and workDir, environmentCwd, environmentId and custom.goal removed. No existing file is written: not the old session, not session_index.jsonl, not projects.json (Kimi 2.7.2 finds an unindexed session by a scan of sessions/* and registers the workspace itself). The codemux session id stays and session-native-ids.json maps it to the new Kimi id; usage is read from the copy's wire log. Earlier tool results in the copy still name old paths. Live on 2026-12-11, macOS, Kimi 2.7.2 native, sandboxed: create exit 0; resume in a new directory without the flag exit 78; --resume --rebind-cwd exit 0, pwd printed the new directory and the turn recalled the first turn's word; a later resume there exit 0 with the same two lines; a resume from the old directory exit 78; the copy's new session id is recorded as native_id, and the old session's files hashed the same before and after."),
+  goose: supported("tests/session-rebind-goose.test.ts",
+    "goose run --resume keeps the directory a session was created in, so the first turn after the move has Goose copy the session: goose session export, the new directory named in codemux's copy of that document, goose session import, which creates a session under a new Goose id. The codemux session id stays and the registry record maps it to the new id (native_id); the old Goose session is left as it was. Live on 2026-12-11, Linux, scode 0.7.0, through the provider override on a GLM 5.3 endpoint, Goose 1.50.1: a session created in one directory was resumed with --rebind-cwd in another (exit 0); the turn there reported the new directory from pwd and recalled a word from the first turn, with no 'Working directory differs' warning; a later resume there without the flag did the same (exit 0), and a resume from the old directory without the flag was refused (exit 78, session_cwd_mismatch)."),
 };

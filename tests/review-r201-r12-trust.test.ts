@@ -23,8 +23,8 @@ test.each(["cline", "kimi", "openhands"] as const)("%s refuses a Playwright bina
     expect(() => new KimiAdapter(env).buildRunCommand(request)).toThrow("inside the execution working directory");
   } else {
     const adapter = new OpenHandsAdapter(env);
-    // OpenHands already refuses absent cwd before the trust check is reached.
-    expect(() => adapter.prepareRun({ ...request, hermetic: true })).toThrow("requires an explicit --cwd");
+    // A sandboxed hermetic run needs no explicit cwd, so the trust check is reached either way.
+    expect(() => adapter.prepareRun({ ...request, hermetic: true })).toThrow("inside the execution working directory");
     expect(() => adapter.prepareRun({ ...request, hermetic: true, cwd: process.cwd() }))
       .toThrow("inside the execution working directory");
   }

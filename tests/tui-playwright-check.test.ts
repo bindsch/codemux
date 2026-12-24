@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,7 +52,10 @@ describe("buildTuiCommand's nested executable checks", () => {
       const checks: ExecutableCheck[] = [];
       const command = make().buildTuiCommand(undefined, "read-only", undefined, true, true, process.cwd(), checks);
       const config = command[command.indexOf("--mcp-config") + 1] ?? "";
-      const embedded = JSON.parse(config).mcpServers.playwright.command;
+      // At read-only the entry's command is codemux's tool filter; the check names the server behind it.
+      const entry = ownServerEntry(JSON.parse(config).mcpServers.playwright as { command: string; args: string[] });
+      expect(entry.filtered).toBe(true);
+      const embedded = entry.command;
       expect(embedded).toBe(realpathSync(binaryPath));
       expect(checks).toHaveLength(1);
       expect(checks[0]!.path).toBe(embedded);

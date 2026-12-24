@@ -8,9 +8,11 @@
  * verbatim. src/session/cli.ts owns the command and the registry.
  */
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
+import { AiderAdapter } from "../adapters/aider.js";
 import { opencodeRealDataParent } from "../adapters/opencode.js";
 import type { ProviderOverride } from "../provider-override.js";
 import { withKeepEnvExemption, type SandboxOptions } from "../sandbox.js";
+import { turnShadowedSandboxOptions } from "../hermetic-shadow.js";
 import type { AgentId, AutonomyLevel, RunRequest } from "../types.js";
 import { kimiHermeticTurnContext } from "./kimi-turn-context.js";
 import type { SessionPrivateHome } from "./private-home-types.js";
@@ -146,7 +148,7 @@ export function buildSessionTurnSpawn(
       : withKeepEnvExemption(
           agentId === "opencode" && callerHome === null && sessionPrivateHome !== null && initialOpenCodeHome !== undefined
             ? openCodeSessionSandboxOptions(sandboxOptions, sessionPrivateHome, initialOpenCodeHome, providerConfigPath, callerBlockPaths, turnHome)
-            : sandboxOptions,
+            : turnShadowedSandboxOptions(sandboxOptions, { ...runLike, hermetic, sandboxed: Boolean(options.sandbox), experimentProjectSettings }),
           { ...adapter.getEnv(), ...runEnv },
           override !== null
         );
@@ -223,14 +225,17 @@ export function buildSessionTurnSpawn(
       // keep-env exemption included. A hermetic kimi session's env
       // assembly needs the context above (getRunEnv's fail-closed
       // gate); every other agent here has none.
-      const { runEnv, env } = buildSessionEnvironment(
-        agentId === "kimi" ? kimiHermeticContext : undefined
-      );
-      turnState.launch = {
-        env,
-        sandboxOptions: turnSandboxOptions(runEnv),
-        context: undefined,
-      };
+      // An aider session with a browser keeps one tool loop for all its
+      // turns (aider-tools.ts); the CLI's end path closes it with the
+      // context turnState holds.
+      const tools = adapter instanceof AiderAdapter ? adapter.prepareSessionTools(runLike, sandboxOptions) : undefined;
+      try {
+        const { runEnv, env } = buildSessionEnvironment(agentId === "kimi" ? kimiHermeticContext : tools);
+        turnState.launch = { env, sandboxOptions: turnSandboxOptions(runEnv), context: tools };
+      } catch (error) {
+        if (tools !== undefined) void adapter.cleanupRun(tools);
+        throw error;
+      }
     }
     const driver = driverRef();
     // Both branches above leave the launch state set; the opencode one
@@ -241,7 +246,7 @@ export function buildSessionTurnSpawn(
       callerHome === null ? command : ["env", ...callerHarnessHomeEnvAssignments(callerHome), ...command],
       launch.env,
       {
-      cwd: workdir,
+      cwd: workdir, agentId,
       sandboxed: Boolean(options.sandbox),
       autonomy: requestedAutonomy,
       sandboxOptions: launch.sandboxOptions,
@@ -253,6 +258,8 @@ export function buildSessionTurnSpawn(
     }, {
       onLine: (line) => driver.handleHarnessLine(line),
       onFatal: (fatal) => driver.handleFatal(fatal),
+      // An asking aider session reads its turns' stdout itself (aider-ask.ts).
+      ...(driver as { harnessBytesHooks?(): { onBytes(bytes: Uint8Array): void; onStdoutEnd(): void } | undefined }).harnessBytesHooks?.(),
     });
   };
   return { spawnTurn, turnState, turnSandboxOptions };

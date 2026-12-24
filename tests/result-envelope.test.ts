@@ -167,10 +167,10 @@ describe("claudeFamilyResult", () => {
         total_tokens: 24532,
         cost_usd: 0.12735,
       },
-      // Always null in this release: the adapter passes
-      // --no-session-persistence, so no run leaves a resumable session
-      // behind -- not even when the harness's own envelope names an id.
-      session_id: null,
+      // The id the harness's own envelope names. The adapter passes
+      // --no-session-persistence, so it names the run and no run leaves a
+      // resumable session behind.
+      session_id: "8f14e45f-ea75-4c8f-9d0b-4bba9c9b1b1b",
       // Set only on --experiment-mcp runs, where the bridge records the
       // protocol exchange to a per-run JSONL file.
       recording: null,
@@ -239,7 +239,7 @@ describe("claudeFamilyResult", () => {
     expect(JSON.parse(out.stdout).result).toBe("OK");
     expect(out.exitCode).toBe(2);
     expect(out.success).toBe(false);
-    expect(JSON.parse(out.stdout).codemux.session_id).toBeNull();
+    expect(JSON.parse(out.stdout).codemux.session_id).toBe("8f14e45f-ea75-4c8f-9d0b-4bba9c9b1b1b");
   });
 
   test("a run served by several models reports no model, not the request's", () => {
@@ -275,7 +275,7 @@ describe("claudeFamilyResult", () => {
     expect(envelope.subtype).toBe("error_during_execution");
     expect(envelope.is_error).toBe(true);
     expect(envelope.result).toBe("Api Error: 500");
-    expect(envelope.codemux.session_id).toBeNull();
+    expect(envelope.codemux.session_id).toBe("8f14e45f-ea75-4c8f-9d0b-4bba9c9b1b1b");
     expect(out.exitCode).toBe(1);
     expect(out.success).toBe(false);
     expect(out.stderr).toContain("error result");

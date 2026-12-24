@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { filteredServerCommand } from "../src/playwright-code-filter.js";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildGoosePlaywrightExtension } from "../src/goose-playwright.js";
@@ -35,8 +36,15 @@ describe("goose playwright extension carrier", () => {
   test("the extension names the resolved binary and captures its trust check", () => {
     const root = scratch("resolve");
     const { dir, path } = bin(root);
-    const extension = buildGoosePlaywrightExtension(true, { enabled: true, pathEnv: dir });
+    const extension = buildGoosePlaywrightExtension(true, { enabled: true, pathEnv: dir, autonomy: "high" });
     expect(extension.args).toEqual(["--with-extension", `playwright:${path}`]);
+    // Below medium, and with no level stated, the command is codemux's tool filter with the binary as its last word.
+    for (const autonomy of ["read-only", "low", undefined] as const) {
+      const [flag, command] = buildGoosePlaywrightExtension(true, { enabled: true, pathEnv: dir, autonomy }).args;
+      expect(flag).toBe("--with-extension");
+      expect(command!.startsWith("playwright:")).toBe(true);
+      expect(filteredServerCommand(command!.slice("playwright:".length).split(" "))).toEqual([path]);
+    }
     expect(extension.check?.path).toBe(path);
     expect(executableCheck(path)?.path).toBe(path);
     rmSync(root, { recursive: true, force: true });

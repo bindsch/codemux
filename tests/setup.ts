@@ -3,12 +3,21 @@
  * Neither an operator's CALL_LOG nor an inherited TEST_LEDGER may redirect
  * test receipts outside this process's fresh temporary directory.
  */
+import { beforeEach } from "bun:test";
 import { linkAccountKeychain } from "../src/darwin-keychain-home.js";
+import { resetRunSecretsForTests } from "../src/run-secrets.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionCanary } from "../src/hermetic-session-canary-driver.js";
+import { setLitellmResolverForTests } from "../src/own-route-litellm.js";
 import { sweepLeakedFixtures, type TrackedFixture } from "./helpers/fixture-leak.js";
+
+// The secrets registered for redaction (src/run-secrets.ts) belong to one
+// codemux process, which serves one launch. The test process runs many
+// launches, so each test starts with none: a fixture key one test registered
+// would be removed from another test's output.
+beforeEach(() => resetRunSecretsForTests());
 
 const dir = mkdtempSync(join(tmpdir(), "codemux-test-ledger-"));
 // Test files create their fixtures with mkdtemp under the ignored
@@ -16,6 +25,8 @@ const dir = mkdtempSync(join(tmpdir(), "codemux-test-ledger-"));
 // ran before any other had created it failed with ENOENT (a fresh CI
 // checkout, run 42681779732's environment). The preload creates it once.
 mkdirSync(join(import.meta.dir, "../scratch/fix"), { recursive: true });
+// No test asks an Aider or OpenHands installed on this machine for its endpoints (src/own-route-litellm.ts).
+setLitellmResolverForTests(() => null, true);
 // Nor may the claude session canary's control copy the operator's mirror.
 sessionCanary.credentialSource = () => join(dir, "no-claude-credential.json");
 delete process.env.CODEMUX_CALL_LOG;

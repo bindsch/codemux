@@ -211,7 +211,9 @@ test.each(["success", "abort", "relay-failure"])("Copilot experiment native RPC 
       : message.method === "session.tools.getCurrentMetadata" ? { tools: copilotMetadata }
       : message.method === "session.usage.getMetrics" ? { modelMetrics: { model: { usage: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 2, cacheWriteTokens: 0 } } } }
       : message.method.startsWith("llmInference.httpResponse") ? { accepted: true } : { success: true };
-    queueMicrotask(() => feed({ id: message.id, result }));
+    // Copilot 1.0.85 refuses the provider once a session exists (live, 2026-12-12).
+    const late = message.method === "llmInference.setProvider" && writes.some((write) => write.method === "session.create");
+    queueMicrotask(() => feed(late ? { id: message.id, error: { code: -32603, message: "Cannot set LLM inference provider while sessions are active." } } : { id: message.id, result }));
     if (message.method === "session.send") requestWork = (async () => {
       expect(message.params.prompt).toBe("literal prompt");
       const hook = await call("hooks.invoke", { sessionId: run.sessionId, hookType: "preMcpToolCall", input: { serverName: "test", toolName: "echo", toolCallId: "call-1", arguments: copilotInput } });
@@ -234,6 +236,9 @@ test.each(["success", "abort", "relay-failure"])("Copilot experiment native RPC 
   }
   expect([ended, aborted]).toEqual([true, false]);
   expect(run.usage).toMatchObject({ input_tokens: 5, output_tokens: 3, cached_input_tokens: 2, total_tokens: 10 });
+  const order = writes.map((write) => write.method).filter(Boolean);
+  expect(order.indexOf("llmInference.setProvider")).toBeGreaterThanOrEqual(0);
+  expect(order.indexOf("llmInference.setProvider")).toBeLessThan(order.indexOf("session.create"));
   expect(writes.find((write) => write.method === "session.create")?.params).toMatchObject({ hooks: true, availableTools: ["mcp:*"], enableConfigDiscovery: false });
   expect(writes.find((write) => write.method === "session.create")?.params.mcpServers.test.timeout).toBe(321000);
   expect(run.finish()).toContain("complete"); expect(run.keptBytes()).toBeGreaterThan(0);

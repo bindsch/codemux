@@ -7,7 +7,7 @@ function rig(input: { pages?: unknown[]; result?: unknown; exclusive?: boolean; 
   const hooks = new Map<string, (event: Record<string, unknown>, context?: Record<string, unknown>) => unknown>();
   const records: { kind: string; fields: Record<string, unknown> }[] = [];
   const requests: { method: string; params?: Record<string, unknown> }[] = [];
-  let page = 0, closed = 0;
+  let page = 0, closed = 0, loading = true;
   let active = input.existing ?? ["read", "bash"];
   const transport: PiMcpTransport = {
     request: async (method, params) => {
@@ -22,15 +22,16 @@ function rig(input: { pages?: unknown[]; result?: unknown; exclusive?: boolean; 
   const api = {
     registerTool: (tool: PiMcpTool) => { tools.push(tool); },
     on: (name: string, hook: (event: Record<string, unknown>, context?: Record<string, unknown>) => unknown) => { hooks.set(name, hook); },
-    getActiveTools: () => active,
-    setActiveTools: (names: string[]) => { active = names; },
+    // Pi 0.85.1 binds the action methods after every extension has loaded.
+    getActiveTools: () => { if (loading) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading."); return active; },
+    setActiveTools: (names: string[]) => { if (loading) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading."); active = names; },
   };
   return { tools, hooks, records, requests, transport,
     install: () => installPiMcpExtension(api, transport, {
       name: input.name ?? "synthetic", exclusive: input.exclusive ?? true,
       toolTimeoutMs: input.toolTimeoutMs,
       record: (kind, fields) => { records.push({ kind, fields }); },
-    }),
+    }).finally(() => { loading = false; }),
     active: () => active, closed: () => closed,
   };
 }
@@ -173,9 +174,18 @@ describe("Pi native MCP extension", () => {
     });
   }
 
-  test("invalid server names and existing-name collisions refuse", async () => {
+  test("loading calls no action method, which Pi 0.85.1 refuses until its runtime is bound", async () => {
+    // Live on 2026-12-12, Pi 0.85.1: a getActiveTools call inside the
+    // extension factory failed the load with "Extension runtime not initialized".
+    const h = rig({ exclusive: false });
+    await h.install();
+    expect(h.tools.map((tool) => tool.name)).toEqual(["mcp__synthetic__echo"]);
+    h.hooks.get("session_start")!({});
+    expect(h.active()).toEqual(["read", "bash", "mcp__synthetic__echo"]);
+    await h.hooks.get("session_shutdown")!({});
+  });
+  test("invalid server names refuse", async () => {
     await expect(rig({ name: "invalid/name" }).install()).rejects.toThrow("server name");
-    await expect(rig({ existing: ["mcp__synthetic__echo"] }).install()).rejects.toThrow("duplicated");
   });
 
   for (const result of [

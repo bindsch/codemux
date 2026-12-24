@@ -14,11 +14,12 @@ import {
 } from "./cli-runtime.js";
 import { getAdapter, AGENT_IDS } from "./adapters/index.js";
 import { resolveModel } from "./config.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js";
+import { playwrightMcpRidesHermetic } from "./mcp.js";
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig, RunRequest } from "./types.js";
 import { assertExperimentMcpUnavailable, validateExperimentRequest } from "./experiment-mcp.js";
 import { launchRunRequest } from "./launch.js";
+import { validateBeforeLaunch } from "./launch/validate.js";
 import { ExperimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { readUtf8FileBounded } from "./file-io.js";
@@ -27,11 +28,10 @@ import { collectLabel, LABELS_ENV, parseLabels } from "./labels.js";
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
 import { UsageRefusalError, requireNonEmptyOption } from "./validation.js";
 import { agentsSupporting } from "./parity/index.js";
-/** An empty, oversized, malformed, or ambiguous prompt is usage (exit 64).
- * A stdin producer that stalls past --timeout is a runtime error (exit 1). */
-const promptRefusal = (message: string): UsageRefusalError =>
-  new UsageRefusalError(message);
-
+import { promptRefusal, readStdinPrompt } from "./run-prompt-stdin.js";
+import { checkedEventsOutPath } from "./events-out.js";
+import { eventsOutProofNotice } from "./events-out-gate.js";
+import { sandboxIsStrict } from "./sandbox.js";
 const MAX_PROMPT_FILE_BYTES = 16 * 1024 * 1024;
 
 // The stand-in prompt for preflight validation: the shortest text that
@@ -39,81 +39,6 @@ const MAX_PROMPT_FILE_BYTES = 16 * 1024 * 1024;
 // consumes stdin exercises every check. The rules are re-applied to the
 // real prompt after it is read.
 const PREFLIGHT_PROMPT = "x";
-
-/**
- * Reads a `-f -` prompt from stdin, bounded by the same limit as a prompt
- * file, decoded with the same fatal UTF-8 decoder: the two prompt paths
- * are advertised as equivalents, so malformed bytes are an error either
- * way, never replacement characters that silently change the prompt. The
- * read is also bounded by the run's `--timeout`: a blocking read has no
- * deadline of its own, so a pipe whose producer stalls -- open, never
- * written, never closed -- would block past every timeout the run itself
- * honors; the read now fails the run at the timeout instead. Stdin is not
- * argv, so the argv-prompt rules (NUL byte, 32 KiB cap for harnesses that
- * pass the prompt as an argument) apply later, unchanged, at adapter
- * validation. A terminal stdin is refused rather than read: this is a
- * non-interactive command, and a read with no writer would hang until the
- * run's timeout.
- */
-async function readStdinPrompt(
-  maxBytes: number,
-  timeoutMs: number
-): Promise<string> {
-  if (process.stdin.isTTY) {
-    throw promptRefusal("-f - reads the prompt from stdin, but stdin is a terminal; pipe the prompt instead");
-  }
-  const stdin = process.stdin;
-  const chunks: Buffer[] = [];
-  let total = 0;
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (error: Error | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      stdin.removeListener("data", onData);
-      stdin.removeListener("end", onEnd);
-      stdin.removeListener("error", onError);
-      // Dropped either way: on failure an unread pipe must not hold the
-      // process open, and on success EOF has already closed it.
-      stdin.destroy();
-      if (error !== null) reject(error);
-      else resolve();
-    };
-    const timer = setTimeout(() => {
-      finish(
-        new Error(
-          "-f - read no complete prompt from stdin before --timeout elapsed; " +
-            "a stalled prompt producer fails the run instead of hanging it"
-        )
-      );
-    }, timeoutMs);
-    const onData = (chunk: Buffer): void => {
-      total += chunk.length;
-      if (total > maxBytes) {
-        finish(
-          promptRefusal(
-            `-f - prompt exceeds the ${maxBytes}-byte limit (stdin is not argv, but the bound still applies)`
-          )
-        );
-        return;
-      }
-      chunks.push(chunk);
-    };
-    const onEnd = (): void => finish(null);
-    const onError = (error: Error): void => finish(error);
-    stdin.on("data", onData);
-    stdin.once("end", onEnd);
-    stdin.once("error", onError);
-  });
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks)
-    );
-  } catch {
-    throw promptRefusal("-f - prompt must contain valid UTF-8");
-  }
-}
 
 export function registerRunCommand(
   program: Command,
@@ -150,6 +75,7 @@ export function registerRunCommand(
       "--result-json",
       "Return a structured result with harness-specific normalization and reported token usage"
     )
+    .option("--events-out <path>", "Save the harness's event stream while the run goes: normalized events to <path>, the harness's own lines to <path>.native (docs/events-out.md)")
     .option(
       "--max-budget-usd <amount>",
       "Soft dollar spend threshold checked after charges; a call may exceed it (agents: docs/harnesses.md); a positive amount with at most two fraction digits"
@@ -220,9 +146,6 @@ export function registerRunCommand(
         if (enablePlaywrightMcp && !options.sandbox) {
           throw new UsageRefusalError("--enable-playwright-mcp requires --sandbox");
         }
-        if (enablePlaywrightMcp && !supportsPlaywrightMcpAgent(agentId)) {
-          throw new UsageRefusalError(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
-        }
         const hermetic = Boolean(options.hermetic), tools = parseToolsOption(options.tools);
         const sandboxPolicyOverrides = parseSandboxPolicyOverrides({
           sandbox: Boolean(options.sandbox),
@@ -237,7 +160,7 @@ export function registerRunCommand(
         validateExperimentRequest({ agent: agentId, prompt: PREFLIGHT_PROMPT, experimentMcp: options.experimentMcp,
           hermetic, tools, autonomy: requestedAutonomy, sandboxed: Boolean(options.sandbox),
           sandboxNoNet: Boolean(options.sandboxNoNet || options.sandboxProviderNet), sandboxTrust: sandboxPolicyOverrides?.trust, enablePlaywrightMcp });
-        if ((hermetic || tools === "none") && enablePlaywrightMcp) {
+        if (((hermetic && !playwrightMcpRidesHermetic(agentId)) || tools === "none") && enablePlaywrightMcp) {
           throw new UsageRefusalError("--hermetic and --tools none cannot be combined with --enable-playwright-mcp");
         }
         // The flag denies Claude Code's own web tools; another harness's web
@@ -260,7 +183,11 @@ export function registerRunCommand(
           );
         }
 
-        const adapter = getAdapter(agentId);
+        const eventsNotice = options.eventsOut === undefined ? null : eventsOutProofNotice(agentId);
+        if (eventsNotice !== null) console.error(eventsNotice);
+        const eventsOut = options.eventsOut === undefined || options.printSandbox ? undefined
+          : checkedEventsOutPath(options.eventsOut, { sandboxed: Boolean(options.sandbox), strict: sandboxIsStrict(sandboxPolicyOverrides), cwd: options.cwd ?? process.cwd() });
+        const adapter = getAdapter(agentId).forMeteredCommand();
 
         // Parsed before the prompt is read: a `-f -` read is bounded by
         // the same timeout the run honors, and an invalid value must
@@ -349,7 +276,7 @@ export function registerRunCommand(
             `${agentId} cannot enforce '${autonomy}' autonomy without --sandbox`
           );
         }
-        const effort = resolveEffortForAdapter(agentId, caps, requestedEffort);
+        const effort = resolveEffortForAdapter(agentId, caps, requestedEffort, { adapter, model, passthroughEnv, cwd: options.cwd, launch: "run" });
         const sandboxAutonomy = requestedAutonomy;
 
         const request: RunRequest = {
@@ -359,6 +286,7 @@ export function registerRunCommand(
           // source (see PREFLIGHT_PROMPT), with every other source already
           // validated above.
           prompt: earlyPrompt,
+          ...(options.file !== undefined ? { promptOffArgv: true } : {}),
           model,
           ...(modelAlias !== undefined ? { modelAlias } : {}),
           autonomy,
@@ -380,6 +308,7 @@ export function registerRunCommand(
           tools,
           web: options.web !== false,
           resultJson: Boolean(options.resultJson),
+          ...(eventsOut === undefined ? {} : { eventsOut }),
           maxBudgetUsd,
         };
         failureRequest = request;
@@ -388,7 +317,8 @@ export function registerRunCommand(
         // prompt is the stand-in, the content rules are re-applied to the
         // real text after the read -- the same single validator, twice, with
         // the second pass carrying the text the run will actually submit.
-        adapter.validateRunRequest(request, { printOnly: Boolean(options.printSandbox) });
+        const meterShape = { sandbox: Boolean(options.sandbox), sandboxPolicyOverrides, requestedAutonomy: sandboxAutonomy, printSandbox: Boolean(options.printSandbox) };
+        await validateBeforeLaunch(adapter, request, meterShape); // with the launch's own meter decision (launch/validate.ts)
         // The quota options are request checks too, so their values are
         // judged here; the gate itself runs after the stdin read below.
         const quotaPolicy = resolveQuotaGate({
@@ -431,7 +361,7 @@ export function registerRunCommand(
         // builds the child environment from the same passthroughEnv list it
         // validated (one source, request.passthroughEnv).
         request.prompt = prompt;
-        adapter.validateRunRequest(request, { printOnly: Boolean(options.printSandbox) });
+        await validateBeforeLaunch(adapter, request, meterShape);
 
         // The quota gate: after every request check, before anything spawns
         // or is recorded. A refusal exits 64 and nothing runs. A provider

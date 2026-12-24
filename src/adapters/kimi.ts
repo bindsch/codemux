@@ -1,3 +1,4 @@
+import { shadowsHermeticInstructions } from "../hermetic-shadow.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import { combinedCleanupFailure } from "../experiment-records.js";
 import { join } from "node:path";
@@ -6,18 +7,19 @@ import { assertNoKimiProjectExecutionConfig } from "../project-safety.js";
 import { kimiPromptIsCommand } from "../session/kimi-session.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
 import { writeKimiNoToolsFile } from "../kimi-no-tools.js";
-import { createKimiPolicyHome, prepareKimiPlaywright } from "../kimi-run-policy.js";
+import { createKimiPolicyHome, prepareKimiPlaywright, kimiStrictPlan } from "../kimi-run-policy.js";
 import { createKimiHermeticHome, KIMI_HERMETIC_ENV_ASSIGNMENTS, KIMI_HERMETIC_ENV_OMISSIONS } from "../kimi-hermetic.js";
 import { assertNoKimiHermeticProjectConfig } from "../kimi-project-safety.js";
 import { validateProjectSettingsRunRequest } from "../claude-project-settings.js";
 import { kimiPlainResult, kimiResult } from "../result-envelope/kimi.js";
 import { appendDiagnostic } from "../result-envelope.js";
 import { foldOverflowEvidence, foldScanEvidence, KimiPlainFold } from "../plain-unwrap/kimi-fold.js";
-import { kimiEffectiveHome, kimiRealBrandHome, kimiResultBrandHome } from "./kimi-home.js";
+import { kimiEffectiveHome, kimiRealBrandHome, kimiResultBrandHome } from "./kimi-home.js"; import { assertKimiRecordBudget, attachKimiSpendWatch, kimiRecordResult } from "./kimi-spend.js";
 import { escapeForTerminal } from "../usage-protocol.js";
 import { parseVersionParts } from "../harness-compatibility.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { ExperimentKimiRun } from "../experiment-kimi-run.js";
+import { kimiAcpCarries } from "../kimi-acp-protocol.js"; import { prepareKimiAcpCarried } from "../experiment-kimi-acp.js";
 import type { ExperimentFailure } from "../experiment-records.js";
 import {
   kimiProviderEnv,
@@ -102,31 +104,20 @@ export class KimiAdapter extends BaseAdapter {
       supportsToolSelection: true,
       supportsHermetic: true,
       supportsResultJson: true,
-      supportsProviderOverride: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's provider meter on an override run, Kimi's own records on its own login
     };
   }
 
   /** The provider override, validated (kimi-provider.ts holds the rule). */
-  private validatedProvider(): (ProviderOverride & { baseUrl: string; apiKey: string }) | null {
-    return kimiValidatedProvider(this.environment);
-  }
-
+  private validatedProvider(): (ProviderOverride & { baseUrl: string; apiKey: string }) | null { return kimiValidatedProvider(this.environment); }
+  /** On Kimi's own login a run keeps --max-budget-usd from Kimi's records where no meter stands (kimi-spend.ts). */
+  override recordsBudget(): boolean { return this.meteredCommand && this.validatedProvider() === null; }
   /** The model id the synthesized provider sends: the request's, else the override's. */
-  private modelFor(model: string | undefined): string | undefined {
-    return kimiProviderModelFor(this.environment, model);
-  }
-
+  private modelFor(model: string | undefined): string | undefined { return kimiProviderModelFor(this.environment, model); }
   /** The `KIMI_MODEL_*` environment for an active override, else nothing. */
-  private providerEnv(model: string | undefined): Record<string, string> {
-    return kimiProviderEnv(this.environment, model);
-  }
+  private providerEnv(model: string | undefined): Record<string, string> { return kimiProviderEnv(this.environment, model); }
 
-  /**
-   * The brand home whose `.codemux/` holds the generated agent file. The
-   * whole rule — the exact-as-read value, the empty and relative and
-   * missing-directory refusals, the default home's exemption — lives with
-   * its grounding in kimi-home.ts (kimiRealBrandHome).
-   */
+  /** The brand home whose `.codemux/` holds the generated agent file; kimi-home.ts holds the whole rule (kimiRealBrandHome). */
   private realBrandHome(passthroughEnv?: readonly string[]): string {
     return kimiRealBrandHome(this.environment, passthroughEnv, this.effectiveHome());
   }
@@ -136,7 +127,15 @@ export class KimiAdapter extends BaseAdapter {
     return kimiEffectiveHome(this.environment, this.homeDirectory);
   }
 
-  override prepareRun(request: RunRequest, _sandboxTrust?: ScodeTrustLevel, _sandboxOptions?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
+  /** A prompt past the argv bound runs over the ACP carrier, with its own private home rules (kimi-acp-run.ts). */
+  override prepareRun(request: RunRequest, trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
+    const records = this.recordsBudget() && this.ownRouteLocal() === undefined && assertKimiRecordBudget(request, this.providerPrice(), kimiAcpCarries(request));
+    const context = !kimiAcpCarries(request) ? this.prepareContext(request, trust, sandbox, launch) : prepareKimiAcpCarried(request, this.realBrandHome(request.passthroughEnv),
+      kimiStrictPlan(sandbox, trust, this.validatedProvider() !== null), launch.printOnly === true, this.validatedProvider() === null ? request.model : undefined, this.environment);
+    return records ? attachKimiSpendWatch(context, request, context.kimiHermeticHome?.kimiHome ?? this.realBrandHome(request.passthroughEnv), this.providerPrice()) : context;
+  }
+
+  private prepareContext(request: RunRequest, _sandboxTrust: ScodeTrustLevel | undefined, _sandboxOptions: SandboxOptions | undefined, launch: LaunchIntent): RunContext {
     const printOnly = launch.printOnly === true;
     if (printOnly && request.experimentMcp) throw new UsageRefusalError("Kimi experiment MCP cannot be prepared for a print-only preview");
     // The project-settings gate runs before any artifact this method
@@ -164,9 +163,12 @@ export class KimiAdapter extends BaseAdapter {
         return context;
       } catch (error) { this.cleanupRunSync(context); throw error; }
     }
-    if (request.hermetic || request.web === false || request.enablePlaywrightMcp) {
+    // A strict sandbox reaches nothing in the operator's Kimi home, so the launch runs from a private one (grantKimiStrictHome).
+    const strict = kimiStrictPlan(_sandboxOptions, _sandboxTrust, this.validatedProvider() !== null);
+    const meter = this.ownRouteLocal(); // the launch's default-route meter, named in the private config.toml (src/own-route-kimi.ts)
+    if (request.hermetic || request.web === false || request.enablePlaywrightMcp || strict !== undefined || meter !== undefined) {
       const context: RunContext = {
-        kimiHermeticHome: createKimiPolicyHome(this.realBrandHome(request.passthroughEnv), request, printOnly),
+        kimiHermeticHome: createKimiPolicyHome(this.realBrandHome(request.passthroughEnv), request, printOnly, strict, meter),
       };
       if (!request.resultJson) context.stdoutSink = new KimiPlainFold();
       return context;
@@ -281,8 +283,9 @@ export class KimiAdapter extends BaseAdapter {
         ...KIMI_HERMETIC_ENV_ASSIGNMENTS,
         `HOME=${privateHome?.home ?? unpreparedHome}`,
         `KIMI_CODE_HOME=${privateHome?.kimiHome ?? join(unpreparedHome, ".kimi-code")}`, "kimi"]
-      : privateHome && (request.web === false || request.enablePlaywrightMcp)
+      : privateHome && (request.web === false || request.enablePlaywrightMcp || privateHome.strict || privateHome.routed || kimiAcpCarries(request))
         ? ["env", `KIMI_CODE_HOME=${privateHome.kimiHome}`, "kimi"] : ["kimi"];
+    if (kimiAcpCarries(request)) return [...cmd, "acp"]; // `kimi acp` takes none of the flags below: each rides the private home (kimi-acp-run.ts)
 
     // With an override the synthesized provider is the default model, and
     // `-m` names a config alias that outranks it — one that does not exist
@@ -298,7 +301,6 @@ export class KimiAdapter extends BaseAdapter {
     // 2026-11-08). Headless Kimi therefore has no native autonomy control
     // at all, and the level is enforced entirely by the scode boundary
     // that every level below `high` already requires.
-
     if (request.hermetic) {
       const unprepared = join(this.realBrandHome(), ".codemux-hermetic", "unprepared");
       // A project-settings run drops --skills-dir: the option replaces
@@ -314,26 +316,23 @@ export class KimiAdapter extends BaseAdapter {
       // A static preview (`verify`) has no prepared file; the placeholder
       // path does not exist, and kimi fails to read it, so a command built
       // without prepareRun fails closed.
-      const unprepared = join(
-        this.realBrandHome(request.passthroughEnv),
-        ".codemux",
-        "unprepared"
-      );
+      const unprepared = join(this.realBrandHome(request.passthroughEnv), ".codemux", "unprepared");
       cmd.push("--agent-file", privateHome?.agentFile ?? context?.kimiNoToolsFile?.path ?? unprepared);
     }
 
     // Kimi 2.5.2 reads opts.prompt in runV2Print. Every run uses stream-json;
     // plain output folds the reply and reads usage from the native wire log.
-    cmd.push("--output-format", "stream-json");
-    cmd.push("--prompt", request.prompt);
+    cmd.push("--output-format", "stream-json", "--prompt", request.prompt);
     return cmd;
   }
 
-  override getStdinInput(_request: RunRequest): string | null {
-    return null;
-  }
+  override getStdinInput(_request: RunRequest): string | null { return null; }
+  override promptInArgv(request: RunRequest): boolean { return !kimiAcpCarries(request); }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: RunContext, failure?: ExperimentFailure): RunResult {
+    return kimiRecordResult(result, request, context, () => this.validatedProvider() === null && this.ownRouteLocal() === undefined, () => this.processOwnResult(result, request, context, failure));
+  }
+  private processOwnResult(result: RunResult, request: RunRequest, context?: RunContext, failure?: ExperimentFailure): RunResult {
     // The leak scan covers the whole printed output, shed tool payloads included (round 17, contracts-2 1).
     // The channels join with a newline (aider's rule): unseparated concatenation can fuse bytes at a
     // channel boundary into the canary marker though it exists in no single channel (round 361, item 4).
@@ -407,7 +406,7 @@ export class KimiAdapter extends BaseAdapter {
       // repository's own channels (kimi-project-settings.ts) load inside
       // the hermetic boundary, and prepareRun's gate has already judged
       // the request against that mode's rules.
-      if (request.experimentProjectSettings !== true) assertNoKimiHermeticProjectConfig(cwd);
+      if (request.experimentProjectSettings !== true && !shadowsHermeticInstructions(request)) assertNoKimiHermeticProjectConfig(cwd);
     } else assertNoKimiProjectExecutionConfig(cwd);
     // The refusal class is usage (exit 64, UsageRefusalError), the aider
     // rule the session driver already applies before its ack (round al11).

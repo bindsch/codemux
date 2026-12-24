@@ -149,7 +149,8 @@ describe("empty run answers across every adapter", () => {
     expect(Object.keys(NATIVE_WIRE).sort()).toEqual([...AGENT_IDS].sort());
     for (const agent of AGENT_IDS) {
       expect(Boolean(getAdapter(agent, { PATH: "" }).capabilities().supportsResultJson), agent)
-        .toBe(NATIVE_WIRE[agent] !== null);
+        // Aider has no native wire: codemux builds its envelope from the run's history.
+        .toBe(NATIVE_WIRE[agent] !== null || agent === "aider");
     }
   });
 

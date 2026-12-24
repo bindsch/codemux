@@ -45,7 +45,7 @@ test("fake Copilot RPC independently exercises resume, abort, denial and persist
       .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
     expect(records.find((record) => record.method === "session.resume")?.params.sessionId).toBe(copilotFixtureId);
     expect(records.find((record) => record.method === "session.permissions.handlePendingPermissionRequest")?.params.result)
-      .toEqual({ kind: "reject" });
+      .toEqual({ kind: "reject", feedback: "The request was denied. Continue without this tool call." });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 10_000);
 

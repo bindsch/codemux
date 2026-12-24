@@ -1,3 +1,4 @@
+import { opencodeDefaultRouteConfig, opencodeDefaultRouteRefusal, opencodeDefaultRouteUpstream, opencodeRouteScope } from "../opencode-default-route.js";
 import { join } from "node:path";
 import { BaseAdapter } from "./base.js";
 import type { LaunchIntent } from "../types.js";
@@ -5,6 +6,7 @@ import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import { OpencodeExperimentRun, OPENCODE_EXPERIMENT_TOKEN_ENV, type OpencodeExperimentContext as RunContext } from "../opencode-experiment-run.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { createOpencodeHermeticHome } from "../opencode-hermetic.js";
+import { opencodeStrictRuntimeApplies, opencodeStrictRuntimeEnv } from "../opencode-strict-runtime.js";
 import { opencodeRemoteConfigCarrier } from "../opencode-remote-config.js";
 import {
   OPENCODE_PROVIDER_ID,
@@ -39,11 +41,11 @@ import {
   hermeticRemoteConfigRefusal,
   OPENCODE_HERMETIC_ENV,
   OPENCODE_NO_TOOLS_PERMISSION,
-  PLAIN_NO_TOOLS_REFUSAL,
+  plainNoTools,
 } from "./opencode-env.js";
 import { assertAbsoluteOpencodeXdgHome, opencodeRealDataDir, opencodeRealDataParent, opencodeRealStateDir } from "./opencode-home.js";
 import { fileStoreLoginState, type LoginState } from "../harness-health.js";
-import { opencodeNoWebConfig, opencodePlaywrightConfig } from "../opencode-launch-config.js";
+import { opencodeNoToolsConfig, opencodeNoWebConfig, opencodePlaywrightConfig } from "../opencode-launch-config.js";
 import type { ExecutableCheck } from "../executable-security.js";
 import { prepareOpencodeTuiEffort, validateOpencodeTuiEffortModel } from "../opencode-tui-effort.js";
 
@@ -73,10 +75,12 @@ export class OpencodeAdapter extends BaseAdapter {
       // Hermetic runs also refuse login-supplied remote configuration.
       supportsHermetic: true,
       supportsToolSelection: true,
-      toolsNoneRequiresHermetic: true,
+      // A plain run denies every tool through a fresh agent of its own
+      // (src/opencode-launch-config.ts opencodeNoToolsConfig).
+      toolsNoneRequiresHermetic: false,
       // Plain and envelope results fold the same bounded JSON event stream.
       supportsResultJson: true,
-      supportsProviderOverride: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's default-route meter
     };
   }
 
@@ -102,9 +106,7 @@ export class OpencodeAdapter extends BaseAdapter {
   }
 
   /** Login state location for the remote-config inspection. */
-  private realDataDir(): string {
-    return opencodeRealDataDir(this.environment, this.homeDirectory);
-  }
+  private realDataDir(): string { return opencodeRealDataDir(this.environment, this.homeDirectory); }
 
   /** Read fresh: login-supplied settings can change between validation and launch. */
   private remoteConfigCarrier(): string | null {
@@ -150,6 +152,9 @@ export class OpencodeAdapter extends BaseAdapter {
     return this.modelFor(model);
   }
 
+  override defaultRouteUpstream(request?: RunRequest): string | null { return opencodeDefaultRouteUpstream(request?.model, this.environment, this.homeDirectory, opencodeRouteScope(request)); }
+  override defaultRouteRefusal(request?: RunRequest): string | null { return opencodeDefaultRouteRefusal(request?.model, this.environment, this.homeDirectory, opencodeRouteScope(request)); }
+
   buildRunCommand(request: RunRequest, context?: RunContext): string[] {
     const cmd: string[] = [];
 
@@ -161,6 +166,7 @@ export class OpencodeAdapter extends BaseAdapter {
 
     const envPrefix: string[] = [];
     if (experiment) envPrefix.push("-u", "OPENCODE_PURE", "-u", "OPENCODE_EXPERIMENTAL_NATIVE_LLM");
+    if (context?.opencodeStrictRuntime) envPrefix.push(...context.opencodeStrictRuntime);
     if (request.hermetic) {
       const carrier = context?.printOnly ? null : this.remoteConfigCarrier();
       if (carrier !== null) {
@@ -187,24 +193,20 @@ export class OpencodeAdapter extends BaseAdapter {
         )
       );
     }
-    if (request.tools === "none" && !experiment) {
-      // Hermetic only: on a plain run the operator's config can override
-      // the deny per agent (OPENCODE_NO_TOOLS_PERMISSION above), so the
-      // capability refuses there instead of launching a run whose deny
-      // silently does not hold. validateRunRequest answers the CLI path;
-      // this fails every other builder closed.
-      if (!request.hermetic) {
-        throw new UsageRefusalError(PLAIN_NO_TOOLS_REFUSAL);
-      }
-      envPrefix.push(OPENCODE_NO_TOOLS_PERMISSION);
-    }
+    // A plain run cannot rely on the global deny alone: the operator's
+    // config can override it per agent (OPENCODE_NO_TOOLS_PERMISSION), so
+    // it also runs as a fresh agent that denies every tool itself.
+    const noTools = request.tools === "none" && !experiment && !request.hermetic ? opencodeNoToolsConfig() : undefined;
+    if (request.tools === "none" && !experiment) envPrefix.push(OPENCODE_NO_TOOLS_PERMISSION);
     const mcp = opencodePlaywrightConfig(request.sandboxed, request.enablePlaywrightMcp,
-      this.executionPathEnv(), request.cwd);
+      this.executionPathEnv(), request.cwd, request.autonomy);
     if (context) context.playwrightMcpCheck = mcp.check;
-    const noWeb = request.web === false ? opencodeNoWebConfig(request.autonomy) : undefined;
-    if (request.web === false || mcp.check || experiment) {
+    // The no-tools agent denies the web tools too, so it stands for both.
+    const noWeb = request.web === false && !noTools ? opencodeNoWebConfig(request.autonomy) : undefined;
+    const route = this.validatedProvider() === null && !experiment ? opencodeDefaultRouteConfig(request.model, this.environment, this.homeDirectory) : undefined;
+    if (request.web === false || noTools || mcp.check || experiment || route) {
       if (!context?.printOnly) this.assertNoRemoteLaunchConfig();
-      const config = { ...noWeb?.config, ...mcp.config, ...experiment?.config };
+      const config = { ...noWeb?.config, ...noTools?.config, ...mcp.config, ...experiment?.config, ...route };
       envPrefix.push(`OPENCODE_CONFIG_CONTENT=${JSON.stringify(config)}`);
     }
     if (envPrefix.length > 0) {
@@ -227,8 +229,8 @@ export class OpencodeAdapter extends BaseAdapter {
 
     if (experiment) {
       cmd.push("--agent", experiment.agent);
-    } else if (noWeb) {
-      cmd.push("--agent", noWeb.agent);
+    } else if (noTools || noWeb) {
+      cmd.push("--agent", (noTools ?? noWeb)!.agent);
       if (request.autonomy === "high") cmd.push("--auto");
     } else if (request.autonomy) {
       cmd.push(...this.mapAutonomy(request.autonomy));
@@ -267,9 +269,9 @@ export class OpencodeAdapter extends BaseAdapter {
       : opencodePlainResult(result), result.stdout, sink);
   }
 
-  override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, _sandbox?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
+  override prepareRun(request: RunRequest, trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
     if (launch.printOnly && request.experimentMcp) throw new UsageRefusalError("OpenCode experiment MCP cannot be prepared for a print-only preview");
-    if (!launch.printOnly && (request.web === false || request.enablePlaywrightMcp || request.experimentMcp)) this.assertNoRemoteLaunchConfig();
+    if (!launch.printOnly && (request.web === false || request.enablePlaywrightMcp || request.experimentMcp || plainNoTools(request))) this.assertNoRemoteLaunchConfig();
     // Programmatic launches enforce the same project-settings gate as the CLI.
     if (request.experimentProjectSettings) {
       validateProjectSettingsRunRequest(request);
@@ -288,12 +290,12 @@ export class OpencodeAdapter extends BaseAdapter {
       }
     }
     context.opencodeSelectedModel = this.rawModelFor(request.model);
+    try { // A strict launch on the operator's home never writes the operator's cache or state.
+      if (!request.hermetic && opencodeStrictRuntimeApplies(sandbox, trust)) context.opencodeStrictRuntime = opencodeStrictRuntimeEnv(this.realDataDir(), opencodeRealStateDir(this.environment, this.homeDirectory), launch.printOnly);
+    } catch (error) { this.cleanupRunSync(context); throw error; }
     if (request.hermetic || request.experimentMcp) {
       try {
-        context.opencodeHermeticHome = createOpencodeHermeticHome(
-          this.realDataDir(),
-          opencodeRealStateDir(this.environment, this.homeDirectory), launch.printOnly
-        );
+        context.opencodeHermeticHome = createOpencodeHermeticHome(this.realDataDir(), opencodeRealStateDir(this.environment, this.homeDirectory), launch.printOnly);
         if (request.experimentMcp) {
           context.experimentOpencode = new OpencodeExperimentRun(readExperimentRunSpec(request), request.cwd ?? process.cwd(),
             context.opencodeHermeticHome.home, this.environment, request.prompt);
@@ -363,7 +365,7 @@ export class OpencodeAdapter extends BaseAdapter {
 
   override validateRunRequest(request: RunRequest, launch: import("../types.js").LaunchIntent = {}): void {
     super.validateRunRequest(request);
-    if (!launch.printOnly && (request.web === false || request.enablePlaywrightMcp || request.experimentMcp)) this.assertNoRemoteLaunchConfig();
+    if (!launch.printOnly && (request.web === false || request.enablePlaywrightMcp || request.experimentMcp || plainNoTools(request))) this.assertNoRemoteLaunchConfig();
     // The inherited XDG directories are refused while still relative,
     // before any walk or spawn: OpenCode resolves them against the run's
     // working directory, past every check below (review round 286).
@@ -383,10 +385,6 @@ export class OpencodeAdapter extends BaseAdapter {
       validateWorkingDirectory(request.cwd) ?? process.cwd(),
       request.experimentProjectSettings === true
     );
-    // Operator per-agent permissions can override a plain run's global denial.
-    if (request.tools === "none" && !request.hermetic && !request.experimentMcp) {
-      throw new UsageRefusalError(PLAIN_NO_TOOLS_REFUSAL);
-    }
     // The hermetic remote-config refusal, surfaced with its reason too:
     // the login's own configuration channel (opencode-remote-config.ts).
     if (request.hermetic) {
@@ -395,7 +393,7 @@ export class OpencodeAdapter extends BaseAdapter {
         throw new UsageRefusalError(hermeticRemoteConfigRefusal(carrier));
       }
     }
-    // Validate model substitutions and the paired context/output token caps.
+    // Validate model substitutions.
     const resolved = this.modelFor(request.model);
     const override = this.validatedProvider();
     if (resolved !== undefined && override !== null) {
@@ -441,16 +439,18 @@ export class OpencodeAdapter extends BaseAdapter {
 
   private tuiProviderConfig(model?: string): Record<string, unknown> {
     const override = this.validatedProvider();
-    return override ? opencodeProviderConfig(override, this.rawModelFor(model)!) : {};
+    return override ? opencodeProviderConfig(override, this.rawModelFor(model)!) : this.defaultRouteConfig(model) ?? {};
   }
+  override defaultRouteConfig(model?: string) { return this.validatedProvider() === null ? opencodeDefaultRouteConfig(model, this.environment, this.homeDirectory) : undefined; }
 
   override getTuiEnv(model?: string, _autonomy?: AutonomyLevel, _effort?: ReasoningEffort, _sandboxed?: boolean): Record<string, string> {
     return this.tuiEnvironment(model, false);
   }
   private tuiEnvironment(model: string | undefined, printOnly: boolean): Record<string, string> {
-    const override = this.validatedProvider();
-    if (!override) return {};
+    const override = this.validatedProvider(), route = override ? undefined : this.defaultRouteConfig(model);
+    if (!override && !route) return {};
     if (!printOnly) this.assertNoRemoteLaunchConfig();
+    if (!override) return { OPENCODE_CONFIG_CONTENT: JSON.stringify(route) }; // the own login behind this launch's meter
     return {
       OPENCODE_CONFIG_CONTENT: JSON.stringify(this.tuiProviderConfig(model)),
       [OPENCODE_PROVIDER_KEY_ENV]: override.apiKey,
@@ -475,7 +475,7 @@ export class OpencodeAdapter extends BaseAdapter {
     cwd?: string,
     nestedChecks?: ExecutableCheck[], printOnly = false
   ): string[] {
-    const mcp = opencodePlaywrightConfig(sandboxed, enablePlaywrightMcp, this.executionPathEnv(), cwd);
+    const mcp = opencodePlaywrightConfig(sandboxed, enablePlaywrightMcp, this.executionPathEnv(), cwd, autonomy);
     const cmd: string[] = [];
     if (mcp.check) {
       if (!printOnly) this.assertNoRemoteLaunchConfig();

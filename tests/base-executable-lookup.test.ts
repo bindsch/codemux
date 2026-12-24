@@ -24,7 +24,7 @@ test("adapter executable lookup uses only the injected PATH (al40)", async () =>
       // The version probe must not inspect the ambient fake's old version.
       await assertHarnessSupported("codex", "codex", process.cwd(), executionEnv);
       await expect(spawnSessionChild(["codex", "--version"], executionEnv, {
-        cwd: process.cwd(), sandboxed: false, autonomy: "high",
+        cwd: process.cwd(), agentId: "codex", sandboxed: false, autonomy: "high",
       }, { onLine: () => {}, onFatal: () => {} })).rejects.toThrow("was not found");
       for (const agent of ["codex", "cursor", "qwen"] as const) {
         const adapter = getAdapter(agent, environment);

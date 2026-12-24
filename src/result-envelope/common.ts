@@ -2,9 +2,32 @@ import { MAX_CAPTURE_BYTES, OUTPUT_LIMIT_EXIT_CODE } from "../process-runner.js"
 import type { ResultUsageBlock, RunResult } from "../types.js";
 import { markOverflowed } from "../usage-overflow.js";
 
+/** What is wrong with the verdict fields of a Claude-style terminal
+ * record, else null (review 24). A record is read as a success only when
+ * it says so in full: `subtype` is a non-empty string and `is_error` is
+ * a boolean. A record without one of them, or with `is_error: "false"`,
+ * states no verdict, and a reader that took it for a success would turn
+ * a malformed terminal record into an exit-zero run. */
+export function verdictFieldsDefect(record: Record<string, unknown>): string | null {
+  if (typeof record.subtype !== "string" || record.subtype === "") {
+    return record.subtype === undefined ? "a result without a subtype" : "a result whose subtype is not a non-empty string";
+  }
+  if (typeof record.is_error !== "boolean") {
+    return record.is_error === undefined ? "a result without is_error" : "a result whose is_error is not a boolean";
+  }
+  return null;
+}
+
 // Re-exported for the per-agent envelope builders (the copilot and pi
 // builders mark an overflowed cache sum through it).
 export { markOverflowed };
+
+/** The run's native identity as the harness named it: a non-empty string,
+ * else null. It identifies the run in the harness's own output and records.
+ * No codemux run is registered for resume, so it is not a resume handle. */
+export function nativeRunId(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
 
 export function emptyUsage(): ResultUsageBlock {
   return {

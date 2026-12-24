@@ -116,6 +116,17 @@ function sweepStaleDirectories(parent: string): void {
 export interface QwenRunSettingsInput {
   effort?: ReasoningEffort;
   contextWindowTokens?: number;
+  /** --permission-policy deny on a turn without safe mode: turns off the
+   * two settings that add tools outside the built-in set and the MCP
+   * server list. Qwen 0.24.0 reads `tools.discoveryCommand`,
+   * `tools.callCommand`, and `mcp.serverCommand` from the merged settings
+   * when safe mode is off (chunk-HWKWZSZY.js:48640-48642), skips an empty
+   * discovery command (chunk-SNPYTKXI.js:131493), and adds the command
+   * server after the allowed-name filter (:129826). */
+  denyToolCommands?: boolean;
+  /** The `modelProviders` of the operator's settings with each base URL
+   * replaced by the run's meter (src/own-route-qwen.ts). */
+  modelProviders?: Record<string, unknown>;
 }
 
 /** Representative path only: previews neither create files nor sweep stale state. */
@@ -175,7 +186,10 @@ function writeSettings(
     model.generationConfig = { contextWindowSize: input.contextWindowTokens };
   }
   try {
-    writeFileSync(path, `${JSON.stringify({ model })}\n`, { mode: 0o600 });
+    const deny = input.denyToolCommands === true
+      ? { tools: { discoveryCommand: "", callCommand: "" }, mcp: { serverCommand: "" } } : {};
+    const providers = input.modelProviders === undefined ? {} : { modelProviders: input.modelProviders };
+    writeFileSync(path, `${JSON.stringify({ model, ...deny, ...providers })}\n`, { mode: 0o600 });
   } catch (error) {
     removeUnderTrustedParent(dir, parentRecord, `the qwen effort settings directory ${dir}`);
     throw error;

@@ -181,8 +181,10 @@ export async function runProbes(
             // The plain `--tools none` control at read-only (parity pass,
             // 2.0.0): every adapter that declares the capability runs it,
             // and exactly the ones whose `--tools none` works only inside a
-            // hermetic run (opencode, toolsNoneRequiresHermetic) carry
-            // --hermetic. The old form ran the hermetic spelling alone and
+            // hermetic run (toolsNoneRequiresHermetic) carry --hermetic. No
+            // adapter declares that today: openhands removes its tools on a
+            // plain run too. The branch follows the candidate's listing, so a
+            // harness that declares it later needs no change here. The old form ran the hermetic spelling alone and
             // left every other tools-capable harness UNSUPPORTED.
             row.results.E = await runner.run(base("read-only", "Reply with exactly: OK",
               fact.toolsNoneRequiresHermetic ? ["--hermetic", "--tools", "none"] : ["--tools", "none"]),

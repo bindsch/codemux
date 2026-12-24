@@ -57,10 +57,10 @@ describe("opencode session e2e - lifecycle", () => {
       steer: false,
       // Interrupt is declared in SESSION_AGENTS (cli-agents.ts) and carried natively.
       interrupt: true,
-      permissions: false,
+      permissions: true, // a turn at --auto low runs over opencode acp (opencode-ask-driver.ts)
       deltas: false,
       file_changes: false,
-      usage_stream: false,
+      usage_stream: true,
       resume: true,
     });
     const message = await waitFor(session.events, of("assistant_message"), "assistant_message");
@@ -68,9 +68,9 @@ describe("opencode session e2e - lifecycle", () => {
     expect(message.turn_id).toBe("t1");
     expect(message.session_id).toBe("ses_fake1234567890");
     const completed = await waitFor(session.events, of("turn_completed"), "turn_completed");
-    // usage_stream: false means usage rides ONLY the per-turn completion;
-    // no standalone usage event may appear.
-    expect(of("usage")(session.events)).toBeUndefined();
+    // usage_stream: each step_finish is one `usage` event, ahead of the completion's fold of them.
+    const stepUsage = session.events.filter((event) => event.type === "usage");
+    expect(stepUsage.length > 0 && stepUsage.every((event) => event.turn_id === "t1" && event.seq < completed.seq)).toBe(true);
     expect(completed.finish).toBe("end");
     expect(completed.model_served).toBeNull();
     expect(completed.model_served_source).toBeNull();

@@ -50,11 +50,13 @@ export const COPILOT_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f
  * Capability flags for copilot sessions (§3.4): live input yes (one
  * caller input, one copilot process), resume yes through copilot's own
  * store keyed by the codemux-minted id. The RPC driver wires native
- * session abort for caller interrupts; permission requests have no
- * caller round trip (native requests are answered by policy), so
- * permissions stays false. It emits complete assistant messages rather
- * than deltas or file-change frames. Native usage comes from a post-exit
- * artifact, so usage_stream remains false.
+ * session abort for caller interrupts, and every `permission.requested`
+ * event the session's own grants leave open goes to the caller
+ * (caller-permissions.ts). The RPC session streams: each
+ * `assistant.message_delta` is an `assistant_delta` and each
+ * `assistant.usage` (one model request) a `usage` event. It names no
+ * file changes. The turn's own usage is the change in the session
+ * metrics, read when the turn ends.
  */
 export function copilotSessionCapabilities(): SessionCapabilities {
   return {
@@ -62,10 +64,10 @@ export function copilotSessionCapabilities(): SessionCapabilities {
     user_during_turn: false,
     steer: false,
     interrupt: true,
-    permissions: false,
-    deltas: false,
+    permissions: true,
+    deltas: true,
     file_changes: false,
-    usage_stream: false,
+    usage_stream: true,
     resume: true,
   };
 }
@@ -151,7 +153,7 @@ export function buildCopilotSessionCommand(command: CopilotSessionCommand): stri
   if (command.tools === "none") argv.push("--available-tools", "codemux-no-tools");
   const playwright = buildCopilotPlaywrightMcp(command.sandboxed, {
     enabled: command.playwrightMcp, forbiddenRoot: command.cwd ?? process.cwd(),
-    pathEnv: command.pathEnv ?? "",
+    pathEnv: command.pathEnv ?? "", autonomy: command.autonomy,
   });
   argv.push(...playwright.args);
   if (playwright.check !== null) command.nestedChecks?.push(playwright.check);
@@ -212,7 +214,8 @@ export function parseCopilotSessionTurn(
     answer: parsed.answer,
     sessionId: parsed.sessionId,
     reportedExitCode: parsed.reportedExitCode,
-    errorText: parsed.errorText,
+    // A missing result line or a frame after it fails the turn too.
+    errorText: parsed.errorText ?? parsed.streamDefect,
     wrongSession:
       parsed.sessionId !== null && parsed.sessionId !== context.knownSessionId,
     noWire: false,

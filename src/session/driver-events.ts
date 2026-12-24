@@ -141,6 +141,11 @@ export abstract class ClaudeDriverEvents extends ClaudeDriverTurns {
           })
         );
         return;
+      case "request_usage":
+        // One model request's tokens, while the turn runs. Nothing is
+        // added to the turn's usage, which the `result` event reports whole.
+        this.emit(buildEvent(++this.seq, this.options.sessionId, "usage", rawLine, { turn_id: this.fsm.activeTurn, usage: parse.usage }));
+        return;
       case "assistant_text":
         this.emit(
           buildEvent(++this.seq, this.options.sessionId, "assistant_message", rawLine, {

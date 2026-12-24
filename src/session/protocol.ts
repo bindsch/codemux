@@ -14,6 +14,7 @@
  */
 
 import type { AutonomyLevel } from "../types.js";
+import { SESSION_ANNOUNCED } from "./session-spend.js";
 import { CWD_REBIND } from "./rebind-state.js";
 /** `text` bound (§4.1). This is not the deliverability bound: the harness
  * frame adds a JSON wrapper, an author prefix, and JSON-escaping of the
@@ -90,7 +91,7 @@ export interface SessionStartedFields extends SessionModelFields {
 export interface SessionCapabilities {
   live_input: boolean;
   user_during_turn: UserDuringTurn;
-  steer: boolean;
+  steer: boolean | "interrupt"; // "interrupt": codemux interrupts the turn and runs the text as the next one (overlay.ts)
   interrupt: boolean;
   permissions: boolean;
   deltas: boolean;
@@ -392,6 +393,10 @@ export function buildEvent(
     type,
     raw,
   };
+  if (type === "session_ended") SESSION_ANNOUNCED.costUsd = (fields.usage as { cost_usd?: unknown } | undefined)?.cost_usd; // session-spend.ts
+  if (type === "turn_started") SESSION_ANNOUNCED.turns += 1;
+  // Every announcement, the turn driver's own included, names the id the spend is recorded under (session-spend.ts).
+  if (type === "session_started" && sessionId !== "") SESSION_ANNOUNCED.id = sessionId;
   for (const [key, value] of Object.entries(fields)) {
     envelope[key] = value;
   }
@@ -405,12 +410,7 @@ export function buildEvent(
  * rule). `raw` mirrors the harness line that proved the identity when
  * one exists, null on codemux-made ones; extra keys pass through (agy's
  * `hermetic`). `cwd_rebound_from`: the directory `--rebind-cwd` moved from. */
-export function buildSessionStarted(
-  seq: number,
-  sessionId: string,
-  raw: string | null,
-  fields: SessionStartedFields & Record<string, unknown>
-): string {
+export function buildSessionStarted(seq: number, sessionId: string, raw: string | null, fields: SessionStartedFields & Record<string, unknown>): string {
   return buildEvent(seq, sessionId, "session_started", raw, { ...fields, cwd_rebound_from: CWD_REBIND.from });
 }
 

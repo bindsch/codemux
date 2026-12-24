@@ -2,7 +2,7 @@ import type { RunContext } from "./base.js";
 import type { LaunchIntent } from "../types.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import { UsageRefusalError } from "../validation.js";
-import { claudeEffortFlags, validateClaudeEffort } from "../claude-effort.js";
+import { claudeEffortFlags, claudeNoneFallback, claudeSettingsFiles, validateClaudeEffort } from "../claude-effort.js";
 import { validatedClaudeProvider, claudeProviderModel, claudeProviderEnv } from "../claude-provider.js";
 import { ClaudeCredentialAdapter } from "./claude-credentials.js";
 import { PROJECT_SETTING_SOURCES, validateProjectSettingsRunRequest } from "../claude-project-settings.js";
@@ -17,6 +17,8 @@ import { buildPlaywrightSandboxMcp, PLAYWRIGHT_MCP_CODE_TOOLS, PLAYWRIGHT_MCP_GR
 import { preparePlaywrightSocketDir } from "../playwright-sandbox.js";
 import type { ExecutableCheck } from "../executable-security.js";
 import { claudeFamilyRunResult, claudeFamilyStdoutSink } from "../claude-family-run.js";
+import { canonicalWorkingDirectory, projectName } from "../experiment-spill.js";
+import { join as joinPath } from "node:path";
 import {
   claudeAutonomyFlags,
   claudeNativeAutonomyFlags,
@@ -118,8 +120,9 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
       supportsAutonomy: true,
       autonomyLevels: ["read-only", "low", "medium", "high"],
       supportsEffort: true,
-      // Keep none closed until native version and effective model overrides are checked.
-      effortLevels: ["low", "medium", "high", "xhigh", "max"],
+      // `none` is --thinking disabled where validateClaudeEffort verifies it;
+      // elsewhere the CLI sends no effort setting and warns (nativeNoneFallback).
+      effortLevels: ["none", "low", "medium", "high", "xhigh", "max"],
       supportsHermetic: true,
       supportsToolSelection: true,
       supportsResultJson: true,
@@ -140,9 +143,16 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     return claudeEffortFlags(level);
   }
 
-  private validateEffort(effort?: ReasoningEffort, model?: string, passthroughEnv?: readonly string[]): void {
+  override nativeNoneFallback(model?: string, passthroughEnv?: readonly string[], cwd?: string): string | null {
+    const resolved = this.modelFor(model);
+    return claudeNoneFallback({ agent: "claude", model: resolved, passthroughEnv, settingsFiles: claudeSettingsFiles(this.environment, cwd ?? process.cwd()),
+      providerSettings: resolved !== undefined && claudeModelNeedsPickerSettings(resolved) ? claudeProviderPickerSettings(resolved) : undefined });
+  }
+
+  private validateEffort(effort?: ReasoningEffort, model?: string, passthroughEnv?: readonly string[], cwd?: string): void {
     const resolved = this.modelFor(model);
     validateClaudeEffort({ agent: "claude", effort, model: resolved, passthroughEnv,
+      settingsFiles: effort === "none" ? claudeSettingsFiles(this.environment, cwd ?? process.cwd()) : undefined,
       providerSettings: resolved !== undefined && claudeModelNeedsPickerSettings(resolved)
         ? claudeProviderPickerSettings(resolved) : undefined });
   }
@@ -159,7 +169,7 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     // operator's endpoint with a name it may not serve. The context-cap
     // refusal lives in validatedProvider, so this call covers it too.
     this.modelFor(request.model);
-    this.validateEffort(request.effort, request.model, request.passthroughEnv);
+    this.validateEffort(request.effort, request.model, request.passthroughEnv, request.cwd);
   }
 
   override validateTuiRequest(
@@ -175,7 +185,7 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     // The override is environment-only, so an interactive session carries
     // it too -- with the same model requirement as a headless run.
     this.modelFor(model);
-    this.validateEffort(effort, model, passthroughEnv);
+    this.validateEffort(effort, model, passthroughEnv, cwd);
   }
 
   override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
@@ -255,7 +265,7 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
   }
 
   buildRunCommand(request: RunRequest, context?: RunContext): string[] {
-    this.validateEffort(request.effort, request.model, request.passthroughEnv);
+    this.validateEffort(request.effort, request.model, request.passthroughEnv, request.cwd);
     // The Playwright build is decided first, because the settings branch
     // reads it: the Playwright binary's trust check rides the context
     // (review round 110) — its path is embedded in the --mcp-config JSON
@@ -263,7 +273,7 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     // launcher re-stats it through the recorded check instead.
     const playwright = buildPlaywrightSandboxMcp(request.sandboxed, {
       enabled: request.enablePlaywrightMcp, forbiddenRoot: request.cwd ?? process.cwd(),
-      pathEnv: this.executionPathEnv(),
+      pathEnv: this.executionPathEnv(), autonomy: request.autonomy,
       launch: { headless: true, socketDir: context?.playwrightSocketDir?.path },
     });
     // True when the request asked for the Playwright server and none can
@@ -406,6 +416,14 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     return claudeFamilyRunResult(result, request, this.id, context, this.resultModel(request));
   }
 
+  /** Where Claude Code keeps the conversation records of a launch in this directory
+   * (`<config dir>/projects/<cwd name>`); null when nothing names a config directory. */
+  recordProjectDir(cwd: string | undefined, passthroughEnv: readonly string[]): string | null {
+    const child = claudeChildProject(this.environment, passthroughEnv);
+    if (child.configDir === undefined) return null;
+    return joinPath(child.configDir, "projects", child.projectDirName ?? projectName(canonicalWorkingDirectory(cwd ?? process.cwd())));
+  }
+
   buildTuiCommand(
     model?: string,
     autonomy?: AutonomyLevel,
@@ -429,7 +447,7 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     // configuration to load from them is the baseline lost for nothing.
     const playwright = buildPlaywrightSandboxMcp(sandboxed, {
       enabled: enablePlaywrightMcp, forbiddenRoot: cwd ?? process.cwd(),
-      pathEnv: this.executionPathEnv(),
+      pathEnv: this.executionPathEnv(), autonomy,
       // A person is watching: the browser window stays visible.
       launch: { headless: false, socketDir: playwrightSocketDir },
     });

@@ -1,3 +1,4 @@
+import { acpReadInside } from "./asking-rule.js";
 import { AnswerCollector, assembleAnswer } from "../answer-complete.js";
 import { appendSessionTurnCallRecord } from "../call-log.js";
 import { emptyUsage } from "../result-envelope.js";
@@ -7,6 +8,7 @@ import { TurnAgentSessionDriver } from "./turn-driver.js";
 import type { TurnAgentDriverOptions } from "./turn-driver-types.js";
 import { addUsage } from "./usage.js";
 import { ClineAcpTransport } from "./cline-acp.js";
+import { acpPermissionSubject, CallerPermissions, DEFAULT_PERMISSION_TIMEOUT_MS } from "./caller-permissions.js";
 import { MAX_GEMINI_ACP_LINE_BYTES } from "./gemini-acp.js";
 import { buildClineSessionCommand, CLINE_ACP_DRIVER_PROFILE, CLINE_SESSION_ID_PATTERN } from "./cline-session.js";
 import { clineTurnUsage, freshClineUsage, type ClineHistoryRead } from "./cline-usage.js";
@@ -15,6 +17,7 @@ export interface ClineDriverOptions extends TurnAgentDriverOptions {
   readUsage: ClineHistoryRead;
   configHome?: () => string | null;
   permissionPolicy?: "default" | "deny";
+  permissionTimeoutMs?: number;
 }
 
 /** One ACP connection per turn, with native session/load between turns.
@@ -33,6 +36,10 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
   private inputEnded = false;
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly readUsage: ClineHistoryRead;
+  /** The caller's answers to Cline's `session/request_permission` (caller-permissions.ts). */
+  private readonly permissions: CallerPermissions;
+  /** The session answers reads inside the working directory itself (asking-rule.ts): --auto low without the deny policy. */
+  private readonly answersReads: boolean;
 
   constructor(options: ClineDriverOptions) {
     let deliver: (child: SessionProcess, text: string) => void = () => {};
@@ -51,6 +58,11 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
       } });
     } });
     this.readUsage = options.readUsage;
+    this.answersReads = options.autonomy === "low" && options.permissionPolicy !== "deny";
+    this.permissions = new CallerPermissions({
+      emit: (build) => this.emit(build(++this.seq, this.sessionIdOrEmpty())),
+      ack: (input, ok, reason) => this.emit(buildInputAck(++this.seq, this.sessionIdOrEmpty(), input, ok, reason)),
+    }, { autonomy: options.autonomy, policy: options.permissionPolicy ?? "default", timeoutMs: options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS });
     deliver = (child, text) => { void this.deliver(child, text); };
   }
 
@@ -103,7 +115,15 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
       write: (line) => child.writeRaw(line).ok,
       onUpdate: (update, raw) => { if (this.promptStarted && current()) this.applyUpdate(update, raw); },
       onFailure: (error) => { if (current()) this.transportFailure(error); },
-      permissionPolicy: "deny",
+      // Cline asks where --auto-approve is false (--auto low and read-only,
+      // and the deny policy); the caller answers, or the policy does.
+      onPermission: (request) => {
+        if (!current()) return "deny";
+        // The asking rule (asking-rule.ts): Cline asks about every call, and a read inside the working directory is answered here.
+        if (this.answersReads && acpReadInside(request.toolCall, this.options.cwd)) return "allow";
+        const subject = acpPermissionSubject(request.toolCall);
+        return this.permissions.ask(subject.tool, subject.input, request.raw);
+      },
     });
     this.acp = transport;
     try {
@@ -178,11 +198,31 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
   }
 
   override handleHarnessLine(line: string): void { if (this.active()) this.acp?.handleLine(line); }
+
+  /** Cline closed its stdout before the prompt response: nothing can
+   * answer the prompt now, and a child that stays alive would hold the
+   * turn open. The child is stopped, and its exit fails the turn. */
+  override handleHarnessEnd(): void {
+    if (this.stopReason !== null || this.acp === null || this.fsm.state !== "turn_active" || !this.active()) return;
+    this.turnError ??= "Cline ACP closed its output before the prompt response";
+    this.turnProc?.requestStop();
+  }
   override handleCallerEnd(error?: unknown): void { this.inputEnded = true; super.handleCallerEnd(error); }
 
   override handleCallerLine(line: string): void {
     let value: unknown;
     try { value = JSON.parse(line); } catch { super.handleCallerLine(line); return; }
+    if (value && typeof value === "object" && ["permission_decision", "permission_response"].includes((value as { type?: unknown }).type as string) && !this.finished) {
+      const input = this.fsm.nextInputSeq();
+      const parsed = parseInputLine(line, { capabilities: this.capabilities,
+        hasActiveTurn: this.fsm.state === "turn_active", pendingRequestIds: this.permissions.ids(), shuttingDown: this.inputEnded });
+      if (!parsed.ok || parsed.message.type !== "permission_decision") {
+        this.emit(buildInputAck(++this.seq, this.sessionIdOrEmpty(), input, false, parsed.ok ? "malformed" : parsed.reason));
+        return;
+      }
+      this.permissions.decide(input, parsed.message);
+      return;
+    }
     if (!this.finished && value && typeof value === "object" && (value as { type?: unknown }).type === "user") {
       const parsed = parseInputLine(line, { capabilities: this.capabilities,
         hasActiveTurn: this.fsm.state === "turn_active", pendingRequestIds: new Set(), shuttingDown: this.inputEnded });
@@ -212,6 +252,7 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
 
   private cancelPrompt(): void {
     if (!this.interrupted || !this.promptStarted || !this.active()) return;
+    this.permissions.supersede();
     try { this.acp?.cancel(); } catch (error) { this.transportFailure(error as Error); }
   }
 
@@ -220,9 +261,10 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
     this.turnTimer = null;
   }
 
-  protected override clearTimers(): void { this.clearTurnTimer(); super.clearTimers(); }
+  protected override clearTimers(): void { this.permissions.supersede(); this.clearTurnTimer(); super.clearTimers(); }
 
   protected override completeTurn(outcome: SessionChildOutcome): void {
+    this.permissions.supersede();
     this.clearTurnTimer();
     const transport = this.acp;
     this.acp = null;
@@ -234,7 +276,7 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
     const turnId = this.fsm.activeTurn;
     this.lastChildOutcome = outcome;
     this.turnProc = null;
-    if (!this.settlePrivateHome()) { void this.finish("crash", 1); return; }
+    if (!this.settleInterruptedTurn()) return;
     const failure = this.fsm.transition({ kind: "turn_completed", turnId });
     if (failure !== null) { this.transportFailure(new Error(failure.message)); return; }
     const usage = this.turnUsage ?? emptyUsage();

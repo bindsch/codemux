@@ -17,9 +17,6 @@ test.each([
   );
 });
 
-test("sessions refuse the headless spend limit before launch", () => {
-  expect(() => assertSessionOptionsSupported({ maxBudgetUsd: "1" })).toThrow(UsageRefusalError);
-  expect(() => assertSessionOptionsSupported({ maxBudgetUsd: "1" })).toThrow(
-    "--max-budget-usd is not supported for sessions"
-  );
+test("a spend limit is not refused here: the session's meter keeps it or refuses it per harness (tests/session-meter.test.ts)", () => {
+  expect(() => assertSessionOptionsSupported({ sandbox: true, final: true })).not.toThrow();
 });

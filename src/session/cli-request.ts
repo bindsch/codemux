@@ -6,7 +6,8 @@
 // calls this phase first.
 import { withProviderNetTargets } from "../provider-net.js";
 import { AGENT_IDS, getAdapter } from "../adapters/index.js";
-import { loginStoreCliOptions } from "../cli-runtime/options.js";
+import { loginStoreCliOptions, parseBudgetUsdOption } from "../cli-runtime/options.js";
+import { sessionWantsMeter } from "./session-meter.js";
 import { assertAbsoluteClaudeConfigDir } from "../claude-family.js";
 import { PROJECT_SETTINGS_AGENTS, validateProjectSettingsRequest } from "../claude-project-settings.js";
 import {
@@ -20,7 +21,7 @@ import {
   resolveEffortForAdapter,
 } from "../cli-runtime.js";
 import { resolveModel } from "../config.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "../mcp.js";
+import { playwrightMcpRidesHermetic } from "../mcp.js";
 import { agentsSupporting } from "../parity/index.js";
 import { resolveSandboxOptionsForAgent } from "../sandbox-policy.js";
 import type { AgentId, CodemuxConfig, RunRequest } from "../types.js";
@@ -48,6 +49,7 @@ export interface SessionCommandOptions {
   permissionTimeout?: string;
   shutdownGrace?: string;
   authorPrefix?: boolean;
+  maxBudgetUsd?: string;
   tools?: string;
   enablePlaywrightMcp?: boolean;
   passEnv?: string;
@@ -95,12 +97,13 @@ export function resolveSessionRequest(
   // derives from this one value, so a record can never name an
   // endpoint the session's spawns did not use). The adapter's own
   // validateRunRequest — the uniform gate every session agent passes
-  // through below — refuses an override an agent cannot carry, zai
-  // and agy, with the run path's message verbatim, so the two paths
+  // through below — refuses an override an agent cannot carry
+  // (cursor), with the run path's message verbatim, so the two paths
   // cannot drift.
   const adapter = getAdapter(agentId);
   const caps = adapter.capabilities();
   const override = adapter.providerOverride();
+  const maxBudgetUsd = asUsage(() => parseBudgetUsdOption(options.maxBudgetUsd));
 
   const requestedAutonomy = parseAutonomyOption(options.auto) ?? "read-only";
   const requestedEffort = parseEffortOption(options.effort);
@@ -117,19 +120,25 @@ export function resolveSessionRequest(
       `--tools is not implemented for '${agentId}' sessions in this release`
     );
   }
+  if (tools === "none" && agentId === "agy" && !options.hermetic) {
+    usageError("agy --tools none requires --hermetic for sessions: the deny rules extend the session's private settings");
+  }
   // Run and session share the supported MCP carriers and sandbox gate.
   const enablePlaywrightMcp = Boolean(options.enablePlaywrightMcp);
   if (enablePlaywrightMcp && !options.sandbox) {
     usageError("--enable-playwright-mcp requires --sandbox");
-  }
-  if (enablePlaywrightMcp && !supportsPlaywrightMcpAgent(agentId)) {
-    usageError(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
   }
   // The session cell decides, not the run-path list (review M2): an agent
   // whose run carries the server but whose session does not is refused
   // instead of starting a session the server never rides.
   if (enablePlaywrightMcp && !agentsSupporting("session.playwright-mcp").includes(agentId)) {
     usageError(`--enable-playwright-mcp is not implemented for '${agentId}' sessions in this release`);
+  }
+  // A deny session carries no MCP server on any agent: the policy denies
+  // every tool, and several deny carriers (a removed tool list, chat mode)
+  // do not reach a server's tools.
+  if (enablePlaywrightMcp && options.permissionPolicy === "deny") {
+    usageError("--permission-policy deny cannot be combined with --enable-playwright-mcp: the policy denies every tool, so a deny session carries no MCP server");
   }
   const passthroughEnv = asUsage(() => parsePassthroughEnvOption(options.passEnv));
   // CLAUDE_CONFIG_DIR reaches only a claude-family session's child
@@ -183,10 +192,15 @@ export function resolveSessionRequest(
   }
   // Run refuses playwright under --hermetic; a hermetic session is no
   // exception (review round 14, edges 6).
-  if (enablePlaywrightMcp && (hermetic || experimentProjectSettings) && agentId !== "cline") {
+  if (enablePlaywrightMcp && ((hermetic && !playwrightMcpRidesHermetic(agentId)) || experimentProjectSettings) && agentId !== "cline") {
     usageError(
       "--enable-playwright-mcp cannot be combined with --hermetic --experiment-project-settings"
     );
+  }
+  // OpenHands resolves MCP servers only from its persistence directory,
+  // and only a hermetic session owns a private one (the run path's rule).
+  if (enablePlaywrightMcp && playwrightMcpRidesHermetic(agentId) && (!hermetic || options.harnessHome !== undefined)) {
+    usageError(`${agentId} --enable-playwright-mcp requires --hermetic: ${agentId} resolves MCP servers only from its own home, and only a hermetic session owns a private one`);
   }
   if (options.final !== undefined && !hermetic && options.harnessHome === undefined) {
     usageError(
@@ -204,17 +218,18 @@ export function resolveSessionRequest(
       `--permission-policy accepts 'default' or 'deny' in this release; '${options.permissionPolicy}' is not supported`
     );
   }
-  if (options.permissionPolicy === "deny" && sessionSupport.approvals === "none" &&
+  // Gemini and Cline ask the caller and still carry native deny rules.
+  if (options.permissionPolicy === "deny" && (sessionSupport.approvals === "none" || sessionSupport.denyRules !== undefined) &&
       agentId !== "aider") {
     if (sessionSupport.denyRules !== "native" && (sessionSupport.denyRules !== "hermetic" || !hermetic)) {
       const requirement = sessionSupport.denyRules === "hermetic"
         ? "requires --hermetic for native deny rules"
         : "is unavailable";
-      usageError(`--permission-policy deny ${requirement} for '${agentId}': ${sessionSupport.approvalsNote}`);
+      usageError(`--permission-policy deny ${requirement} for '${agentId}': ${sessionSupport.approvalsNote ?? sessionSupport.denyNote}`);
     }
     if (agentId === "opencode" && experimentProjectSettings) {
       usageError("--permission-policy deny refuses --experiment-project-settings for opencode: " +
-        "project agent permissions can override the global deny; " + sessionSupport.approvalsNote);
+        "project agent permissions can override the global deny; " + (sessionSupport.approvalsNote ?? sessionSupport.denyNote));
     }
     if (agentId === "openhands" && experimentProjectSettings) {
       usageError("--permission-policy deny refuses --experiment-project-settings for openhands: " +
@@ -233,7 +248,7 @@ export function resolveSessionRequest(
     })
   );
   const sandboxOptions = options.sandbox
-    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, sandboxPolicyOverrides), override?.baseUrl))
+    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, { ...sandboxPolicyOverrides, playwrightMcp: enablePlaywrightMcp }), override?.baseUrl ?? (options.sandboxProviderNet ? adapter.ownEndpoint({ agent: agentId, prompt: "", model: options.model, passthroughEnv, hermetic, cwd: options.cwd }) ?? undefined : undefined), {}))
     : undefined;
   const sandboxTrust = sandboxOptions?.trust ?? "standard";
   // The containment flags the registry records and the resume guard
@@ -308,10 +323,13 @@ export function resolveSessionRequest(
   // allows no tool use, so every Playwright call would be denied
   // `autonomy_escalation` at those levels; only low, where the caller
   // answers each request, can use the server (review live25).
-  if (enablePlaywrightMcp && (agentId === "copilot" || agentId === "cline") && autonomy !== "medium" && autonomy !== "high") {
-    usageError(`--enable-playwright-mcp for ${agentId} sessions requires --auto medium or high; low has no caller approval bridge`);
+  if (enablePlaywrightMcp && (agentId === "copilot" || agentId === "cline" || agentId === "droid") && autonomy !== "medium" && autonomy !== "high") {
+    usageError(`--enable-playwright-mcp for ${agentId} sessions requires --auto medium or high; the server is not attached at low`);
   }
-  if (enablePlaywrightMcp && agentId !== "opencode" && agentId !== "copilot" && agentId !== "cline" && autonomy !== "low") {
+  if (enablePlaywrightMcp && agentId === "cursor" && autonomy !== "high") {
+    usageError("--enable-playwright-mcp for cursor sessions requires --auto high; a headless Cursor turn rejects every MCP tool call that needs an approval");
+  }
+  if (enablePlaywrightMcp && agentId !== "opencode" && agentId !== "copilot" && agentId !== "cline" && agentId !== "droid" && agentId !== "cursor" && autonomy !== "low") {
     usageError(
       "--enable-playwright-mcp requires --auto low for sessions: the session " +
         "ceiling grants no MCP tool at medium or high, and read-only allows no tool use"
@@ -325,7 +343,15 @@ export function resolveSessionRequest(
       `${agentId} cannot enforce '${autonomy}' autonomy without --sandbox`
     );
   }
-  const effort = asUsage(() => resolveEffortForAdapter(agentId, caps, requestedEffort));
+  // Gemini and OpenHands carry the level in a private settings file: a plain
+  // session's turn builds the run's (adapter.prepareRun), and a session with
+  // a home of its own writes it there before every turn (session-effort.ts).
+  const effort = asUsage(() => resolveEffortForAdapter(agentId, caps, requestedEffort, { adapter, model, passthroughEnv, cwd: options.cwd, launch: "session" as const }));
+  // A plain run builds a private directory per launch; a session's turns
+  // share one home, which only the hermetic session owns.
+  if (agentId === "openhands" && tools === "none" && !options.hermetic) {
+    usageError("openhands --tools none requires --hermetic for sessions");
+  }
 
   const workdir = asUsage(() => validateWorkingDirectory(options.cwd)) ?? process.cwd();
   if (options.harnessHome !== undefined) {
@@ -362,7 +388,7 @@ export function resolveSessionRequest(
   // will use, so every per-adapter rule that judges agent, model,
   // autonomy, effort, cwd, or the environment holds for sessions
   // with zero drift from `run` — the provider-override contract
-  // (the model requirement, the cap refusals, zai/agy's refusal)
+  // (the model requirement, the cap refusals, cursor's refusal)
   // and the project-execution guards (kimi, agy, codex, aider,
   // opencode).
   // The argv prompt bound is the one rule the placeholder cannot
@@ -384,9 +410,10 @@ export function resolveSessionRequest(
     agent: agentId,
     ...(agentId === "claude" || agentId === "zai" || agentId === "opencode" || agentId === "aider" || agentId === "copilot" ||
       agentId === "gemini" || agentId === "pi" || agentId === "cursor" ||
-      agentId === "droid" || agentId === "goose" || agentId === "codex" || agentId === "cline" || agentId === "kimi" ? { tools } : {}),
+      agentId === "droid" || agentId === "goose" || agentId === "codex" || agentId === "cline" || agentId === "kimi" || agentId === "qwen" || agentId === "openhands" ? { tools } : {}),
     ...(agentId === "opencode" || agentId === "copilot" || agentId === "gemini" ||
-      agentId === "pi" || agentId === "goose" || agentId === "qwen" || agentId === "codex" || agentId === "cline" || agentId === "kimi" ? { enablePlaywrightMcp } : {}),
+      agentId === "pi" || agentId === "goose" || agentId === "qwen" || agentId === "codex" || agentId === "cline" || agentId === "kimi" ||
+      agentId === "agy" || agentId === "openhands" || agentId === "droid" || agentId === "aider" || agentId === "cursor" ? { enablePlaywrightMcp } : {}),
     prompt: "codemux session",
     model,
     autonomy,
@@ -400,8 +427,13 @@ export function resolveSessionRequest(
     // per-turn prepareRun builds the private home its env prefix names.
     hermetic,
     experimentProjectSettings,
+    ...(maxBudgetUsd === undefined ? {} : { maxBudgetUsd }),
   };
   assertRebindCwd(agentId, options);
+  // A session that gets codemux's provider meter validates as a metered
+  // launch: the meter keeps the spend limit and the caps the harness has
+  // no setting for (session-meter.ts, which opens it or refuses).
+  if (asUsage(() => sessionWantsMeter(adapter, maxBudgetUsd, runLike))) adapter.forMeteredCommand();
   adapter.validateRunRequest(runLike);
 
   // The last two option values the later phases judge (review round
@@ -448,5 +480,6 @@ export function resolveSessionRequest(
     effort,
     workdir,
     runLike,
+    maxBudgetUsd,
   };
 }

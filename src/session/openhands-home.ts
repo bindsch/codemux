@@ -6,9 +6,10 @@
  *
  * The home starts empty, as the run path's does: `~/.openhands` holds
  * the whole agent spec, which is operator customization, so nothing is
- * carried. Headless mode then starts only with LLM env overrides, so a
- * hermetic session requires the provider override (the adapter's own
- * rule). Each turn wraps its command in the run path's env prefix
+ * carried. Headless mode then starts only with an LLM: the provider
+ * override's environment, or the stored `llm` block alone, which every
+ * turn plants in this home as a hermetic run does (openhands-turn.ts).
+ * A session with neither is refused (the adapter's own rule). Each turn wraps its command in the run path's env prefix
  * (openhandsSessionEnvPrefix): HOME, OPENHANDS_PERSISTENCE_DIR, and
  * OPENHANDS_CONVERSATIONS_DIR all point into this home, so the
  * conversation store that `--resume <id>` reads lives here. openhands
@@ -39,6 +40,10 @@ import { join } from "node:path";
 import { PARENT_DIR_NAME } from "../hermetic-home.js";
 import { readProviderOverride } from "../provider-override.js";
 import { UsageRefusalError } from "../validation.js";
+import { loginHome } from "../harness-health.js";
+import { openhandsDirs } from "../harness-state-roots.js";
+import { openhandsHermeticLlm } from "../openhands-plain-settings.js";
+import { plantOpenhandsNoPublicSkills } from "../openhands-skills.js";
 import { OPENHANDS_CONVERSATION_ID_PATTERN } from "./openhands-session.js";
 import { openSessionPrivateHome } from "./private-home.js";
 import type { SessionPrivateHome } from "./private-home-types.js";
@@ -46,7 +51,14 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 /** The refusal a hermetic openhands session without the override reads:
  * the run path's own wording (src/adapters/openhands.ts). */
 export const OPENHANDS_HERMETIC_OVERRIDE_REFUSAL =
-  "openhands --hermetic requires the provider override: a private home carries no settings, and headless mode starts only with LLM env overrides (set CODEMUX_OPENHANDS_PROVIDER_BASE_URL and CODEMUX_OPENHANDS_PROVIDER_API_KEY)";
+  "openhands --hermetic requires the provider override or stored settings: the private home carries the stored llm block, and none is stored (set CODEMUX_OPENHANDS_PROVIDER_BASE_URL and CODEMUX_OPENHANDS_PROVIDER_API_KEY, or configure an LLM in OpenHands)";
+
+/** The stored `llm` block a hermetic session without a provider override carries, read where a hermetic
+ * run reads it (the adapter's hermeticLlm): the operator's persistence directory. Null with an override. */
+export function openhandsSessionStoredLlm(environment: NodeJS.ProcessEnv = process.env): Record<string, unknown> | null {
+  if (readProviderOverride("openhands", environment) !== null) return null;
+  return openhandsHermeticLlm(openhandsDirs(environment, loginHome(environment)).persistence);
+}
 
 /** The tools a denied session keeps: the two that act on nothing. */
 const OPENHANDS_DENY_MATCHER = "/(?!(?:finish|think)$).*/";
@@ -132,7 +144,7 @@ export interface OpenhandsSessionHomeInput {
  * removed before the error propagates.
  */
 export function openOpenhandsSessionHome(input: OpenhandsSessionHomeInput): SessionPrivateHome {
-  if (readProviderOverride("openhands", process.env) === null) {
+  if (readProviderOverride("openhands", process.env) === null && openhandsSessionStoredLlm() === null) {
     throw new UsageRefusalError(OPENHANDS_HERMETIC_OVERRIDE_REFUSAL);
   }
   const home = openSessionPrivateHome({
@@ -144,9 +156,13 @@ export function openOpenhandsSessionHome(input: OpenhandsSessionHomeInput): Sess
     populate: (dir) => {
       linkAccountKeychain(dir); // the session child's HOME is this home
       ensureBrandDir(dir);
+      plantOpenhandsNoPublicSkills(dir);
       applyOpenhandsSessionPolicy(dir, input.permissionPolicy);
     },
   });
+  // A home made before the planted cache existed gets it on resume; one
+  // that already downloaded the public skills is refused there.
+  if (input.resume) plantOpenhandsNoPublicSkills(home.dir);
   // A resume reopens the recorded home (populate never runs there), so
   // the policy is applied to it directly.
   if (input.resume) applyOpenhandsSessionPolicy(home.dir, input.permissionPolicy);

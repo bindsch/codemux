@@ -1,0 +1,11 @@
+{"sessionId":"154b90c3-2514-49bc-8a00-1cbae48adb76","projectHash":"a0cf5b22a17c1a9941de3b7994d78982ee6808b8d0add05f51037cc68fe5b811","startTime":"2026-12-24T17:42:38.928Z","lastUpdated":"2026-12-24T17:42:38.928Z","kind":"main"}
+{"$set":{"messages":[{"id":"d04923d38bb0f6017037e74183378ef4","timestamp":"2026-12-24T17:42:38.929Z","type":"user","content":[{"text":"<session_context>scrubbed</session_context>"}]}],"lastUpdated":"2026-12-24T17:42:38.929Z"}}
+{"id":"bc74b4a1-b0bd-413d-9bdd-148bb906ed24","timestamp":"2026-12-24T17:42:38.949Z","type":"user","content":[{"text":"Read the file note.txt, then reply with the word ok."}]}
+{"$set":{"lastUpdated":"2026-12-24T17:42:38.949Z"}}
+{"id":"387f1d42-45e1-4944-a768-a8db34c61344","timestamp":"2026-12-24T17:42:39.080Z","type":"gemini","content":"","thoughts":[],"tokens":{"input":1200,"output":2,"cached":0,"thoughts":0,"tool":0,"total":1202},"model":"gemini-3.5-flash"}
+{"$set":{"lastUpdated":"2026-12-24T17:42:39.081Z"}}
+{"id":"387f1d42-45e1-4944-a768-a8db34c61344","timestamp":"2026-12-24T17:42:39.080Z","type":"gemini","content":"","thoughts":[],"tokens":{"input":1200,"output":2,"cached":0,"thoughts":0,"tool":0,"total":1202},"model":"gemini-3.5-flash","toolCalls":[{"id":"read_file__read_file_1798134158984_0","name":"read_file","args":{"file_path":"/work/note.txt"},"result":[{"functionResponse":{"id":"read_file__read_file_1798134158984_0","name":"read_file","response":{"output":"note\n"}}}],"status":"success","timestamp":"2026-12-24T17:42:39.099Z","resultDisplay":"","description":"note.txt","displayName":"ReadFile","renderOutputAsMarkdown":true}]}
+{"id":"be645565-bdd1-432e-9212-14091f31fcd3","timestamp":"2026-12-24T17:42:39.101Z","type":"user","content":[{"functionResponse":{"id":"read_file__read_file_1798134158984_0","name":"read_file","response":{"output":"note\n"}}}]}
+{"$set":{"lastUpdated":"2026-12-24T17:42:39.101Z"}}
+{"id":"34d5e98c-6d8f-476a-8b4f-04fffdaaa25b","timestamp":"2026-12-24T17:42:45.123Z","type":"gemini","content":"OK","thoughts":[],"tokens":{"input":1200,"output":2,"cached":0,"thoughts":0,"tool":0,"total":1202},"model":"gemini-3.5-flash"}
+{"$set":{"lastUpdated":"2026-12-24T17:42:45.123Z"}}

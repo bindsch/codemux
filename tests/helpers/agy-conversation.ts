@@ -20,8 +20,13 @@ export interface SyntheticCall { id: string; name: string; arguments: unknown; s
 
 /** One model request: its tool declarations, then each call followed by
  * its result message when it has one. */
-export function agyModelRequestBytes(tools: readonly SyntheticTool[], calls: readonly SyntheticCall[]): Buffer {
+export function agyModelRequestBytes(tools: readonly SyntheticTool[], calls: readonly SyntheticCall[], responseModel: string | null = "gemini-4-hydrogen",
+  usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }): Buffer {
   const parts: Buffer[] = [bytesField(1, "system prompt")];
+  // ModelUsageStats: the model enum (1) is on every row; the counts only on an answered one.
+  if (usage) parts.push(bytesField(4, Buffer.concat([intField(1, 1527),
+    ...([[2, usage.input], [3, usage.output], [4, usage.cacheWrite], [5, usage.cacheRead]] as const)
+      .flatMap(([number, value]) => value === undefined ? [] : [intField(number, value)])])));
   parts.push(bytesField(2, Buffer.concat([intField(2, 1), bytesField(3, "<USER_REQUEST>")])));
   for (const call of calls) {
     const toolCall = Buffer.concat([bytesField(1, call.id), bytesField(2, call.name),
@@ -36,7 +41,7 @@ export function agyModelRequestBytes(tools: readonly SyntheticTool[], calls: rea
     parts.push(bytesField(8, Buffer.concat([bytesField(1, tool.name), bytesField(2, tool.description ?? ""),
       bytesField(3, typeof tool.schema === "string" ? tool.schema : JSON.stringify(tool.schema))])));
   }
-  parts.push(bytesField(19, "gemini-4-hydrogen"));
+  if (responseModel !== null) parts.push(bytesField(19, responseModel));
   return bytesField(1, Buffer.concat(parts));
 }
 

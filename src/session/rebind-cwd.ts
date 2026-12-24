@@ -3,12 +3,15 @@
 // (src/session/registry/resume.ts). The caller moved the workspace and
 // names the new tree on this command.
 //
-// Codemux never rewrites a harness's native session store to make a
-// move work. A harness whose own resume opens a session from any
-// directory is supported as it is. A harness whose resume is bound to
-// the creation directory is refused here, before anything starts, with
-// the stable token `session_path_bound` and the reason from the parity
-// declaration (src/parity/reasons-rebind.ts).
+// Codemux never changes the content of an existing file of a harness's
+// native session store to make a move work. The one file it renames is an
+// older copy of the same session in the directory a session moves back to
+// (Pi, Qwen), which stays beside the new copy. A harness whose own resume opens a session
+// from any directory is supported as it is. One whose resume is bound to
+// the creation directory moves as a copy (src/session/turn-driver-move.ts)
+// where a copy can be made, and is otherwise refused here, before anything
+// starts, with the stable token `session_path_bound` and the reason from
+// the parity declaration (src/parity/reasons-rebind.ts).
 import { PARITY } from "../parity/index.js";
 import type { AgentId } from "../types.js";
 import { usageError } from "./cli-usage.js";

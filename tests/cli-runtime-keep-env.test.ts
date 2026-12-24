@@ -258,17 +258,22 @@ describe("CLI runtime keep-env exemptions", () => {
         2_000
       )).rejects.toThrow("has no --keep-env");
 
-      // Same PATH as the first launch, a working directory the wrapper
-      // answers differently for: the directory keys the probe too.
-      await expect(runSandboxedWithStdin(
-        [process.execPath, "-e", "process.exit(0)"],
+      // Same PATH as the first launch, from a working directory the
+      // wrapper would answer differently in. The probe runs outside the
+      // sandbox, so it does not run in the launch's directory
+      // (output-probe.ts PROBE_CWD; review a27, security 1): the directory
+      // cannot change the answer, and the exemption renders.
+      const elsewhere = await runSandboxedWithStdin(
+        [process.execPath, "-e", "process.stdout.write('ok')"],
         null,
         workdirOff,
         { PATH: pathOn },
         "read-only",
         options,
         2_000
-      )).rejects.toThrow("has no --keep-env");
+      );
+      expect(elsewhere.exitCode).toBe(0);
+      expect(readFileSync(argvFile, "utf8").split("\n")).toContain("--keep-env");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

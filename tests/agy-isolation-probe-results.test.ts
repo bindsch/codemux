@@ -66,6 +66,6 @@ test("successful agy probes normalize usage exactly like ordinary responses", ()
   const probe = adapter.processRunResult({ ...base, stdout }, request, { agyProbe: { mode: "login", diagnostic: true } });
   expect(probe.success).toBe(true);
   expect(probe.usage).toEqual(plain.usage);
-  expect(probe.usage).toMatchObject({ input_tokens: 5, output_tokens: 3, cached_input_tokens: 2, total_tokens: 10 });
+  expect(probe.usage).toMatchObject({ input_tokens: 7, output_tokens: 3, cached_input_tokens: 2, total_tokens: 12 });
   expect(probe.stdout).toBe(stdout);
 });

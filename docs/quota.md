@@ -71,6 +71,7 @@ Decision table, per launch:
 | Status `not-applicable` | Print one stderr line — the agent's usage is not measured; it spends from its configured provider — and proceed |
 | Status `error` or `unavailable` | Warn on stderr with the provider's message, proceed: an unreadable provider is not an exhausted one |
 | Status `ok`, but no window that bounds model calls reports a remaining percent | Warn on stderr, proceed |
+| Status `ok`, a bounding window reports a used percent and no remaining percent, and 100 minus the used percent is below the ceiling | Warn on stderr, naming the window kind and its used percent, proceed: the ceiling refuses only on a reported remaining percent |
 | Status `ok`, the result reports credits with zero or fewer remaining | Warn on stderr (`credits exhausted (0 credits left); proceeding`), whatever the windows say |
 | Status `ok`, the `primary` window below the ceiling, or a `secondary`/`tertiary` window whose span is one week below the ceiling | Refuse, naming the window kind, percent left, reset time, and ceiling |
 | Status `ok`, another bounding window below the ceiling (a third-party model pool, a model-tier pool, a window that names weekly but is not a week long) | Warn on stderr, naming it and `(not the primary window)`, proceed |

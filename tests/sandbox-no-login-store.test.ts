@@ -58,7 +58,7 @@ exit 0
   const policy: SandboxOptions = { agentId: "claude", noLoginStore: true, blockPaths: [profile] };
   const supported = !["0.6.7", "0.6.8-rc1"].includes(version);
   expect(scodeSupportsNoLoginStore(version)).toBe(supported);
-  const session = await resolveSessionSandboxSpawn(command, env, { sandboxed: true, autonomy: "low", sandboxOptions: policy }, cwd);
+  const session = await resolveSessionSandboxSpawn(command, env, { agentId: "claude", sandboxed: true, autonomy: "low", sandboxOptions: policy }, cwd);
   expect(session.scodeCmd.includes("--no-login-store")).toBe(supported);
   expect(values(session.scodeCmd, "--allow")).toEqual([]);
   expect(values(session.scodeCmd, "--allow-staged")).toEqual([]);
@@ -147,7 +147,7 @@ test.each([["0.2.0", false], ["0.3.4", false], ["0.4.0", true], ["0.6.8", true]]
     writeFileSync(join(bin, "scode"), `#!/bin/sh\nif [ "$1" = --version ]; then echo 'scode ${version}'; exit 0; fi\nexit 0\n`, { mode: 0o700 });
     const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` };
     expect(scodeSupportsNoCredentialSync(version)).toBe(supported);
-    const session = await resolveSessionSandboxSpawn(command, env, { sandboxed: true, autonomy: "low", sandboxOptions: { agentId: "codex" } }, cwd);
+    const session = await resolveSessionSandboxSpawn(command, env, { agentId: "codex", sandboxed: true, autonomy: "low", sandboxOptions: { agentId: "codex" } }, cwd);
     expect(session.scodeCmd.includes("--no-credential-sync")).toBe(supported);
     expect(buildScodeCommand(command, cwd, "low", { agentId: "codex" }, "scode", env, false, false, false, undefined, supported)
       .includes("--no-credential-sync")).toBe(supported);

@@ -1,3 +1,5 @@
+import { hermeticShadowPaths, shadowHermeticInstructions } from "../src/hermetic-shadow.js";
+import type { SandboxOptions } from "../src/sandbox.js";
 import { summarizeAgyStream } from "../src/agy-stream.js";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -73,15 +75,21 @@ test("the hermetic probe and control ledger preserve their actual isolation mode
   ]);
 });
 
-test.each(["GEMINI.md", "AGENTS.md", ".agents"])("hermetic agy names forbidden %s, including ancestors and symlinks", (name) => {
+// A hermetic agy run always has scode, so its rule files are hidden from
+// the run instead of refused (src/hermetic-shadow.ts, live 2026-12-09).
+test.each(["GEMINI.md", "AGENTS.md", ".agents"])("hermetic agy hides %s, including ancestors and symlinks", (name) => {
   const { adapter, request, cwd, home } = setup();
-  expect(() => adapter.validateRunRequest({ ...request, hermetic: true, cwd: undefined })).toThrow("explicit --cwd");
+  expect(() => adapter.validateRunRequest({ ...request, hermetic: true, cwd: undefined })).not.toThrow();
   const path = join(cwd, name);
   if (name === ".agents") mkdirSync(path); else symlinkSync(join(home, "absent"), path);
-  expect(() => adapter.validateRunRequest({ ...request, hermetic: true })).toThrow(path);
+  expect(() => adapter.validateRunRequest({ ...request, hermetic: true })).not.toThrow();
+  expect(hermeticShadowPaths("agy", cwd)).toContain(path);
   const nested = join(cwd, "nested");
   mkdirSync(nested);
-  expect(() => adapter.validateRunRequest({ ...request, cwd: nested, hermetic: true })).toThrow(path);
+  expect(hermeticShadowPaths("agy", nested)).toContain(path);
+  const sandbox: SandboxOptions = {};
+  shadowHermeticInstructions({ ...request, cwd: nested, hermetic: true }, sandbox);
+  expect(sandbox.blockPaths).toContain(path);
 });
 
 test("hermetic canary isolates planted operator state without writing the real operator home", () => {

@@ -1,13 +1,27 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { aiderGitRoot } from "./aider-git-root.js";
+import { gitCertainRoot } from "./git-certain-root.js";
 import { statEntryPresent } from "./file-io.js";
+import { gitRoot } from "./kimi-project-safety.js";
 import { UsageRefusalError } from "./validation.js";
 
+// `.aider.conf.yml` and `.env` are on the list too (review 25): aider
+// loads both from the Git root and the working directory whatever
+// `--config` and `--env-file` name, and either can set the API base the
+// operator's key is sent to; the first can also name a command aider runs
+// (`lint-cmd`, `test-cmd`). A hermetic run in such a directory starts
+// through the isolated entry point, which reads none of the four.
 const AIDER_EXECUTABLE_CONFIG_FILES = [
   ".aider.model.settings.yml",
   ".aider.model.metadata.json",
+  ".aider.conf.yml",
+  ".env",
 ] as const;
+
+const AIDER_REFUSAL_REASON = "refuses repository executable configuration (a plain aider launch loads the file, " +
+  "which can name the endpoint the provider key is sent to or a command aider runs; --hermetic runs without it)";
 
 const COPILOT_EXECUTABLE_CONFIG_FILES = [
   ".mcp.json",
@@ -58,8 +72,14 @@ const OPENHANDS_EXECUTABLE_CONFIG_DIRECTORIES = [
   join(".openhands", "skills"),
 ] as const;
 
+// Every file Kimi Code reads settings or MCP servers from in a project
+// (kimi-project-settings.ts lists the channels): `<cwd>/.kimi-code/mcp.json`,
+// `<root>/.mcp.json`, and the workspace table `<root>/.kimi-code/local.toml`.
+// Each is refused at every level from the working directory to the root.
 const KIMI_EXECUTABLE_CONFIG_FILES = [
+  ".mcp.json",
   join(".kimi-code", "config.toml"),
+  join(".kimi-code", "local.toml"),
   join(".kimi-code", "mcp.json"),
 ] as const;
 
@@ -188,7 +208,10 @@ function assertNoProjectExecutionConfig(
   reason = "refuses repository executable configuration",
   inspectHome = false,
   userHomeDirectory = homedir(),
-  skipStartDirectory = false
+  skipStartDirectory = false,
+  // Where the harness stops its own search for the project root. A walk
+  // that stops sooner than the harness leaves the real root unchecked.
+  isProjectRoot: (directory: string) => boolean = (directory) => existsSync(join(directory, ".git"))
 ): void {
   // Both ends of the walk are compared as real paths: the working directory
   // arrives canonicalized, and a HOME under a symlinked temp root (macOS
@@ -211,7 +234,7 @@ function assertNoProjectExecutionConfig(
     // walk inspects $HOME in those two cases and stops there otherwise.
     if (
       directory === userHome &&
-      !(inspectHome && (directory === cwd || existsSync(join(directory, ".git"))))
+      !(inspectHome && (directory === cwd || isProjectRoot(directory)))
     ) {
       return;
     }
@@ -247,7 +270,7 @@ function assertNoProjectExecutionConfig(
     }
     skip = false;
 
-    if (directory === userHome || existsSync(join(directory, ".git"))) return;
+    if (directory === userHome || isProjectRoot(directory)) return;
     const parent = dirname(directory);
     if (parent === directory) return;
     directory = parent;
@@ -268,7 +291,13 @@ export function assertNoAiderProjectExecutionConfig(cwd: string): void {
     cwd,
     "Aider",
     AIDER_EXECUTABLE_CONFIG_FILES,
-    []
+    [],
+    AIDER_REFUSAL_REASON,
+    false,
+    homedir(),
+    false,
+    // Aider passes a `.git` entry that is no repository (aider-git-root.ts).
+    (directory) => aiderGitRoot(directory) === "root"
   );
 }
 
@@ -288,7 +317,9 @@ export function assertNoOpenCodeProjectExecutionConfig(
     "refuses repository executable configuration",
     false,
     homedir(),
-    skipStartDirectory
+    skipStartDirectory,
+    // OpenCode asks git for its worktree, and git passes a `.git` entry that is no repository (git-certain-root.ts).
+    gitCertainRoot
   );
 }
 
@@ -306,7 +337,14 @@ export function assertNoKimiProjectExecutionConfig(cwd: string): void {
     cwd,
     "Kimi Code",
     KIMI_EXECUTABLE_CONFIG_FILES,
-    KIMI_EXECUTABLE_CONFIG_DIRECTORIES
+    KIMI_EXECUTABLE_CONFIG_DIRECTORIES,
+    undefined,
+    false,
+    homedir(),
+    false,
+    // Kimi's root is a `.git` directory or a `gitdir:` pointer file. Any
+    // other `.git` entry (an empty file) does not stop its search.
+    gitRoot
   );
 }
 
@@ -319,12 +357,30 @@ export function assertNoCursorProjectExecutionConfig(cwd: string): void {
   );
 }
 
+/** The `--experiment-project-settings` form: the project's permission
+ * file (`.cursor/cli.json`) is the mode's subject and passes; hooks,
+ * servers, agents and plugins are refused as on every other launch. */
+export function assertNoCursorProjectHooksOrServers(cwd: string): void {
+  assertNoProjectExecutionConfig(
+    cwd,
+    "Cursor Agent",
+    CURSOR_EXECUTABLE_CONFIG_FILES.filter((file) => file !== join(".cursor", "cli.json")),
+    CURSOR_EXECUTABLE_CONFIG_DIRECTORIES
+  );
+}
+
 export function assertNoClineProjectExecutionConfig(cwd: string): void {
   assertNoProjectExecutionConfig(
     cwd,
     "Cline",
     CLINE_EXECUTABLE_CONFIG_FILES,
-    CLINE_EXECUTABLE_CONFIG_DIRECTORIES
+    CLINE_EXECUTABLE_CONFIG_DIRECTORIES,
+    undefined,
+    false,
+    homedir(),
+    false,
+    // Cline asks git for its workspace root, and git passes a `.git` entry that is no repository (git-certain-root.ts).
+    gitCertainRoot
   );
 }
 

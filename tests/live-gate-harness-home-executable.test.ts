@@ -18,23 +18,40 @@ test("live K denial: reopen the executable inside the blocked store, never the s
   applyHarnessHomeSandboxBlocks(options, privateHome, blocks);
   // The live command wraps the native binary in env to relocate HOME/XDG.
   const command = ["/usr/bin/env", `HOME=${privateHome}`, binary, "run"];
-  const argv = buildScodeCommand(command, process.cwd(), "read-only", options);
+  // The grant is read-only (scode 0.6.7 or newer).
+  const argv = buildScodeCommand(command, process.cwd(), "read-only", options, "scode", process.env, true);
   const values = (flag: string) => argv.flatMap((arg, i) => arg === flag ? [argv[i + 1]] : []);
   expect(values("--block")).toContain(join(operator, ".opencode"));
-  expect(values("--allow")).toEqual([privateHome, binary]);
-  expect(values("--allow")).not.toContain(join(operator, ".opencode/bin"));
-  expect(() => buildScodeCommand(command, process.cwd(), "read-only", { ...options, strict: true }))
-    .toThrow("writable executable grant");
+  expect(values("--allow")).toEqual([privateHome]);
+  expect(values("--allow-ro")).toContain(binary);
+  expect(values("--allow-ro")).not.toContain(join(operator, ".opencode/bin"));
   expect(() => buildScodeCommand(command, process.cwd(), "read-only", {
     ...options, callerBlockPaths: [join(operator, ".opencode")],
-  })).toThrow("--sandbox-block");
+  }, "scode", process.env, true)).toThrow("--sandbox-block");
   // Session turns report this refusal as exit 64, like the strict-grant refusal.
   let refusal: unknown;
   try {
-    buildScodeCommand(command, process.cwd(), "read-only", { ...options, callerBlockPaths: [join(operator, ".opencode")] });
+    buildScodeCommand(command, process.cwd(), "read-only", { ...options, callerBlockPaths: [join(operator, ".opencode")] }, "scode", process.env, true);
   } catch (error) {
     refusal = error;
   }
+  expect(strictLaunchFailureExitCode(refusal)).toBe(64);
+});
+
+// Review 20: a scode without read-only grants (below 0.6.7) got the binary
+// inside a blocked operator store as a writable grant, so a run could
+// replace the harness the operator starts next outside the sandbox.
+test.each([false, true])("a scode without read-only grants refuses an executable inside a blocked store (strict: %p)", (strict) => {
+  const operator = join(process.cwd(), "scratch/fix/operator");
+  const binary = join(operator, ".opencode/bin/opencode");
+  const privateHome = join(process.cwd(), "scratch/fix/caller");
+  const options: SandboxOptions = strict ? { strict: true } : {};
+  applyHarnessHomeSandboxBlocks(options, privateHome, harnessHomeBlockedPaths({ HOME: operator }, operator));
+  let refusal: unknown;
+  try { buildScodeCommand(["/usr/bin/env", `HOME=${privateHome}`, binary, "run"], process.cwd(), "read-only", options); }
+  catch (error) { refusal = error; }
+  expect(String(refusal)).toContain("needs scode 0.6.7 or newer to grant it read-only");
+  expect(String(refusal)).toContain(binary);
   expect(strictLaunchFailureExitCode(refusal)).toBe(64);
 });
 
@@ -44,13 +61,13 @@ test.each([...AGENT_IDS])("%s harness-home grants only resolved command files un
   const privateHome = join(process.cwd(), "scratch/fix/caller");
   const options: SandboxOptions = { agentId };
   applyHarnessHomeSandboxBlocks(options, privateHome, [store]);
-  const argv = buildScodeCommand(["/usr/bin/env", `HOME=${privateHome}`, binary], undefined, "read-only", options);
+  const argv = buildScodeCommand(["/usr/bin/env", `HOME=${privateHome}`, binary], undefined, "read-only", options, "scode", process.env, true, false, false, "darwin");
   expect(argv.slice(argv.indexOf("--allow"))).toEqual([
     "--allow", privateHome,
-    "--allow", binary, "--", "/usr/bin/env", `HOME=${privateHome}`, binary,
+    "--allow-ro", binary, "--", "/usr/bin/env", `HOME=${privateHome}`, binary,
   ]);
   const outside = buildScodeCommand(["/usr/bin/synthetic"], undefined, "read-only", options);
-  expect(outside.filter((arg) => arg === "--allow")).toHaveLength(1);
+  expect(outside.filter((arg) => arg === "--allow" || arg === "--allow-ro")).toHaveLength(1);
 });
 
 test("a Claude harness-home grants native lock paths only with the login-store opt-in", () => {

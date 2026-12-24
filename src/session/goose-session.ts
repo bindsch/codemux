@@ -55,20 +55,22 @@ export const GOOSE_SESSION_ID_PATTERN = sessionIdPattern(/^\d{8}_\d+$/);
 /**
  * Capability flags for goose sessions (§3.4): live input yes (one caller
  * input, one goose process), resume yes through goose's own session
- * ledger. Everything else honestly no — there is no steering or
- * interrupt channel into a one-shot process, no permission round-trip
- * (the GOOSE_MODE boundary is set at spawn), no deltas (the JSON object
+ * ledger, and interrupt by stopping the turn's process (turn-driver.ts
+ * stopTurnChild). Everything else honestly no — there is no steering
+ * channel into a one-shot process, no deltas (the JSON object
  * is the turn's one complete message), no file-change frames, and usage
  * arrives only on the turn's final object, so it rides the per-turn
- * completion (the agy/claude contract), not a stream.
+ * completion (the agy/claude contract), not a stream. Permissions yes:
+ * a turn at `--auto low` runs over `goose acp`, where the approve mode
+ * asks the caller (goose-acp.ts); `goose run` has nobody to ask.
  */
 export function gooseSessionCapabilities(): SessionCapabilities {
   return {
     live_input: true,
     user_during_turn: false,
     steer: false,
-    interrupt: false,
-    permissions: false,
+    interrupt: true,
+    permissions: true,
     deltas: false,
     file_changes: false,
     usage_stream: false,
@@ -151,6 +153,10 @@ export interface GooseSessionCommand {
    * that carries the flag to this builder rides
    * scratch/fix/w4-shared.patch. */
   playwrightMcp?: boolean;
+  /** The session's level, for the Playwright extension: below `medium`
+   * its command is codemux's tool filter (playwright-code-filter.ts).
+   * Unstated counts as below. */
+  autonomy?: AutonomyLevel;
 }
 
 /**
@@ -176,13 +182,25 @@ export function buildGooseSessionCommand(command: GooseSessionCommand): string[]
     // that reaches here is sandboxed (the mcp.ts rule).
     argv.push(
       ...buildGoosePlaywrightExtension(true, {
-        enabled: true,
+        enabled: true, autonomy: command.autonomy,
         pathEnv: process.env.PATH ?? "",
       }).args
     );
   }
   argv.push("-t", command.prompt);
   return argv;
+}
+
+/** The per-turn command of an asking turn (acp-ask-mode.ts): the ACP
+ * server, under the private home's assignments when the session has one.
+ * The prompt and the session id travel inside the ACP connection. */
+export function buildGooseAcpCommand(hermeticEnvAssignments?: readonly string[]): string[] {
+  return [...(hermeticEnvAssignments === undefined ? [] : ["env", ...hermeticEnvAssignments]), "goose", "acp"];
+}
+
+/** Whether a turn's command is the ACP server. */
+export function gooseCommandAsks(argv: readonly string[]): boolean {
+  return argv.at(-2) === "goose" && argv.at(-1) === "acp";
 }
 
 /** What one turn's whole stdout resolves to: the run path's parser (the
@@ -241,4 +259,44 @@ export function parseGooseSessionTurn(
       sessionId !== context.knownSessionId,
     noWire: false,
   };
+}
+
+/** The two commands of a `--rebind-cwd` move (turn-driver-move.ts), under
+ * the same private-home assignments as a turn. Goose 1.50.1: `session
+ * export --format json` prints the session with its conversation
+ * (commands/session.rs handle_session_export), and `session import
+ * <file>` creates a new session in the document's `working_dir`
+ * (session_manager.rs import_session: create_session(import.working_dir,
+ * ...), then replace_conversation). The import opens its argument as a
+ * file; /dev/stdin fails there when stdin is a socket (ENXIO). */
+function gooseSessionManage(hermeticEnvAssignments: readonly string[] | undefined, words: readonly string[]): string[] {
+  return [...(hermeticEnvAssignments === undefined ? [] : ["env", ...hermeticEnvAssignments]), "goose", "session", ...words];
+}
+export function buildGooseExportCommand(sessionId: string, hermeticEnvAssignments?: readonly string[]): string[] {
+  return gooseSessionManage(hermeticEnvAssignments, ["export", "--session-id", sessionId, "--format", "json"]);
+}
+export function buildGooseImportCommand(path: string, hermeticEnvAssignments?: readonly string[]): string[] {
+  return gooseSessionManage(hermeticEnvAssignments, ["import", path]);
+}
+
+/** The exported session with `cwd` as its working directory: the one
+ * field codemux changes, in its own copy of the document. */
+export function retargetGooseExport(exported: string, cwd: string): string {
+  const start = exported.search(/^\{/m);
+  let document: unknown = null;
+  try { document = JSON.parse(start < 0 ? exported : exported.slice(start)); } catch { /* judged below */ }
+  if (typeof document !== "object" || document === null || Array.isArray(document) ||
+      typeof (document as Record<string, unknown>).working_dir !== "string") {
+    throw new Error("the goose session export is not a session document with a working_dir");
+  }
+  return JSON.stringify({ ...document, working_dir: cwd });
+}
+
+/** The id `goose session import` prints: "Session imported:" and then
+ * "<id> - <name>" (commands/session.rs handle_session_import). */
+export function gooseImportedSessionId(stdout: string): string | null {
+  const lines = stdout.replace(/\x1b\[[0-9;]*m/g, "").split("\n").map((line) => line.trim());
+  const at = lines.indexOf("Session imported:");
+  const id = at < 0 ? undefined : /^(\S+) - /.exec(lines[at + 1] ?? "")?.[1];
+  return id !== undefined && GOOSE_SESSION_ID_PATTERN.test(id) ? id : null;
 }

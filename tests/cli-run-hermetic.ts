@@ -8,9 +8,10 @@ import {
 import { createAnswerFakeBinaryEnv as createFakeBinaryEnv } from "./helpers/native-answer-cli.js";
 
 describe("CLI - Hermetic runs", () => {
-  test("run --hermetic is refused for a harness without a verified mechanism", async () => {
-    // cursor keeps the declared run.hermetic limitation and openhands the
-    // run.tools-none one (cline gained both in the 2.0.0 parity pass).
+  test("run --hermetic on cursor without the sandbox needs a directory; openhands refuses plain --tools none", async () => {
+    // Every harness has a hermetic mode. Cursor's needs the sandbox or a
+    // clean --cwd (src/cursor-hermetic-rules.ts); openhands keeps the
+    // run.tools-none.plain rule.
     const fake = createFakeBinaryEnv({ "cursor-agent": "exit 0", openhands: "exit 0" });
     try {
       const { stderr, exitCode } = await runCli(
@@ -18,13 +19,13 @@ describe("CLI - Hermetic runs", () => {
         fake.env
       );
       expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("no verified hermetic mode");
+      expect(stderr).toContain("cursor --hermetic requires the sandbox (-s), or an explicit --cwd owned by this run");
       const tools = await runCli(
         ["run", "-a", "openhands", "--no-sandbox", "--auto", "high", "--tools", "none", "-p", "test"],
         fake.env
       );
       expect(tools.exitCode).not.toBe(0);
-      expect(tools.stderr).toContain("cannot remove its built-in tools");
+      expect(tools.stderr).toContain("openhands --tools none and --effort need stored settings or a provider override");
     } finally {
       fake.cleanup();
     }
@@ -224,21 +225,25 @@ describe("CLI - Hermetic runs", () => {
     }
   });
 
-  test("check --hermetic --tools none refuses opencode before probing", async () => {
-    // opencode scopes --tools none to hermetic runs, so the control cannot
+  test("check --hermetic --tools none refuses openhands before probing", async () => {
+    // openhands scopes --tools none to hermetic runs, so the control cannot
     // carry the same selection without --hermetic; the check refuses the
     // combination up front instead of running an armed control (h7 review).
-    const fake = createFakeBinaryEnv({ opencode: canaryAwareOpencode });
+    // OpenCode was the harness with this rule until its plain runs gained
+    // an agent of their own that denies every tool.
+    const fake = createFakeBinaryEnv({ openhands: canaryAwareOpencode });
     try {
       const { stdout, stderr, exitCode } = await runCli(
-        ["check", "-a", "opencode", "--no-sandbox", "--auto", "high", "--hermetic", "--tools", "none"],
+        ["check", "-a", "openhands", "--no-sandbox", "--auto", "high", "--hermetic", "--tools", "none"],
         fake.env
       );
       expect(exitCode).toBe(64);
       expect(stdout).toBe("");
-      expect(stderr).toContain("check --hermetic --tools none cannot run for opencode");
-      expect(stderr).toContain("plain --tools none run, which opencode refuses");
-      expect(stderr).not.toContain("Checking opencode hermetically");
+      // Plain runs carry --tools none since the private persistence directory
+      // (tests/openhands-plain-settings.test.ts), so the check now stops at the
+      // hermetic launch's own requirement.
+      expect(stderr).toContain("openhands --hermetic requires the provider override");
+      expect(stderr).not.toContain("Checking openhands hermetically");
     } finally {
       fake.cleanup();
     }
@@ -258,9 +263,9 @@ describe("CLI - Hermetic runs", () => {
     }
   });
 
-  test("check --hermetic refuses an unsupported harness before probing", async () => {
-    // cursor: no verified hermetic mode (cline and droid gained one in the
-    // 2.0.0 parity pass).
+  test("check --hermetic on cursor without the sandbox refuses the planted directory before any harness starts", async () => {
+    // The sandbox hides the planted rule file from the hermetic probe
+    // (src/hermetic-shadow.ts); without it the probe refuses the directory.
     const fake = createFakeBinaryEnv({ "cursor-agent": "printf 'OK\\n'" });
     try {
       const { stderr, exitCode } = await runCli(
@@ -268,8 +273,7 @@ describe("CLI - Hermetic runs", () => {
         fake.env
       );
       expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("cursor does not support a hermetic instruction check");
-      expect(stderr).not.toContain("Checking");
+      expect(stderr).toContain("cursor --hermetic without the sandbox refuses project customization");
     } finally {
       fake.cleanup();
     }

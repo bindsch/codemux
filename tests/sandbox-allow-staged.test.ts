@@ -54,7 +54,7 @@ for (const version of ["0.6.7", "0.6.8"] as const) {
     for (const strict of [false, true]) {
       const policy = { ...options, strict };
       const session = await resolveSessionSandboxSpawn(command, f.env, {
-        sandboxed: true, autonomy: "low", sandboxOptions: policy,
+        agentId: "claude", sandboxed: true, autonomy: "low", sandboxOptions: policy,
       }, cwd);
       expect(values(session.scodeCmd, "--allow-staged")).toEqual(expected);
       for (const path of expected) expect(values(session.scodeCmd, "--allow")).not.toContain(path);

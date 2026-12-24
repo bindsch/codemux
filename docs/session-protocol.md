@@ -39,7 +39,7 @@ operation can return `unsupported` before its fields are inspected.
 | `type` | Required fields | Optional fields | Meaning |
 |---|---|---|---|
 | `user` | `text: string` | `author: string` | Open a turn, or follow `user_during_turn` while busy |
-| `steer` | `text: string` | `author: string` | Adjust an active turn; supported only by Codex |
+| `steer` | `text: string` | `author: string` | Adjust an active turn: inside the turn on Codex, by interrupt and a next turn elsewhere ([sessions](sessions.md#steer)) |
 | `interrupt` | none | `reason: string` | Interrupt the active turn; supported idle interrupt is an acknowledged no-op |
 | `permission_decision` | `request_id: string`, `decision: "allow" \| "deny"` | `updated_input: object`, `message: string` (deny only) | Resolve one pending request within the launch ceiling |
 | `permission_response` | Same as `permission_decision` | Same as `permission_decision` | Alias with the same validation and autonomy ceiling |
@@ -60,7 +60,10 @@ Cline ACP frames have a 1 MiB limit; Copilot RPC bodies have a 16 MiB limit.
 Pi RPC prompts must fit the 17 MiB harness write limit after JSON escaping.
 Aider, Goose, Kimi, and OpenHands impose a stricter 32 KiB limit on
 harness-bound text, including the author prefix. Aider and OpenHands use
-private prompt files; Goose and Kimi use argv in sessions.
+private prompt files; Goose and Kimi use argv in sessions. A Goose or
+OpenHands turn that runs over ACP (`--auto low`,
+[sessions](sessions.md#permissions-and-attribution)) is bounded by the
+1 MiB ACP frame instead.
 
 An author has 1–64 Unicode code points. It cannot contain `[` or `]`, an
 unpaired surrogate, or characters in Unicode categories Cc, Cf, Zl, or Zp
@@ -107,7 +110,7 @@ Copy a real request ID from `permission_request` before answering it.
 | `text_nul` | Text contains NUL |
 | `reason_too_long` | Interrupt reason exceeds 4096 code units |
 | `unsupported` | Capability, decision payload, or command-shaped prompt is not supported |
-| `busy` | Mid-turn user input is disabled, or a Codex input queue is full |
+| `busy` | The queue of user input held for the next turn is full |
 | `no_active_turn` | Steer has no active turn |
 | `unknown_request` | Permission ID is unknown, expired, or already resolved |
 | `autonomy_escalation` | An allow decision exceeds the launch ceiling; harness receives deny |
@@ -134,7 +137,10 @@ raw. Treat session IDs and turn IDs as opaque; counters and local turn IDs
 restart in a resumed invocation.
 
 ACP events preserve the complete JSON-RPC line, including its method and
-session envelope. `tool_call.input` is the native object when available;
+session envelope. A Kimi or OpenCode turn that runs over ACP is the
+exception: codemux renders it in the harness's print wire for the driver,
+and the `raw` of its events is the rendered line. Its `permission_request`
+still carries the ACP frame. `tool_call.input` is the native object when available;
 missing, null, array, or scalar inputs become `{}`. The original value
 remains in `raw`, including incomplete tool arguments from streaming updates.
 
@@ -160,7 +166,7 @@ no extra length guarantee beyond the framing and queue bounds below.
 | `usage` | `turn_id: string \| null`; `usage: Usage` below |
 | `permission_request` | `request_id: string`; `tool: string`; `input: object`; `options: ["allow", "deny"] \| ["deny"]` |
 | `permission_resolved` | `request_id: string`; `resolution: "allow" \| "deny" \| "timeout" \| "superseded"`; optional `message: string` — the denial text sent to the harness, omitted when none was (an allow, or a Codex decline, whose wire answer carries no text) |
-| `permission_denied` | `request_id: string`; `tool: string`; optional `message: string` — the denial text sent by Claude/ZAI, omitted on a Codex decline; the `--permission-policy deny` record of a request answered immediately; it never joins the pending set, so a caller decision receives `unknown_request` and no `permission_resolved` follows |
+| `permission_denied` | `request_id: string`; `tool: string`; optional `message: string` — the denial text sent by Claude/ZAI or Copilot, omitted on a Codex, Gemini or Cline decline (Kimi, OpenCode, Goose, OpenHands, Pi, Qwen, Droid and Aider never emit this event: their deny sessions ask nothing); the `--permission-policy deny` record of a request answered immediately; it never joins the pending set, so a caller decision receives `unknown_request` and no `permission_resolved` follows |
 | `turn_completed` | `turn_id: string \| null`; `finish: "end" \| "interrupted" \| "failed"`; optional `reason: string`; `usage: Usage`; `model_served: string \| null`; `model_served_source: "provider" \| "harness" \| null`; `model_alias: string \| null` |
 | `unknown` | No additional fields; `raw` carries the unmapped line |
 | `error` | `fatal: boolean`; `source: "codemux" \| "harness"`; `message: string` |
@@ -222,22 +228,35 @@ All nine fields are present:
 |---|---|
 | `live_input` | boolean |
 | `user_during_turn` | `"inject" \| "queue" \| false` |
-| `steer` | boolean |
+| `steer` | `true \| "interrupt" \| false` |
 | `interrupt` | boolean |
-| `permissions` | boolean |
+| `permissions` | boolean: Claude, ZAI, Codex, Gemini, Cline, Copilot, Pi, Qwen, Kimi, OpenCode, Goose, OpenHands, Droid and Aider ask the caller |
 | `deltas` | boolean |
 | `file_changes` | `"native" \| "derived" \| false` |
 | `usage_stream` | boolean |
 | `resume` | boolean |
 
-No shipped driver reports `inject`. Only Codex reports `queue`, steer,
-native file changes, or streaming usage. The remaining values are listed in
+No shipped driver reports `inject`. Every agent reports `queue`: Codex
+holds the line itself, and codemux holds it for the others
+([sessions](sessions.md#supported-agents)). Codex reports `steer: true`
+and the others `"interrupt"`: codemux interrupts the running turn and runs
+the steer text as the next turn ([sessions](sessions.md#steer)). Only
+Codex reports native file changes. The remaining values are listed in
 [the agent matrix](sessions.md#supported-agents).
 
 ### Usage
 
 `Usage` always has five fields, each `number | null`: `input_tokens`,
 `output_tokens`, `cached_input_tokens`, `total_tokens`, and `cost_usd`.
+It can carry one more, optional field: `cost_source: "harness-estimate"`,
+a string, present only beside a non-null `cost_usd` that the harness
+itself called its own estimate and not a charge the provider reported
+(Goose `costSource: "estimated"`; see
+[usage fields](results-and-usage.md#usage-fields)). The field appears on
+the `usage` of `turn_completed`, and on `session_ended` when the closing
+cost includes such a turn: a sum with one estimated part is an estimate.
+It is absent otherwise, never null. Accept it when you validate a usage
+object.
 Null means unreported, never zero, with one exception: a Claude or Z.AI
 turn that ends in an error result with zero token counts reports those
 counts as null ([failed calls](results-and-usage.md#failed-calls-that-report-zeros)). Input excludes cache-served tokens;
@@ -250,7 +269,10 @@ leave it — reports null in the event and in the ledger's closing summary,
 never a rounded number.
 See [results and usage](results-and-usage.md) for normalization details.
 
-`usage` events exist only for Codex. They contain notification deltas, not
+`usage` events exist where `usage_stream` is true: Codex, Claude, ZAI, Pi,
+Copilot, and OpenCode, and on a provider override eight more
+([sessions](sessions.md#deltas-and-the-usage-stream)). Each is the usage of one notification (Codex) or one
+model request (the others), not
 an additional charge to add to `turn_completed.usage`. A late notification
 for a closed turn has `turn_id: null` and updates the session aggregate.
 The latest 1024 closed Codex turns remain recognized for late events.
@@ -266,14 +288,68 @@ remain unknown. Kimi reports turn token deltas from its wire log; cost remains
 null. Missing native measurements remain null. Do not add turn totals, usage events, and session
 totals together.
 
+## What a session asks at `low`
+
+One rule holds for every harness with `permissions: true`:
+
+> At `--auto low` the caller is asked before every tool call that writes,
+> executes or reaches the network. A read inside the working directory is
+> not asked.
+
+A write is a file edit, creation or deletion. An execution is a shell
+command or another process the tool starts, whatever the command does. A
+network call is a web fetch, a web search, or a tool of an attached MCP
+server. A read outside the working directory may be asked. `read-only`
+grants nothing and asks nothing; `medium` and `high` allow by themselves
+what their level names.
+
+Each harness follows the rule through its own permission setting where it
+has one. Where a harness asks about every call, codemux answers a read
+inside the working directory itself, and no `permission_request` is
+emitted for it. The table is `ASKING_RULE` in
+[asking-rule.ts](../src/session/asking-rule.ts).
+
+| Harness | What carries the rule | Runs unasked |
+|---|---|---|
+| Claude, Z.AI | `--permission-mode manual` with the stdio prompt tool and no allow rule | Read, Grep, Glob and LS inside the working directory, and the shell commands the harness itself classifies as read-only |
+| Codex | Approval policy `on-request` in a read-only sandbox without network | Every command that fits the read-only sandbox (see below) |
+| Gemini | `--approval-mode default` | Its reading tools |
+| Cline | `--auto-approve false`; codemux answers a request of kind `read` or `search` whose paths are inside the working directory | `read_files`, `search_codebase` inside the working directory |
+| Copilot | `session.permissions.configure`: read requests approved, tool requests not, paths and URLs restricted | Reads inside the working directory |
+| Pi | The `codemux-ask` extension asks before every tool but its reading tools | `read`, `grep`, `find`, `ls` |
+| Qwen | `--approval-mode default` on the stream-json input wire | Its reading tools |
+| Kimi | Manual mode of `kimi acp`, with ask rules for `Write`, `Edit`, `Bash`, `WebSearch`, `FetchURL` in the session's private home | `Read`, `Grep`, `Glob` and its other tools that change nothing |
+| OpenCode | `OPENCODE_PERMISSION` asks for `edit`, `bash`, `webfetch`, `websearch` | `read`, `glob`, `grep`, `list` |
+| Goose | `GOOSE_MODE=approve`; codemux answers `tree` inside the working directory | `tree`; Goose reads files through its shell tool, which asks |
+| OpenHands | Always-ask mode; codemux answers a request whose pending actions are all reads inside the working directory or thoughts | `file_editor` `view`, `think` |
+| Droid | Autonomy level `off` (Droid's normal mode) in `droid.initialize_session`, on the JSON-RPC wire | Its reading tools |
+| Aider | Aider's own confirmations, read from its output; codemux answers `Add file to the chat?` inside the working directory | Adding a file inside the working directory to the chat; aider executes nothing in a session |
+
+Two harnesses do not follow the rule in every session, and the parity
+cell `session.permission-channel.same-asking-rule` is open for them:
+
+- Kimi: a session without a private Kimi home (no `--hermetic`, no
+  `--enable-playwright-mcp`, no strict sandbox) runs `Write` and `Edit` in
+  a Git working directory, `WebSearch` and `FetchURL` unasked. The ask
+  rules are settings of Kimi's `config.toml`, which codemux writes only in
+  a home the session owns.
+- Codex: a command that fits the read-only sandbox executes unasked. It
+  can write nothing and reach no network, and a write, a patch or a
+  network call asks. No live session has shown what Codex asks.
+
+Antigravity and Cursor sessions have no proven permission channel and ask
+nothing in a default launch
+([sessions](sessions.md#permissions-and-attribution)).
+
 ## Ordering and lifecycle
 
 A normal turn has `turn_started`, content/tool/permission events, then
 `turn_completed`. `session_started` is not necessarily the first event:
 some harnesses only reveal their identity after the first accepted prompt.
 Clients must be able to send that prompt before seeing `session_started`.
-`input_accepted` and `user_message` may therefore precede it. A queued Codex
-message is echoed on acceptance, potentially without a turn ID.
+`input_accepted` and `user_message` may therefore precede it. A queued
+message is echoed on acceptance without a turn ID, and the turn it opens
+later emits `turn_started` with no second `user_message`.
 
 A successful turn must emit non-whitespace assistant text. If an otherwise
 successful turn has no such `assistant_delta` or `assistant_message`,
@@ -344,6 +420,11 @@ For the strict JSON transports (Claude/ZAI, Codex, Agy, OpenCode, Kimi):
 1. A valid unrecognized event is emitted as `unknown`; the stream continues.
 2. A recognized lifecycle event that violates identity or turn grammar is
    mirrored as `unknown`, then a fatal harness `error` ends the session.
+   One exception on Claude and Z.AI: a result whose `origin.kind` is
+   `task-notification`, arriving while no turn is open, ends a turn the
+   harness ran on its own after a background task finished. It is
+   mirrored as `unknown`, its usage joins the session total, and the
+   session continues.
 3. Invalid JSON or UTF-8 is fatal. Diagnostics include an excerpt bounded
    to the first 4 KiB of offending bytes. Empty harness lines are skipped,
    including a line of one carriage return (the blank line of a CRLF wire);

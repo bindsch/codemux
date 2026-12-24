@@ -1,218 +1,187 @@
 /**
- * The experiment probe carrier for goose: a streamable HTTP extension
- * entry planted in the private configuration the hermetic run owns.
+ * Goose's experiment MCP run: the private configuration root's
+ * `config.yaml` carries the relay as a streamable HTTP extension, and the
+ * provider requests are read through codemux's provider capture
+ * (src/experiment-chat-run.ts), as on Droid and OpenHands.
  *
- * goose's CLI extension flags cannot authenticate: `--with-extension`
- * carries a stdio command and `--with-streamable-http-extension` carries
- * "Format: 'url...' or 'url... timeout=100'" only (goose 1.50.1 run
- * --help, embedded strings offset 126922337, read 2026-11-09), while the
- * codemux relay is an authenticated loopback endpoint ("Authorization:
- * Bearer", src/experiment-relay.ts tokenMatches). The configuration
- * surface can: ExtensionConfig's variants are stdio, builtin, platform,
- * streamable_http with fields uri, headers, timeout, … (offset 135763563;
- * RecipeExtensionDto repeats "streamable_http uri headers" at 124219227),
- * and the configuration file loads unless --no-profile is passed
- * ("Don't load your default extensions, only use CLI-specified
- * extensions"). A hermetic run's GOOSE_PATH_ROOT is a freshly minted
- * private root (src/goose-hermetic.ts), so the planted config.yaml is the
- * ONLY extension source the run sees: isolation holds without the flag,
- * and the relay's Bearer token rides the entry's headers.
+ * Why the capture: Goose's own session ledger stores each tool call and
+ * result, but it does not show a model request that carried the result.
+ * A Goose experiment always runs on a provider override (a hermetic Goose
+ * run has no other provider, src/adapters/goose.ts), so the loopback
+ * forwarder between Goose and the override endpoint already exists. The
+ * run keeps every chat-completions request as it was sent, and the
+ * delivery records come from those requests (`captured-provider-request`).
  *
- * Native telemetry is the session ledger the same private root holds
- * (src/goose-experiment-ledger.ts): the model-bound tool calls and the
- * results it saw. Call identity is resolved from the ledger the way
- * gemini resolves it from stdout — poll, match the unclaimed record with
- * the same tool name and arguments, fail closed on ambiguity — and
- * complete() re-reads the ledger to verify every probe result against the
- * bytes the model received. The ledger's write ordering relative to
- * tool dispatch is not spelled in the binary: if goose writes a call only
- * after its result, resolution fails closed with CallIdUnresolved and the
- * run never silently misrecords. No live gate has confirmed this ordering
- * yet: 2.0.0 had no credentialed goose machine (docs/harnesses.md).
+ * What Goose sends, live on 2026-12-11 (Linux, Goose 1.50.1, scode
+ * 0.7.0, through `codemux run` and `codemux check`, against a stand-in
+ * chat endpoint on loopback that logs each request, answers a request
+ * with tools by calling the tool the request names, and answers a request
+ * with a tool result by repeating it; it is no model, so this shows what
+ * Goose sends and what codemux records, not how a model behaves):
+ * - The override route is the OpenAI chat wire (`model`, `messages`,
+ *   `tools`, `stream`, `stream_options`). Goose first lists `/models` and
+ *   sends one request without tools (its session name).
+ * - With the planted file, the requests carry one tool: the server's, as
+ *   `<key>__<tool>` (`gateecho__bash`), with the server's description and
+ *   input schema unchanged. No platform tool is in them.
+ * - A tool result reaches the endpoint as `{role:"tool", tool_call_id,
+ *   content:<the server's text>}`.
+ * - In `chat` mode, which read-only autonomy maps to, Goose runs no tool
+ *   and gives the model "the tool call was skipped in goose chat mode" as
+ *   the result. The experiment child therefore runs in `auto` mode
+ *   (src/adapters/goose.ts).
+ * - Without the disabled platform entries below, Goose ended right after
+ *   its banner, before any model request (two of two runs).
+ * - Goose's own request logs of override runs on a GLM 5.3 endpoint
+ *   (2026-12-09) show the same wire, and that a private root without any
+ *   extension entry declares the platform tools (shell, write, edit and
+ *   fifteen more).
+ *
+ * The verification does not depend on any of this staying true: a request
+ * that carries any tool but the server's, or a server tool under another
+ * name or schema, fails the run with `inventory_mismatch`, and the
+ * recording keeps the requests as read.
+ *
+ * `--tools none`: the run declares each platform extension disabled in the
+ * planted file, in the form the `--no-web` layer uses for the skills
+ * extension (src/goose-no-web.ts). `--no-profile` is not usable: it skips
+ * the configuration file's extensions, the relay's included.
  */
-
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
-import { ExperimentHttpRelay } from "./experiment-relay.js";
-import { ExperimentFailure, ExperimentFailureCode as Code } from "./experiment-records.js";
+import { assertSingleTextResult, type ChatExperimentProfile } from "./experiment-chat-content.js";
+import { ChatExperimentRun, type ChatExperimentRelay } from "./experiment-chat-run.js";
 import { experimentToolTimeoutSeconds, type ExperimentSpec } from "./experiment-mcp.js";
-import { MAX_CAPTURE_BYTES, type StdoutSink } from "./process-runner.js";
-import { capturePrefix } from "./experiment-capture.js";
+import { ExperimentProviderCapture } from "./experiment-meter-capture.js";
 import { readUtf8FileBounded } from "./file-io.js";
-import { parseGooseResultEnvelope } from "./result-envelope/goose.js";
-import type { GooseHermeticHome } from "./goose-hermetic.js";
-import {
-  findGooseSessionLedger,
-  gooseLedgerBytes,
-  readGooseSessionLedger,
-  verifyGooseExperimentLedger,
-} from "./goose-experiment-ledger.js";
+import { gooseStreamFold } from "./goose-answer.js";
+import type { ProviderOverride } from "./provider-override.js";
+import type { RunContext } from "./run-context.js";
+import type { RunRequest } from "./types.js";
+import { UsageRefusalError } from "./validation.js";
 
-export type GooseExperimentRelay = Pick<ExperimentHttpRelay, "token" | "url" | "spec" | "recordingPath" | "calls" | "record" |
-  "failureError" | "resolveCallId" | "onFailure" | "start" | "finish" | "fail" | "terminateProtocol" | "close" | "closeSync">;
+/** The refusal of an experiment run without the provider override. */
+export const GOOSE_EXPERIMENT_OVERRIDE_REFUSAL = "goose --experiment-mcp requires the provider override: codemux reads the requests " +
+  "the model receives between Goose and the override endpoint (set CODEMUX_GOOSE_PROVIDER_BASE_URL, _API_KEY and _MODEL)";
 
-const MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
-/** One poll round waits this long before re-reading the ledger. */
-const LEDGER_POLL_MS = 25;
-/** A request whose native identity never appears fails after this window,
- * never blocks the tool call indefinitely. */
-const LEDGER_RESOLVE_WINDOW_MS = 10_000;
+/** Goose's platform extensions whose tools a default run declares: the
+ * prefixes of the live requests (`apps`, `extensionmanager`, `todo`), the
+ * skills extension of the `--no-web` layer, and the three whose tools carry
+ * no prefix (developer: shell, edit, write, tree, read_image; analyze;
+ * summon: load, delegate). */
+export const GOOSE_PLATFORM_EXTENSIONS: readonly string[] = ["developer", "analyze", "summon", "todo", "apps", "extensionmanager", "skills"];
 
-/** The extension entry goose's configuration loader reads: one
- * streamable_http extension pointing at the authenticated relay. */
-export function gooseExperimentConfig(relay: Pick<GooseExperimentRelay, "url" | "token" | "spec">): Record<string, unknown> {
+/** The key Goose files an extension under and prefixes its tools with.
+ * The run plants the entry under a name that is already in that form
+ * (lowercase letters, digits and `_`), so Goose's own normalization has
+ * nothing to change and the model-bound tool names are known in advance. */
+export function gooseExtensionKey(name: string): string {
+  const key = name.toLowerCase().replace(/[^a-z0-9_]/g, "");
+  if (key === "" || GOOSE_PLATFORM_EXTENSIONS.includes(key)) {
+    throw new UsageRefusalError(`goose --experiment-mcp: the spec name ${JSON.stringify(name)} gives no usable Goose extension name; ` +
+      "use letters and digits, and not the name of a Goose platform extension");
+  }
+  return key;
+}
+
+export function gooseExperimentToolName(server: string, tool: string): string {
+  return `${gooseExtensionKey(server)}__${tool}`;
+}
+
+export const GOOSE_EXPERIMENT_PROFILE: ChatExperimentProfile = {
+  harness: "goose",
+  toolName: gooseExperimentToolName,
+  parameters: (inputSchema) => inputSchema,
+  // No tool of Goose's own may stay in a request: the run is `--tools none`.
+  harnessTools: new Set<string>(),
+  inventory: "all",
+  input: (args) => args,
+  contents: (_tool, text) => [text],
+  assertResult: (result) => assertSingleTextResult("Goose", result),
+};
+
+/** The private root's configuration: the relay as the one enabled
+ * extension, and each platform extension disabled. */
+export function gooseExperimentConfig(relay: Pick<ChatExperimentRelay, "url" | "token" | "spec">): Record<string, unknown> {
+  const key = gooseExtensionKey(relay.spec.name);
+  const disabled = Object.fromEntries(GOOSE_PLATFORM_EXTENSIONS.map((name) => [name,
+    { enabled: false, type: "platform", name, description: "Off for a codemux experiment run", bundled: true, available_tools: [] }]));
   return {
     extensions: {
-      [relay.spec.name]: {
+      ...disabled,
+      [key]: {
+        enabled: true,
         type: "streamable_http",
+        name: key,
+        description: "codemux experiment server",
         uri: relay.url,
         headers: { Authorization: `Bearer ${relay.token}` },
-        timeout: experimentToolTimeoutSeconds(relay.spec),
+        timeout: experimentToolTimeoutSeconds(relay.spec as ExperimentSpec),
       },
     },
   };
 }
 
-/** Owns only this launch's relay and the planted configuration. The
- * shared launcher must await prepare before spawning, complete after
- * capture, and close before the adapter removes the private root. */
-export class GooseExperimentRun implements StdoutSink {
-  readonly relay: GooseExperimentRelay;
-  readonly configPath: string;
-  private readonly home: string;
-  private capture = "";
-  private bytes = 0;
-  private preparing?: Promise<void>;
-  private completing?: Promise<void>;
-  private closing?: Promise<void>;
-  private finished = false;
-  private interrupted = false;
-  private ledgerPath: string | null = null;
-  private evidenceCopied = false;
-  private readonly claimed = new Set<string>();
-  private removeFailureListener?: () => void;
+/** Where Goose reads `config.yaml` under the private root. With
+ * GOOSE_PATH_ROOT set, Goose keeps its directories directly under the
+ * root (`config/`, `data/sessions/sessions.db`, `state/logs/`), with no
+ * `goose` level. Live on 2026-12-11: a run with the file here alone
+ * loaded the relay; a run with it at `config/goose/config.yaml` alone
+ * never contacted the relay. */
+export function gooseExperimentConfigPath(home: string): string {
+  return join(home, "config", "config.yaml");
+}
 
-  constructor(spec: ExperimentSpec, cwd: string, hermeticHome: GooseHermeticHome, environment: NodeJS.ProcessEnv,
-    private readonly prompt: string, relay?: GooseExperimentRelay) {
-    this.home = hermeticHome.home;
-    this.configPath = join(this.home, "config", "goose", "config.yaml");
-    this.relay = relay ?? new ExperimentHttpRelay(spec, cwd, environment);
-    this.relay.resolveCallId = async (call) => this.resolveNativeCall(call);
-  }
+/** Where a check's control reads it. The control is not hermetic: its
+ * XDG_CONFIG_HOME is the check's scratch home (hermetic-check-channels.ts),
+ * and without GOOSE_PATH_ROOT Goose's configuration directory is the
+ * `goose` directory under it, beside the planted `.goosehints`. */
+export function gooseControlConfigPath(checkControlHome: string): string {
+  return join(checkControlHome, "goose", "config.yaml");
+}
 
-  get recordingPath(): string { return this.relay.recordingPath; }
-  get capturedOutput(): string { return this.capture; }
-  get hasOutput(): boolean { return this.bytes > 0; }
+/** Writes the configuration file. `wx`: the directory is freshly made, so
+ * an existing file is not this run's and is not replaced. */
+export function plantGooseExperimentConfig(path: string, relay: Pick<ChatExperimentRelay, "url" | "token" | "spec">): string {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, yaml.dump(gooseExperimentConfig(relay)), { mode: 0o600, flag: "wx" });
+  return path;
+}
 
-  prepare(): Promise<void> {
-    return this.preparing ??= (async () => {
-      try {
-        await this.relay.start();
-        mkdirSync(dirname(this.configPath), { recursive: true });
-        // wx: the private root is freshly minted, so an existing file is
-        // not this run's state — refuse to overwrite it.
-        writeFileSync(this.configPath, yaml.dump(gooseExperimentConfig(this.relay)), { mode: 0o600, flag: "wx" });
-      } catch (error) { this.relay.fail(error); throw error; }
-    })();
-  }
+/** What the adapter lends an experiment run: its environment, its meter
+ * route key, and its own override reader. */
+export interface GooseExperimentHost {
+  environment: NodeJS.ProcessEnv;
+  routeKey: object;
+  provider(): (ProviderOverride & { baseUrl: string; apiKey: string }) | null;
+}
 
-  start(write: (text: string) => void, end: () => void, abort: () => void): void {
-    this.removeFailureListener = this.relay.onFailure(abort);
-    if (this.relay.failureError) { abort(); return; }
-    write(this.prompt);
-    end();
-  }
-
-  push(chunk: string): void {
-    if (this.finished) return;
-    this.capture += capturePrefix(chunk, Math.max(0, MAX_CAPTURE_BYTES - this.bytes));
-    this.bytes += Buffer.byteLength(chunk);
-  }
-
-  finish(options?: { timedOut: boolean; aborted?: boolean }): string {
-    this.interrupted ||= options?.timedOut === true || options?.aborted === true;
-    this.finished = true;
-    return this.capture;
-  }
-  keptBytes(): number { return this.bytes; }
-  closeProtocol(): void { this.removeFailureListener?.(); this.removeFailureListener = undefined; }
-  terminateProtocol(): void { this.interrupted = true; this.relay.terminateProtocol(); }
-
-  private async resolveNativeCall(call: { name: string; input: unknown }): Promise<string> {
-    const deadline = Date.now() + LEDGER_RESOLVE_WINDOW_MS;
-    for (;;) {
-      if (this.relay.failureError) throw this.relay.failureError;
-      this.ledgerPath ??= findGooseSessionLedger(this.home);
-      if (this.ledgerPath !== null) {
-        const matches = readGooseSessionLedger(this.ledgerPath).calls
-          .filter((entry) => entry.name === call.name && isDeepStrictEqual(entry.input, call.input));
-        // Two identical unclaimed native calls are ambiguous: a duplicate
-        // request cannot borrow the second call's identity.
-        const unclaimed = matches.filter((entry) => !this.claimed.has(entry.id));
-        if (unclaimed.length > 1) {
-          throw new ExperimentFailure(Code.CallIdUnresolved, "Goose parallel calls with identical arguments are ambiguous");
-        }
-        const id = unclaimed[0]?.id;
-        if (id !== undefined) {
-          this.claimed.add(id);
-          return id;
-        }
-        if (matches.length > 0) {
-          throw new ExperimentFailure(Code.CallIdUnresolved, "Goose native call was already claimed");
-        }
-      }
-      if (this.finished || this.interrupted) {
-        throw new ExperimentFailure(Code.CallIdUnresolved, "Goose MCP request lacks a native ledger identity");
-      }
-      if (Date.now() >= deadline) {
-        throw new ExperimentFailure(Code.CallIdUnresolved, "Goose native ledger identity did not appear in the resolve window");
-      }
-      await new Promise((resolve) => setTimeout(resolve, LEDGER_POLL_MS));
-    }
-  }
-
-  complete(options?: { timedOut: boolean }): Promise<void> {
-    this.interrupted ||= options?.timedOut === true;
-    return this.completing ??= (async () => {
-      try {
-        this.ledgerPath ??= findGooseSessionLedger(this.home);
-        const ledger = this.ledgerPath === null
-          ? { calls: [], responses: [] }
-          : readGooseSessionLedger(this.ledgerPath);
-        if (this.interrupted || this.bytes > MAX_CAPTURE_BYTES) throw new ExperimentFailure(Code.HarnessLogMissing, "Goose experiment capture was interrupted or exceeded its bound");
-        // Terminal evidence: goose's final output object on stdout.
-        if (parseGooseResultEnvelope(this.capture) === null) {
-          throw new ExperimentFailure(Code.HarnessLogMissing, "Goose experiment stdout carries no final output object");
-        }
-        verifyGooseExperimentLedger(ledger, this.relay);
-        this.relay.finish();
-      } catch (error) { this.relay.fail(error); }
-      if (this.relay.failureError) throw this.relay.failureError;
-    })();
-  }
-
-  close(): Promise<void> {
-    this.closeProtocol();
-    this.preserveEvidence();
-    return this.closing ??= this.relay.close();
-  }
-  closeSync(): void { this.closeProtocol(); this.preserveEvidence(); this.relay.closeSync(); }
-
-  /** Capture failures can skip complete(); cleanup must still retain the
-   * bounded native bytes before the private root is removed. */
-  private preserveEvidence(): void {
-    if (this.evidenceCopied || !this.preparing) return;
-    this.evidenceCopied = true;
-    try {
-      this.relay.record("goose_ledger_copy", { bytes_base64: gooseLedgerBytes(this.ledgerPath ?? findGooseSessionLedger(this.home), MAX_EVIDENCE_BYTES) });
-      this.relay.record("harness_stdout", { bytes_base64: Buffer.from(this.capture).toString("base64") });
-    } catch (error) { this.relay.fail(error); }
+/** Prepares an experiment run whose configuration file is `configPath`.
+ * The provider capture opens first: from then on the adapter's override
+ * reader gives the capture's address, which is what Goose is launched with. */
+export function openGooseExperiment(request: RunRequest, spec: ExperimentSpec, configPath: string, host: GooseExperimentHost,
+  relay?: ChatExperimentRelay): Pick<RunContext, "stdoutSink" | "experimentChat" | "experimentRecording"> {
+  const upstream = host.provider();
+  if (upstream === null) throw new UsageRefusalError(GOOSE_EXPERIMENT_OVERRIDE_REFUSAL);
+  gooseExtensionKey(spec.name);
+  const capture = new ExperimentProviderCapture("goose", host.routeKey, upstream.baseUrl);
+  try {
+    capture.start();
+    const experiment = new ChatExperimentRun(GOOSE_EXPERIMENT_PROFILE, spec, request.cwd ?? process.cwd(), host.environment, capture, {
+      // The same stream fold as every other Goose run; the prompt rides stdin (`-i -`).
+      inner: gooseStreamFold(), stdin: request.prompt, finalize: () => {},
+      plant: (planted) => { plantGooseExperimentConfig(configPath, planted); },
+      ...(relay === undefined ? {} : { relay }),
+    });
+    return { stdoutSink: experiment, experimentChat: experiment, experimentRecording: experiment.recordingPath };
+  } catch (error) {
+    void capture.close().catch(() => undefined);
+    throw error;
   }
 }
 
-/** Reads the planted configuration back, for the launch receipt. */
+/** Reads the planted configuration back, for tests and the launch receipt. */
 export function readGooseExperimentConfig(path: string): Record<string, unknown> | null {
   try {
     const parsed = yaml.load(readUtf8FileBounded(path, { maxBytes: 1024 * 1024, label: "Goose experiment config", noFollow: true }));

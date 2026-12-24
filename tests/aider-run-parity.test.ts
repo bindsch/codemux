@@ -98,11 +98,19 @@ console.log(JSON.stringify({prompt, settings, decline:new TextDecoder().decode(f
   test("unsupported native controls fail before any child launch", () => {
     const adapter = new AiderAdapter({ HOME: fixture(), PATH: "" });
     for (const [option, value, reason] of [
-      ["maxBudgetUsd", 1, "budget"], ["experimentProjectSettings", true, "project"],
-      ["enablePlaywrightMcp", true, "playwrightMcp"], ["experimentMcp", "fixture.json", "experimentMcp"],
+      ["maxBudgetUsd", 1, "budget"],
     ] as const) {
       expect(() => adapter.validateRunRequest({ agent: "aider", prompt: "p", sandboxed: true, [option]: value }))
         .toThrow(refusal(reason));
+    }
+    // The tool carriers and project settings are codemux mechanisms now
+    // (tests/aider-experiment-run.test.ts, aider-playwright.test.ts,
+    // aider-project-settings.test.ts); each still refuses a request it cannot carry.
+    for (const [option, value, message] of [
+      ["experimentProjectSettings", true, "--experiment-project-settings requires --hermetic"],
+      ["enablePlaywrightMcp", true, "aider --enable-playwright-mcp requires a provider override"],
+    ] as const) {
+      expect(() => adapter.validateRunRequest({ agent: "aider", prompt: "p", sandboxed: true, [option]: value })).toThrow(message);
     }
     for (const state of Object.values(RUN_DECLARATIONS.aider)) {
       if (state.state === "harness-limitation") expect(state.reason).not.toContain("OPEN:");

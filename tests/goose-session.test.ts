@@ -5,6 +5,7 @@
 // strings below are the fixture's and the binary's shapes, rendered
 // inline.
 import { describe, expect, test } from "bun:test";
+import { filteredServerCommand } from "../src/playwright-code-filter.js";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,8 +47,8 @@ describe("goose session wiring", () => {
       live_input: true,
       user_during_turn: false,
       steer: false,
-      interrupt: false,
-      permissions: false,
+      interrupt: true,
+      permissions: true,
       deltas: false,
       file_changes: false,
       usage_stream: false,
@@ -138,7 +139,7 @@ describe("goose session wiring", () => {
     process.env.PATH = bin;
     try {
       expect(
-        buildGooseSessionCommand({ prompt: "the prompt", playwrightMcp: true })
+        buildGooseSessionCommand({ prompt: "the prompt", playwrightMcp: true, autonomy: "high" })
       ).toEqual([
         "goose",
         "run",
@@ -149,6 +150,12 @@ describe("goose session wiring", () => {
         "-t",
         "the prompt",
       ]);
+      // Below medium, and with no level stated, the extension command is codemux's tool filter with the binary as its last word.
+      for (const autonomy of ["low", undefined] as const) {
+        const argv = buildGooseSessionCommand({ prompt: "the prompt", playwrightMcp: true, ...(autonomy === undefined ? {} : { autonomy }) });
+        const extension = argv[argv.indexOf("--with-extension") + 1]!;
+        expect(filteredServerCommand(extension.slice("playwright:".length).split(" "))).toEqual([binary]);
+      }
       // Without the flag no extension rides the turn.
       expect(
         buildGooseSessionCommand({ prompt: "the prompt" })

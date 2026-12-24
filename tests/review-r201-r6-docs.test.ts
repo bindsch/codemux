@@ -2,11 +2,13 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("Agy limitation explains none as an omitted effort flag", () => {
-  for (const path of ["docs/harnesses.md", "src/parity/reasons-run-w2.ts"]) {
+test("Agy's none is explained as codemux's own carrier or an omitted effort flag, never as a refusal", () => {
+  for (const path of ["docs/harnesses.md", "src/parity/reasons-agy-route.ts"]) {
     expect(read(path)).not.toContain("an explicit none request is refused");
-    expect(read(path)).toContain("codemux omits the effort flag for none");
   }
+  // Since 2026-12-13 the provider meter turns thinking off where it can; elsewhere no effort setting is sent.
+  expect(read("src/parity/reasons-agy-route.ts")).toContain("codemux sends no effort setting, as it did before");
+  expect(read("docs/harnesses.md")).toContain("Antigravity has no off switch of its own");
 });
 
 test("release checklist distinguishes synthetic layout checks from formula installation", () => {

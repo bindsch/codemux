@@ -18,6 +18,8 @@ import {
   USAGEMUX_UNAVAILABLE_EXIT_CODE,
 } from "./usage.js";
 import { escapeJsonControls } from "./labels.js";
+import { EVENTS_COVERAGE } from "./events-out-coverage.js";
+import { isUnproven } from "./unproven-carriers.js";
 
 /** The `tools` label with the condition the adapter enforces on `--tools none`. */
 function toolsLabel(caps: AdapterCapabilities): string {
@@ -27,6 +29,7 @@ function toolsLabel(caps: AdapterCapabilities): string {
 }
 import { EXPERIMENT_MCP_HARNESSES } from "./experiment-mcp.js";
 import { SERVED_MODEL_EVIDENCE_HARNESSES, SESSION_SERVED_MODEL } from "./result-envelope/index.js";
+import { METER_SERVED_AGENTS } from "./provider-meter/route.js";
 import { UsageRefusalError, USAGE_REFUSAL_EXIT_CODE, requireNonEmptyOption } from "./validation.js";
 
 function shellQuote(value: string): string {
@@ -257,6 +260,9 @@ export function registerInfoCommands(
             capabilities: {
               hermetic: caps.supportsHermetic === true,
               resultJson: caps.supportsResultJson === true,
+              // What the normalized file of --events-out holds: full, messages-only or final-only
+              // (docs/events-out.md); null where the recorder has no live proof and the option is refused.
+              eventsOut: isUnproven("run.events-out", adapter.id) ? null : EVENTS_COVERAGE[adapter.id].contents,
               budgetLimit: caps.budgetLimit === true,
               toolsNoneRequiresHermetic: caps.toolsNoneRequiresHermetic === true,
               toolsNoneRequiresReadOnly: caps.toolsNoneRequiresReadOnly === true || caps.isolationRequiresReadOnly === true,
@@ -291,6 +297,8 @@ export function registerInfoCommands(
               experimentMcp: EXPERIMENT_MCP_HARNESSES[adapter.id] !== undefined,
               experimentPrefix: EXPERIMENT_MCP_HARNESSES[adapter.id]?.[0] ?? null,
               servedModelEvidence: SERVED_MODEL_EVIDENCE_HARNESSES.has(adapter.id),
+              // On an override run the provider meter names the served model (src/provider-meter/).
+              meterServedModel: METER_SERVED_AGENTS.has(adapter.id),
               // The session wire's served-model sources (design P5):
               // empty means the agent's session driver reports none yet.
               sessionServedModel: SESSION_SERVED_MODEL[adapter.id] ?? [],
@@ -321,6 +329,7 @@ export function registerInfoCommands(
         if (caps.supportsToolSelection) features.push(toolsLabel(caps));
         if (caps.supportsProviderOverride) features.push("provider");
         if (caps.supportsResultJson) features.push("result-json");
+        if (!isUnproven("run.events-out", adapter.id)) features.push(`events(${EVENTS_COVERAGE[adapter.id].contents})`);
         if (caps.budgetLimit) features.push("budget");
         if (SESSION_AGENTS[adapter.id] !== undefined) features.push(
           SESSION_AGENTS[adapter.id]?.approvals === "ask" ? "sessions(permissions)" : "sessions(no-permissions)"

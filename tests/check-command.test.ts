@@ -166,10 +166,9 @@ describe("CLI - check pre-launch usage refusals exit 64", () => {
     },
     {
       label: "unsupported tools none request",
-      // openhands keeps the declared run.tools-none limitation.
       binaries: { openhands: "exit 0" },
       argv: ["check", "-a", "openhands", "--no-sandbox", "--auto", "high", "--tools", "none"],
-      message: "openhands cannot remove its built-in tools",
+      message: "openhands --tools none and --effort need stored settings or a provider override",
     },
   ];
   test.each(refusalCases)("$label", async ({ binaries, argv, message }) => {

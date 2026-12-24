@@ -139,6 +139,8 @@ describe("the parity hermetic homes", () => {
         `XDG_CONFIG_HOME=${join(home.home, "config")}`,
         `XDG_DATA_HOME=${join(home.home, "share")}`,
         `XDG_CACHE_HOME=${join(home.home, "cache")}`,
+        // No context file of the working directory (tests/goose-hermetic-context.test.ts).
+        'CONTEXT_FILE_NAMES=[".codemux-no-context-file"]',
       ]);
     } finally {
       // Finalize even when an assertion fails: a home left tracked keeps

@@ -57,6 +57,8 @@ import type { AgentId, AutonomyLevel, ResultUsageBlock } from "./types.js";
 import { MAX_CALL_LOG_LINE_BYTES } from "./call-log-reader.js";
 import { tightenDirectory, tightenFile } from "./call-log-tighten.js";
 import { settledLedgerUsage } from "./cost-estimate.js";
+import { ledgerCostSource, withoutCostStatement, type CostSource } from "./cost-source.js";
+export { costSourceFor, type CostSource } from "./cost-source.js";
 export {
   readCallLog,
   streamCallLog,
@@ -73,31 +75,6 @@ export const CALL_LOG_ENV = "CODEMUX_CALL_LOG";
  * set for its own reasons (review ul4). */
 export const CALL_LOG_TEST_ENV = "CODEMUX_TEST_LEDGER";
 const CALL_LOG_BASENAME = "calls.jsonl";
-
-/** What the ledger claims about `usage.cost_usd`: a figure the provider
- * bills per call, an estimate the harness itself folded (claude and zai
- * report a session-lifetime number, not a per-call bill), or a zero the
- * subscription covers (opencode reports 0 on a Claude subscription), or
- * on a `complete` record codemux's own price-table estimate (docs/complete.md).
- * Null when no cost was reported. See docs/results-and-usage.md. */
-export type CostSource = "billed" | "harness-estimate" | "subscription-zero" | "price-table";
-
-/** The classifier for harness records, run by the writer (appendCallRecord)
- * after completeCostSource, which classifies `complete` records: claude and zai
- * report an estimate whatever the figure; on every other harness a zero
- * means the subscription covered the call; anything else with a figure was
- * billed. No figure, no claim. */
-export function costSourceFor(
-  agent: AgentId | null,
-  costUsd: number | null
-): CostSource | null {
-  if (costUsd === null) return null;
-  // Only `complete` records carry no agent, and codemux priced them.
-  if (agent === null) return "price-table";
-  if (agent === "claude" || agent === "zai") return "harness-estimate";
-  if (costUsd === 0) return "subscription-zero";
-  return "billed";
-}
 
 /** One JSONL record: one finished harness call. `ts` marks the start of the
  * call, turn, or session; `duration_ms` carries the wall time from there.
@@ -298,7 +275,10 @@ export function appendCallRecord(
       labels: record.labels ?? null,
     };
     record.usage = settledLedgerUsage(record); // after the strip: the stored model is the one priced
-    record.cost_source = completeCostSource(record) ?? costSourceFor(record.agent, record.usage.cost_usd);
+    // The harness's own statement about its figure (usage.cost_source) is
+    // read into the record's claim and not stored a second time.
+    record.cost_source = ledgerCostSource(record);
+    record.usage = withoutCostStatement(record.usage);
     const dir = dirname(path);
     // Whether mkdirSync is about to create the directory decides if
     // codemux may tighten it: an existing path — a symlink included —
@@ -390,13 +370,6 @@ export function appendCallRecord(
         : `codemux: could not append to the call log at ${path}: ${message}`
     );
   }
-}
-
-/** A `complete` record's cost claim: "billed" only when src/complete/ stated the provider reported the charge. */
-function completeCostSource(record: CallRecord): CostSource | null | undefined {
-  if (record.kind !== "complete") return undefined;
-  if (record.usage.cost_usd === null) return null;
-  return record.cost_source === "billed" ? "billed" : "price-table";
 }
 
 function warnOnce(message: string): void {

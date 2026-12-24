@@ -36,6 +36,8 @@ import {
   type InputRejectionReason,
 } from "./protocol.js";
 import { TurnDriverTurns } from "./turn-driver-turns.js";
+import { SAFE_SESSION_ID_PATTERN } from "./id-pattern.js";
+import { emptyUsage } from "../result-envelope.js";
 import type { TurnAgentDriverOptions } from "./turn-driver-core.js";
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -137,7 +139,7 @@ export class TurnAgentSessionDriver extends TurnDriverTurns {
    * line-stream profile applies its parse per line; a whole-stdout
    * profile buffers until the turn's exit parses the fold. */
   handleHarnessLine(line: string): void {
-    if (this.settled) return;
+    if (this.settled || this.takeMoveLine(line)) return;
     this.applyLine(line);
   }
 
@@ -255,6 +257,17 @@ export class TurnAgentSessionDriver extends TurnDriverTurns {
         // turn ends with the session instead of spawning a child the end
         // path no longer owns.
         if (this.finished) return;
+        this.turnInterrupted = false;
+        this.turnLeaderExited = false;
+        // Subclasses with a wire interrupt keep their own turn timers.
+        if (this.options.turnTimeoutMs != null && Object.getPrototypeOf(this) === TurnAgentSessionDriver.prototype) {
+          // Once the harness itself has exited, the deadline does nothing:
+          // the turn it finished is not an interrupted one, and the process's
+          // end path (process.ts runEndPath) already killed what the harness
+          // left running, at its exit. A stop request is a no-op by then.
+          this.stopTimer = setTimeout(() => { if (!this.turnLeaderExited) this.stopTurnChild(); }, this.options.turnTimeoutMs);
+          this.stopTimer.unref?.();
+        }
         void this.startTurn(harnessText);
         return;
       }
@@ -263,7 +276,55 @@ export class TurnAgentSessionDriver extends TurnDriverTurns {
         void this.finish("shutdown", 0);
         return;
       }
+      case "interrupt": {
+        this.ack(inputSeq, true);
+        this.stopTurnChild();
+        return;
+      }
     }
+  }
+
+  /** Stop-child interrupt, the OpenCode shape: the turn's process tree is
+   * stopped and the session stays open. The harness keeps what it had
+   * stored of the turn; an in-flight tool is lost with its process. */
+  protected stopTurnChild(): void {
+    // A harness that already exited has answered its turn: the interrupt
+    // stops nothing, and the turn keeps the verdict of its output.
+    if (this.fsm.state !== "turn_active" || this.finished || this.turnLeaderExited) return;
+    this.turnInterrupted = true;
+    this.turnProc?.requestStop();
+  }
+
+  /** A resumed turn that ran as a fork answered under a new native id. */
+  protected override adoptSessionId(sessionId: string): void {
+    if (this.sessionId !== null && !this.adoptForkedTurn(this.turnStdout.join("\n"))) return;
+    super.adoptSessionId(sessionId);
+  }
+
+  /** The verdict of an interrupted turn. A session that already has its
+   * identity completes the turn as `interrupted`, whatever the stopped
+   * process printed. A deferred first turn still needs the id from the
+   * partial output; without one the ordinary verdict ends the session as
+   * untrackable. */
+  private completeInterruptedTurn(outcome: SessionChildOutcome): boolean {
+    const stdout = this.turnStdout.join("\n");
+    // A stopped fork still made its copy: the next turn continues from it.
+    if (!this.adoptForkedTurn(stdout)) return true;
+    if (this.sessionId === null) {
+      const verdict = this.options.profile.parseTurnOutput?.(stdout, this.nativeSessionId(), { tools: this.options.tools });
+      const complete = verdict !== undefined && !verdict.noWire && !verdict.wrongSession && !verdict.noSessionId && verdict.sessionId !== null;
+      // A turn stopped before its result still named its session when the
+      // harness prints the id first (goose's banner): the session stays resumable.
+      const id = complete ? verdict.sessionId : this.options.profile.interruptedSessionId?.(stdout) ?? null;
+      if (id === null || !SAFE_SESSION_ID_PATTERN.test(id)) return false;
+      const finishedBefore = this.finished;
+      this.adoptSessionId(id);
+      if (this.finished && !finishedBefore) return true;
+      if (complete) this.turnUsage = verdict.usage;
+    }
+    const exit = outcome.code !== null ? `code ${outcome.code}` : `signal ${outcome.signal ?? "unknown"}`;
+    this.completeTurnPair(false, exit, this.turnUsage ?? emptyUsage());
+    return true;
   }
 
   /** The caller closed stdin: the graceful end, exit 0. A read error is
@@ -295,18 +356,44 @@ export class TurnAgentSessionDriver extends TurnDriverTurns {
     return harnessLineDeliverable(text);
   }
 
+  /** The harness closed its stdout. A line driver waits for the process to
+   * exit; a driver that reads a protocol from stdout fails a turn whose
+   * protocol had not finished (review 17, edges 5). */
+  handleHarnessEnd(): void {}
+
+  /** What every turn completion owes before its verdict, for a subclass
+   * that completes an interrupted turn itself and so does not reach
+   * completeTurn below: a move the turn made is recorded, and the private
+   * home is settled. False when the home could not be settled: the fatal
+   * is emitted, the session is ending, and the caller completes nothing. */
+  protected settleInterruptedTurn(): boolean {
+    this.settleTurnMove();
+    if (this.settlePrivateHome()) return true;
+    void this.finish("crash", 1);
+    return false;
+  }
+
   /** Turn-per-process verdict, carrier-routed: a whole-stdout profile
    * parses the buffered fold once; a line-stream profile reads the
    * events its stream already applied. Both land in the shared identity
    * rules of turn-driver-turns.ts. */
   protected completeTurn(outcome: SessionChildOutcome): void {
     this.lastChildOutcome = outcome;
-    this.sawHarnessFailure ||= harnessFailed(outcome);
+    this.settleTurnMove();
+    if (this.stopTimer !== null) clearTimeout(this.stopTimer);
+    this.stopTimer = null;
+    const interrupted = this.turnInterrupted;
+    this.sawHarnessFailure ||= !interrupted && harnessFailed(outcome);
     // The synthesis in finish may have answered the turn already (the
     // settled guard above missed nothing; this is the second line of
     // defense for the FSM race).
     if (this.fsm.state !== "turn_active") return;
     this.turnProc = null;
+    if (interrupted) {
+      const done = this.completeInterruptedTurn(outcome);
+      this.turnInterrupted = false;
+      if (done) return;
+    }
     if (this.options.profile.parseStreamLine !== undefined) {
       this.applyStreamVerdict(outcome);
       return;
@@ -354,6 +441,8 @@ export class TurnAgentSessionDriver extends TurnDriverTurns {
       clearTimeout(this.sessionTimer);
       this.sessionTimer = null;
     }
+    if (this.stopTimer !== null) clearTimeout(this.stopTimer);
+    this.stopTimer = null;
   }
 }
 

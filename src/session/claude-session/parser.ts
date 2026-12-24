@@ -19,6 +19,9 @@ export type ClaudeParse =
   | { kind: "init"; sessionId: string; model: string | null }
   | { kind: "assistant_model"; model: string }
   | { kind: "assistant_delta"; text: string }
+  /** The token counts of one finished model request (the stream's
+   * `message_start` and `message_delta` usage, merged). */
+  | { kind: "request_usage"; usage: ResultUsageBlock }
   | { kind: "assistant_text"; text: string }
   | { kind: "tool_call"; callId: string; name: string; input: Record<string, unknown> }
   | { kind: "tool_result"; callId: string; output: unknown; isError: boolean }
@@ -42,6 +45,10 @@ export type ClaudeParse =
        * absent or not an object (the round-211 record check) — the
        * provider's own model report for the turn. */
       models: string[];
+      /** The result names a task notification as the origin of its turn
+       * (`origin.kind`, Claude Code 2.1.337): a turn the harness ran on
+       * its own when a background task finished, not one the caller opened. */
+      ownTurn?: boolean;
     }
   /** The harness refused one of codemux's own control requests (an
    * interrupt): the protocol's `subtype: "error"` answer (review live22). */
@@ -80,10 +87,12 @@ const SESSION_STAMPED_TYPES = new Set([
  * reports non-UTF-8 and oversize before this runs) — while a valid JSON
  * object of unrecognized shape is `unknown`. Usage is never taken from
  * assistant frames (§4.2): turn usage comes from the `result` event
- * only.
+ * only, and each streamed request's own usage is a `request_usage` fact.
  */
 export class ClaudeStreamParser {
   private initSeen = false;
+  /** The usage keys `message_start` named for the request being streamed. */
+  private requestUsage: Record<string, unknown> = {};
 
   feed(line: string, context: ClaudeParseContext): ClaudeParse[] {
     let event: Record<string, unknown>;
@@ -242,8 +251,24 @@ export class ClaudeStreamParser {
             return text.length > 0 ? [{ kind: "assistant_delta", text }] : [{ kind: "unknown" }];
           }
         }
-        // message_start/block_start/block_stop/message_delta/message_stop:
-        // stream framing, recognized but unmapped — tier-1 passthrough.
+        // One model request's usage: `message_start` names the input and
+        // cache counts, `message_delta` the final output count (and, on
+        // newer wires, the others again). The merged block is one `usage`
+        // event; the turn's own usage still comes from `result` alone.
+        const usageOf = (value: unknown): Record<string, unknown> | null =>
+          typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+        if (typed["type"] === "message_start") {
+          this.requestUsage = usageOf(usageOf(typed["message"])?.["usage"]) ?? {};
+        } else if (typed["type"] === "message_delta") {
+          const final = usageOf(typed["usage"]);
+          if (final !== null) {
+            const usage = normalizeClaudeUsage({ ...this.requestUsage, ...final }, null);
+            this.requestUsage = {};
+            return [{ kind: "request_usage", usage }];
+          }
+        }
+        // message_start/block_start/block_stop/message_stop: stream
+        // framing, recognized but unmapped — tier-1 passthrough.
         return [{ kind: "unknown" }];
       }
       case "result": {
@@ -275,6 +300,7 @@ export class ClaudeStreamParser {
             // position, never a model name — so no models are read from
             // it at all.
             models: resultModelUsageKeys(event["modelUsage"]),
+            ownTurn: resultOrigin(event["origin"]) === "task-notification",
           },
         ];
       }
@@ -351,6 +377,13 @@ export class ClaudeStreamParser {
 
 function isInputObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The `origin.kind` of a result frame, null when it names none. */
+function resultOrigin(value: unknown): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const kind = (value as Record<string, unknown>)["kind"];
+  return typeof kind === "string" ? kind : null;
 }
 
 /** The `modelUsage` keys of a result frame, empty when the field is

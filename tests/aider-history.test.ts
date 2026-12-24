@@ -25,6 +25,10 @@ import {
   readAiderHistoryDelta,
 } from "../src/aider-history.js";
 import { aiderHistoryHeader, extractAiderReply } from "../src/aider-history-text.js";
+import { aiderInstallEnvironment } from "./helpers/aider-install.js";
+
+/** A hermetic command that will run needs an installed aider to resolve its entry point. */
+const INSTALLED = { PATH: aiderInstallEnvironment().PATH };
 
 describe("aider chat history extraction", () => {
   const history = (body: string): string =>
@@ -202,7 +206,7 @@ describe("aider chat history file", () => {
   });
 
   test("prepareRun swaps the chat history pin for a per-run file", () => {
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const before = adapter.buildRunCommand({ agent: "aider", prompt: "p" });
     expect(before[before.indexOf("--chat-history-file") + 1]).toBe("/dev/null");
     const request = { agent: "aider" as const, prompt: "p", hermetic: true };
@@ -230,7 +234,7 @@ describe("aider chat history file", () => {
   });
 
   test("processRunResult reads the answer from the run's history", () => {
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const request = { agent: "aider" as const, prompt: "p", hermetic: true };
     const context = adapter.prepareRun(request);
     prepared.push({ adapter, context });
@@ -256,7 +260,7 @@ describe("aider chat history file", () => {
     // outside it — and read a harness-grown file without bound. Both
     // refusals leave stdout as the answer, the check's fail-closed
     // default.
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const request = { agent: "aider" as const, prompt: "p", hermetic: true };
     const context = adapter.prepareRun(request);
     prepared.push({ adapter, context });
@@ -295,7 +299,7 @@ describe("aider chat history file", () => {
     // was corrupt. The session reads are a bounded slice past a byte
     // offset (readAiderHistoryDelta) and a content-free size probe
     // (aiderHistorySizeBytes) instead.
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const request = { agent: "aider" as const, prompt: "p", hermetic: true };
     const context = adapter.prepareRun(request);
     prepared.push({ adapter, context });
@@ -375,7 +379,7 @@ describe("aider chat history file", () => {
     // closed on stdout. The read runs in a child process, so a regression
     // fails this test instead of hanging the whole suite.
     if (process.platform === "win32") return;
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const request = { agent: "aider" as const, prompt: "p", hermetic: true };
     const context = adapter.prepareRun(request);
     prepared.push({ adapter, context });
@@ -400,7 +404,7 @@ describe("aider chat history file", () => {
   });
 
   test("without a prepared history no answer is certified", () => {
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const processed = adapter.processRunResult(runResult("banner\nOK"), {
       agent: "aider",
       prompt: "p",
@@ -410,7 +414,7 @@ describe("aider chat history file", () => {
   });
 
   test("the scan surface appends the full history, reasoning included", () => {
-    const adapter = new AiderAdapter({}, home());
+    const adapter = new AiderAdapter(INSTALLED, home());
     const request = { agent: "aider" as const, prompt: "p", hermetic: true };
     const context = adapter.prepareRun(request);
     prepared.push({ adapter, context });

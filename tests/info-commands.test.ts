@@ -12,9 +12,12 @@ import { AUTONOMY_EQUIVALENCE } from "../src/autonomy.js";
 import { HERMETIC_CHECK_CHANNELS } from "../src/hermetic-check-channels.js";
 import { PARITY, agentsSupporting } from "../src/parity/index.js";
 import { SERVED_MODEL_EVIDENCE_HARNESSES, SESSION_SERVED_MODEL } from "../src/result-envelope/index.js";
+import { METER_SERVED_AGENTS } from "../src/provider-meter/route.js";
 import { createFakeBinaryEnv, minimalPath } from "./helpers/cli.js";
 import { cleanupFixtureHomes, fakeScodeHelp, fakeUsagemux, fixtureHome, runDoctor } from "./helpers/doctor.js";
 import { withVerifyExecutables } from "./helpers/verify.js";
+import { EVENTS_COVERAGE } from "../src/events-out-coverage.js";
+import { isUnproven } from "../src/unproven-carriers.js";
 
 afterAll(() => cleanupFixtureHomes(homes));
 
@@ -60,7 +63,9 @@ describe("information commands", () => {
     expect(result.output).toContain("| goose | env | env | env | env |");
     // Every agent has a session driver now, so every Sessions cell names
     // the session mapping and none reads "no sessions".
-    expect(result.output).toContain("| openhands | scode | scode | scode | default | same flags as run |");
+    expect(result.output).toContain("| droid | default | native | native | native | same flags as run |");
+    // The four harnesses that ask over ACP name their low turn.
+    for (const acp of ["`kimi acp`", "`opencode acp`", "`goose acp`", "`openhands acp`"]) expect(result.output).toContain(`a session turn at low runs over ${acp}`);
     expect(result.output).not.toContain("no sessions");
     expect(result.output).toContain("session mapping differs by design");
   });
@@ -104,6 +109,7 @@ describe("information commands", () => {
           : null,
         caps.supportsProviderOverride ? "provider" : null,
         caps.supportsResultJson ? "result-json" : null,
+        isUnproven("run.events-out", adapter.id) ? null : `events(${EVENTS_COVERAGE[adapter.id].contents})`,
         caps.budgetLimit ? "budget" : null,
         SESSION_AGENTS[adapter.id] === undefined ? null
           : SESSION_AGENTS[adapter.id]?.approvals === "ask" ? "sessions(permissions)" : "sessions(no-permissions)",
@@ -112,10 +118,8 @@ describe("information commands", () => {
     }
     // The (run) qualifiers follow the TUI declarations (tui.model,
     // tui.effort): droid, opencode, and qwen gained the interactive form of
-    // -m and --effort in the parity pass, so every model or effort adapter
-    // now carries both flags in its TUI and no "(run)" label is printed.
-    // Exact label membership, because a substring check reads "model(run)"
-    // as "model".
+    // -m and --effort in the parity pass. Exact label membership, because
+    // a substring check reads "model(run)" as "model".
     const labels = (id: string): string[] => {
       const line = [...result.output.matchAll(/^  [✅❌] (\S+)(?: \[([^\]]*)\])?$/gm)]
         .find((match) => match[1] === id);
@@ -127,7 +131,13 @@ describe("information commands", () => {
       expect(labels(id)).not.toContain("model(run)");
       expect(labels(id)).not.toContain("effort(run)");
     }
-    expect([...printed.values()].flat().filter((label) => label.endsWith("(run)"))).toEqual([]);
+    // Every adapter with an effort carrier has it in TUI too (Gemini and
+    // OpenHands through the private settings file their runs use, Cursor
+    // through the model id), so no label is marked run-only.
+    expect(PARITY.cursor["tui.effort"].state).toBe("supported");
+    expect([...printed.entries()].flatMap(([id, list]) =>
+      list.filter((label) => label.endsWith("(run)")).map((label) => `${id}:${label}`))).toEqual([]);
+    for (const id of ["gemini", "openhands"]) expect(labels(id)).toContain("effort");
     expect(labels("claude")).toContain("model");
     expect(labels("claude")).not.toContain("model(run)");
     expect(labels("claude")).toContain("budget");
@@ -150,14 +160,14 @@ describe("information commands", () => {
         available: boolean;
         binary: string;
         capabilities: {
-          hermetic: boolean; resultJson: boolean; budgetLimit: boolean; toolsNoneRequiresHermetic: boolean;
+          hermetic: boolean; resultJson: boolean; eventsOut: string | null; budgetLimit: boolean; toolsNoneRequiresHermetic: boolean;
           toolsNoneRequiresReadOnly: boolean; isolationRequiresReadOnly: boolean; effortLevels: string[] | null;
           providerOverride: boolean; sessions: boolean; model: boolean; effort: boolean; toolsNone: boolean;
           sessionPermissions: boolean; sessionPermissionsNote: string | null;
           sessionHermetic: boolean; checkHermetic: boolean;
           limitations: Record<string, { reason: string; evidence: string }>;
           tui: { model: boolean; effort: boolean };
-          experimentMcp: boolean; experimentPrefix: string | null; servedModelEvidence: boolean;
+          experimentMcp: boolean; experimentPrefix: string | null; servedModelEvidence: boolean; meterServedModel: boolean;
           sessionServedModel: string[];
           autonomyCarrier: Record<string, string>;
         };
@@ -175,6 +185,8 @@ describe("information commands", () => {
       expect(agent.capabilities, agent.id).toEqual({
         hermetic: caps.supportsHermetic === true,
         resultJson: caps.supportsResultJson === true,
+        // The contents of --events-out, or null where the option is refused for lack of a live proof.
+        eventsOut: PARITY[adapter.id]["run.events-out"].state === "supported" ? EVENTS_COVERAGE[adapter.id].contents : null,
         budgetLimit: caps.budgetLimit === true,
         toolsNoneRequiresHermetic: caps.toolsNoneRequiresHermetic === true,
         toolsNoneRequiresReadOnly: caps.toolsNoneRequiresReadOnly === true || caps.isolationRequiresReadOnly === true,
@@ -193,6 +205,7 @@ describe("information commands", () => {
         experimentMcp: EXPERIMENT_MCP_HARNESSES[adapter.id] !== undefined,
         experimentPrefix: EXPERIMENT_MCP_HARNESSES[adapter.id]?.[0] ?? null,
         servedModelEvidence: SERVED_MODEL_EVIDENCE_HARNESSES.has(adapter.id),
+        meterServedModel: METER_SERVED_AGENTS.has(adapter.id),
         // The session wire's served-model sources mirror the src table
         // exactly (design P5): empty means the driver reports none yet.
         sessionServedModel: SESSION_SERVED_MODEL[adapter.id] ?? [],
@@ -210,7 +223,10 @@ describe("information commands", () => {
     // native cap): stated here so a new adapter that gains a native cap
     // shows up as a deliberate change to this test.
     const byId = new Map(listing.agents.map((agent) => [agent.id, agent.capabilities.budgetLimit]));
-    expect(agentsSupporting("run.max-budget-usd").sort()).toEqual(["claude", "pi", "zai"]);
+    // codex and opencode: kept by codemux's default-route meter on run and check.
+    // agy and aider through qwen: kept by the meter on a provider-override run only.
+    // cursor: kept from its own chat record on run and check.
+    expect(agentsSupporting("run.max-budget-usd").sort()).toEqual(["agy", "aider","claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"]);
     expect([...byId.entries()].filter(([, value]) => value).map(([id]) => id).sort())
       .toEqual(agentsSupporting("run.max-budget-usd").sort());
   });
@@ -410,8 +426,10 @@ test("the conditional list labels name the adapters that enforce them (audit A9)
   // src/adapters/agy.ts), so no adapter declares a read-only condition.
   expect(PARITY.codex["run.tools-none.writable-autonomy"].state).toBe("supported");
   expect(caps("codex").toolsNoneRequiresReadOnly).toBe(false);
-  expect(PARITY.opencode["run.tools-none.plain"].state).toBe("harness-limitation");
-  expect(caps("opencode").toolsNoneRequiresHermetic).toBe(true);
+  expect(PARITY.opencode["run.tools-none.plain"].state).toBe("supported");
+  expect(PARITY.openhands["run.tools-none.plain"].state).toBe("supported");
+  expect(caps("opencode").toolsNoneRequiresHermetic).toBe(false);
+  expect(caps("openhands").toolsNoneRequiresHermetic).toBeUndefined();
   expect(getAllAdapters().filter((adapter) => adapter.capabilities().toolsNoneRequiresReadOnly === true)).toEqual([]);
   expect(caps("claude").toolsNoneRequiresReadOnly).toBeUndefined();
   expect(caps("agy").isolationRequiresReadOnly).toBeUndefined();

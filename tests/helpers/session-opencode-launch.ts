@@ -61,7 +61,9 @@ export function opencodeLaunchFixture() {
     return () => mock.mockRestore();
   };
   const args = (flags: string[]) => [
-    "-a", "opencode", "-s", "--auto", "low", "--cwd", workdir,
+    // The `run` launcher is under test. At low a turn runs over `opencode acp` (tests/session-acp-print-bridge.test.ts),
+    // with the Playwright server too, so that case runs at read-only: below medium, where the tool filter stands in front of the server.
+    "-a", "opencode", "-s", "--auto", flags.includes("--enable-playwright-mcp") ? "read-only" : "medium", "--cwd", workdir,
     "--timeout", "5", "--shutdown-grace", "0.1", "--no-author-prefix",
     "--pass-env", "FAKE_STATE_DIR,CODEMUX_TEST_SCODE_ARGV", ...flags,
   ];

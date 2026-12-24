@@ -1,5 +1,6 @@
-import type { ResultUsageBlock } from "../types.js";
-import { emptyUsage, markOverflowed, reportedCount, reportedTokenCount, safeTokenSum } from "./common.js";
+import { answerBlockFields } from "../answer-complete.js";
+import type { CodemuxResultBlock, ResultUsageBlock, RunRequest, RunResult } from "../types.js";
+import { appendDiagnostic, boundResultEnvelope, emptyUsage, markOverflowed, reportedCount, reportedTokenCount, safeTokenSum } from "./common.js";
 
 /** Aider 0.86.2 analytics.py writes local JSONL even with --no-analytics.
  * message_send carries native output counts under --no-stream and a running
@@ -49,4 +50,47 @@ export function parseAiderAnalytics(text: string): {
  * is `Model <name> has hit a token limit!` (base_coder.py:1654). */
 export function aiderReportedLengthStop(text: string): boolean {
   return /^Model .+ has hit a token limit!$/mu.test(text);
+}
+
+/** The answer field of an Aider result envelope. */
+export const AIDER_ANSWER_FIELD = "reply";
+
+/**
+ * The result envelope of an Aider run. Aider 0.86.2 has no JSON output
+ * mode, so codemux builds the envelope itself, as it does for Codex and
+ * OpenCode: the answer is the reply read from the run's private chat
+ * history (never the terminal transcript, which carries Aider's banner
+ * and token summary), and the usage is what Aider's own analytics file
+ * reported. Aider names no served model; on an override run the provider
+ * meter supplies it. An empty or unreadable reply fails the run: a
+ * transcript is not an answer.
+ */
+export function aiderResult(result: RunResult, request: RunRequest, reply: string, truncated: boolean, recording: string | null = null): RunResult {
+  const agent = "aider" as const;
+  const usage = result.usage ?? emptyUsage();
+  const failure = !result.success || result.exitCode !== 0 || reply.trim() === "" ? "harness-error" : null;
+  const block: CodemuxResultBlock = {
+    agent,
+    labels: request.labels ?? null,
+    model_alias: request.modelAlias ?? null,
+    model: request.model ?? null,
+    served_model: result.servedModel ?? null,
+    usage,
+    session_id: null,
+    recording,
+    failure_code: failure,
+    ...answerBlockFields({ messages: reply === "" ? [] : [reply], truncated }, reply === "" ? null : reply),
+  };
+  const envelope = `${JSON.stringify({ [AIDER_ANSWER_FIELD]: reply, usage, codemux: block })}\n`;
+  const silent = failure !== null && result.success && result.exitCode === 0;
+  return boundResultEnvelope(agent, {
+    ...result,
+    stdout: envelope,
+    usage,
+    ...(silent ? {
+      success: false,
+      exitCode: 1,
+      stderr: appendDiagnostic(result.stderr, "codemux: aider wrote no reply to its chat history, so this --result-json run fails even though the harness exited 0"),
+    } : {}),
+  }, usage, result.servedModel ?? null);
 }

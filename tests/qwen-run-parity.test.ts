@@ -474,7 +474,7 @@ describe("qwen --hermetic, --tools none, --no-web, and Playwright MCP", () => {
       const a = adapter(home, { PATH: `${root}:${process.env.PATH ?? ""}` });
       const context: RunContext = {};
       const cmd = a.buildRunCommand(
-        { agent: "qwen", prompt: "p", sandboxed: true, enablePlaywrightMcp: true, cwd },
+        { agent: "qwen", prompt: "p", sandboxed: true, enablePlaywrightMcp: true, cwd, autonomy: "high" },
         context
       );
       expect(cmd).toContain("--safe-mode");

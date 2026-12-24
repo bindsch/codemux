@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { opendirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readUtf8FileBounded } from "../file-io.js";
+import { geminiSessionFiles } from "./gemini-store-guard.js";
 import { emptyUsage } from "../result-envelope.js";
 import { reportedTokenCount, safeTokenSum } from "../result-envelope/common.js";
 
@@ -29,17 +30,24 @@ export function readGeminiAcpTranscript(brandHome: string, cwd: string, sessionI
     if (typeof slug !== "string" || !/^[a-zA-Z0-9_-]+$/.test(slug)) return null;
     const chats = join(brandHome, "tmp", slug, "chats");
     const directory = opendirSync(chats);
-    let selected: string | null = null;
+    let named: string[] = [];
     try {
       let count = 0;
       for (let entry = directory.readSync(); entry !== null; entry = directory.readSync()) {
         if (++count > GEMINI_TRANSCRIPT_MAX_ENTRIES) return null;
         if (!entry.name.startsWith("session-") || !entry.name.endsWith(`-${sessionId.slice(0, 8)}.jsonl`)) continue;
-        if (!entry.isFile() || selected !== null) return null;
-        selected = join(chats, entry.name);
+        if (!entry.isFile()) return null;
+        named.push(entry.name);
       }
     } finally { directory.closeSync(); }
-    if (selected === null) return null;
+    // A load leaves a file without messages beside the transcript
+    // (gemini-store-guard.ts): the one file with messages is the transcript.
+    if (named.length > 1) {
+      const transcripts = geminiSessionFiles(brandHome, cwd, sessionId)?.transcripts ?? [];
+      named = named.filter((name) => transcripts.includes(name));
+    }
+    if (named.length !== 1) return null;
+    const selected = join(chats, named[0]!);
     const text = readUtf8FileBounded(selected, { maxBytes: GEMINI_TRANSCRIPT_MAX_BYTES, label: "Gemini transcript", noFollow: true });
     const lines = text.trimEnd().split("\n");
     const metadata = JSON.parse(lines.shift()!);

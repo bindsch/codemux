@@ -216,3 +216,9 @@ describe("Gemini native ACP transport", () => {
     await expect(prompt).rejects.toThrow("too many pending permissions");
   });
 });
+
+// Review of 2026-12-09: --skip-trust belongs to sandboxed turns only.
+test("a sandboxed Gemini session turn trusts the caller's directory; an unsandboxed one does not", () => {
+  expect(buildGeminiAcpCommand({ autonomy: "low", sandboxed: true })).toEqual(["gemini", "--sandbox=false", "--skip-trust", "--acp", "--approval-mode", "default"]);
+  expect(buildGeminiAcpCommand({ autonomy: "low", sandboxed: false })).not.toContain("--skip-trust");
+});

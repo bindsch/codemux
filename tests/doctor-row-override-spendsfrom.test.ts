@@ -101,25 +101,26 @@ describe("a complete provider override replaces the native login", () => {
   });
 
   test("a complete override on a harness without the capability is OVERRIDE-INVALID, not a login (review round 43)", async () => {
-    // agy is the one run.provider-override limitation left (copilot and
-    // gemini gained their overrides in the parity passes): no carrier
-    // routes a run to another endpoint, so a complete trio still cannot
-    // authenticate anything.
-    expect(PARITY.agy["run.provider-override"].state).toBe("harness-limitation");
+    // cursor is the one run.provider-override limitation left (copilot,
+    // gemini and agy gained their overrides in the parity passes): its
+    // endpoint setting selects the account backend, so a complete trio
+    // still cannot authenticate anything.
+    expect(PARITY.cursor["run.provider-override"].state).toBe("harness-limitation");
+    expect(PARITY.agy["run.provider-override"].state).toBe("supported");
     const home = fixtureHome({}, homes);
     const { row } = await rowFor(
-      "agy",
-      { agy: `if [ "$1" = "--version" ]; then printf '1.5.25\\n'; exit 0; fi; exit 0` },
+      "cursor",
+      { "cursor-agent": `if [ "$1" = "--version" ]; then printf '2026.12.10\\n'; exit 0; fi; exit 0` },
       home,
       {
-        CODEMUX_AGY_PROVIDER_BASE_URL: "https://provider.example/v1",
-        CODEMUX_AGY_PROVIDER_API_KEY: "test-key-do-not-print",
-        CODEMUX_AGY_PROVIDER_MODEL: "x",
+        CODEMUX_CURSOR_PROVIDER_BASE_URL: "https://provider.example/v1",
+        CODEMUX_CURSOR_PROVIDER_API_KEY: "test-key-do-not-print",
+        CODEMUX_CURSOR_PROVIDER_MODEL: "x",
       },
       getDefaultConfig().quota
     );
     expect(row.state, JSON.stringify(row)).toBe("OVERRIDE-INVALID");
-    expect(row.detail.join("\n")).toContain("agy does not support a provider override");
+    expect(row.detail.join("\n")).toContain("cursor provider override is unsupported");
     expect(row.detail.join("\n")).not.toContain("test-key-do-not-print");
   });
 
@@ -220,7 +221,7 @@ describe("the usage verdict follows the gate's configured budget (review round 4
 });
 
 describe("the override column asks the adapter (review round 45)", () => {
-  test("a complete override with a cap the adapter cannot carry is OVERRIDE-INVALID with the adapter's reason", async () => {
+  test("a cap the harness cannot carry but a run's provider meter can is not OVERRIDE-INVALID", async () => {
     const home = fixtureHome({}, homes);
     const { row } = await rowFor(
       "droid",
@@ -237,8 +238,12 @@ describe("the override column asks the adapter (review round 45)", () => {
     // The expect message carries the whole row: a wrong state here has
     // been a load-order ghost (a state this arm's inputs cannot produce
     // in isolation), and the row's own columns are the evidence.
-    expect(row.state, JSON.stringify(row)).toBe("OVERRIDE-INVALID");
-    expect(row.detail.join("\n")).toContain("context cap cannot ride the override");
+    // Droid has no context-window field; on run and check the meter keeps
+    // the cap (src/provider-meter/), so the row judges the override as a
+    // run would. The adapter's own refusal still stands for sessions.
+    expect(row.state, JSON.stringify(row)).not.toBe("OVERRIDE-INVALID");
+    expect(row.detail.join("\n")).toContain("provider override set; the native login and the native usage window are not used");
+    expect(row.detail.join("\n")).not.toContain("cannot ride the override");
     expect(row.detail.join("\n")).not.toContain("test-key-do-not-print");
   });
 });

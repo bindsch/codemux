@@ -71,9 +71,8 @@ describe("provider targets", () => {
   test.each(["agy", "aider", "cline", "copilot", "gemini", "goose", "opencode", "openhands", "pi"] as AgentId[])(
     "%s without an override is refused with its reason, and works with one", (agent) => {
       expect(() => providerNetTargets(agent, undefined)).toThrow(UsageRefusalError);
-      expect(() => providerNetTargets(agent, undefined)).toThrow(agent === "agy"
-        ? `--sandbox-provider-net is not available for agy: agy ${PROVIDER_NET_OVERRIDE_REASON.agy}, and agy takes no provider override`
-        : `--sandbox-provider-net needs a provider override for ${agent}: ${agent} ${PROVIDER_NET_OVERRIDE_REASON[agent]}`);
+      expect(() => providerNetTargets(agent, undefined))
+        .toThrow(`--sandbox-provider-net needs a provider override for ${agent}: ${agent} ${PROVIDER_NET_OVERRIDE_REASON[agent]}`);
       expect(providerNetTargets(agent, "https://llm.example.org/v1")).toEqual([{ host: "llm.example.org", port: 443 }]);
     });
 

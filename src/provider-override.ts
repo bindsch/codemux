@@ -36,6 +36,9 @@
  * Blank values count as unset, so an exported empty variable is harmless.
  */
 
+import type { ModelPrice } from "./complete/prices.js";
+import { meterCarriesCap, routedApiKey, routedBaseUrl, sessionMeterUpstream } from "./provider-meter/route.js";
+import { registerRunSecret, registerUrlSecrets } from "./run-secrets.js";
 import type { AgentId } from "./types.js";
 import { UsageRefusalError, validateModelName } from "./validation.js";
 
@@ -81,10 +84,19 @@ const API_KEY_PATTERN = /^[!-~]+$/;
  * name is set (or every set name is blank). Throws on a half-configured or
  * malformed override — names only in the message, never a value, and never
  * the key.
+ *
+ * While a run's provider meter is up for this override and this
+ * environment object (src/provider-meter/route.ts), the returned base URL
+ * is the meter's loopback URL: that is what an adapter must deliver to the
+ * harness. The route is found by the identity of `environment`, so a copy
+ * of a metered run's environment reads the operator's URL.
+ * `routed: false` returns the operator's own URL, for records and
+ * comparisons that name the endpoint.
  */
 export function readProviderOverride(
   agent: AgentId,
-  environment: NodeJS.ProcessEnv = process.env
+  environment: NodeJS.ProcessEnv = process.env,
+  routed = true
 ): ProviderOverride | null {
   const names = providerOverrideEnvNames(agent);
   const baseUrl = environment[names.baseUrl]?.trim() || undefined;
@@ -177,7 +189,37 @@ export function readProviderOverride(
     }
   }
 
-  return { baseUrl, apiKey, model, maxOutputTokens, maxContextTokens };
+  // The key reaches the child in its environment, its argv or a settings file, by harness: registered once, here.
+  registerRunSecret(apiKey);
+  registerUrlSecrets(baseUrl);
+  // On a run whose meter holds the key, the adapter delivers the route's stand-in (src/project-command-keys.ts).
+  return { baseUrl: routed ? routedBaseUrl(environment, agent, baseUrl) : baseUrl, apiKey: routed ? routedApiKey(environment, agent, baseUrl, apiKey) : apiKey,
+    model, maxOutputTokens, maxContextTokens };
+}
+
+/** The operator's price for an override endpoint, in USD per million
+ * tokens: `CODEMUX_<AGENT>_PROVIDER_INPUT_USD_PER_MTOK` and
+ * `..._OUTPUT_USD_PER_MTOK` together, with an optional
+ * `..._CACHED_INPUT_USD_PER_MTOK`. Null when neither required name is
+ * set. A spend limit on an override run is counted at this price. */
+export function readProviderPrice(agent: AgentId, environment: NodeJS.ProcessEnv = process.env): ModelPrice | null {
+  const prefix = `CODEMUX_${agent.toUpperCase()}_PROVIDER_`;
+  const read = (suffix: string): number | undefined => {
+    const name = `${prefix}${suffix}`;
+    const raw = environment[name]?.trim();
+    if (raw === undefined || raw === "") return undefined;
+    const value = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(value)) throw new UsageRefusalError(`${name} must be a non-negative decimal number of USD per million tokens`);
+    return value;
+  };
+  const input = read("INPUT_USD_PER_MTOK");
+  const output = read("OUTPUT_USD_PER_MTOK");
+  const cachedInput = read("CACHED_INPUT_USD_PER_MTOK");
+  if (input === undefined && output === undefined && cachedInput === undefined) return null;
+  if (input === undefined || output === undefined) {
+    throw new UsageRefusalError(`${prefix}INPUT_USD_PER_MTOK and ${prefix}OUTPUT_USD_PER_MTOK must be set together`);
+  }
+  return { input, output, ...(cachedInput === undefined ? {} : { cachedInput }) };
 }
 
 /** The identity form of a base URL — the part that names the endpoint —
@@ -191,7 +233,10 @@ export function readProviderOverride(
  * key rotation. A string cut, never a URL re-render: `URL.toString()`
  * re-spells the rest (a trailing slash on a bare host, case, encoding)
  * and would silently break comparisons against recorded values. */
-export function providerIdentityBaseUrl(baseUrl: string): string {
+export function providerIdentityBaseUrl(given: string): string {
+  // A session delivers its meter's loopback URL to the harness; the
+  // identity is the operator's endpoint behind it (session/session-meter.ts).
+  const baseUrl = sessionMeterUpstream(given);
   const cut = baseUrl.search(/[?#]/);
   return cut === -1 ? baseUrl : baseUrl.slice(0, cut);
 }
@@ -225,9 +270,13 @@ export function assertProviderCap(
   agent: AgentId,
   override: ProviderOverride | null,
   cap: "maxOutputTokens" | "maxContextTokens",
-  support: ProviderCapSupport
+  support: ProviderCapSupport,
+  /** The adapter serves `run` or `check`, whose launches carry a provider meter. */
+  metered = false
 ): void {
   if (override === null || override[cap] === undefined || support === true) return;
+  // The run's provider meter enforces a cap the harness cannot carry.
+  if (metered && meterCarriesCap(agent, cap)) return;
   const names = providerOverrideEnvNames(agent);
   throw new UsageRefusalError(`${names[cap]} cannot be honored: ${support}`);
 }

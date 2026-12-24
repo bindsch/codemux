@@ -9,6 +9,7 @@ import {
   resolveAutonomyForAdapter,
   resolveEffortForAdapter,
   assertHarnessSupported,
+  parseBudgetUsdOption,
   launchRedirectCheck,
 } from "./cli-runtime.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
@@ -17,10 +18,13 @@ import { resolveModel } from "./config.js";
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig } from "./types.js";
 import { resolveSandboxOptionsForAgent } from "./sandbox-policy.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js";
-import { withKeepEnvExemption } from "./sandbox.js";
+import { sandboxRestrictsNetwork, withKeepEnvExemption } from "./sandbox.js";
+import { openTuiMeter, type TuiMeter } from "./tui-meter.js";
 import { attachPlaywrightSocketDir, finalizePlaywrightSocketDir, usesPlaywrightSandboxDirs } from "./playwright-sandbox.js";
 import type { ExecutableCheck } from "./executable-security.js";
+import { opencodeRealDataDir, opencodeRealStateDir } from "./adapters/opencode-home.js";
+import { prepareStrictTuiLaunch, strictTuiHomeApplies } from "./strict-tui-launch.js";
+import { opencodeStrictRuntimeApplies, opencodeStrictRuntimeEnv } from "./opencode-strict-runtime.js";
 import { runSandboxed } from "./cli-runtime.js";
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
@@ -33,6 +37,7 @@ import { prepareClineTuiLaunch } from "./cline-tui.js";
 import { KimiAdapter } from "./adapters/kimi.js";
 import { prepareKimiTuiLaunch } from "./kimi-tui-launch.js";
 import { DroidAdapter } from "./adapters/droid.js";
+import { CodexAdapter } from "./adapters/codex.js";
 
 export function registerTuiCommand(
   program: Command,
@@ -77,7 +82,7 @@ export function registerTuiCommand(
     .option("--effort <level>", "Reasoning effort: none, minimal, low, medium, high, xhigh, max, ultra")
     .option(
       "--max-budget-usd <amount>",
-      "Refused on tui: Claude Code applies the spend limit to headless runs only; use run"
+      "Spend limit for the whole TUI launch, kept by codemux's provider meter (see docs/cli.md)"
     )
     .option("--pass-env <names>", "Pass comma-separated sensitive environment names")
     .option("--enable-playwright-mcp", "Enable local Playwright MCP inside the sandbox")
@@ -89,6 +94,7 @@ export function registerTuiCommand(
     .option("--no-quota-gate", "Skip the pre-launch usagemux quota check for this invocation")
     .action(async (options, command) => {
       let finalizeTui: (() => void) | undefined;
+      let tuiMeter: TuiMeter | null = null;
       try {
         requireValidConfig();
         const agentId = options.agent as AgentId;
@@ -108,18 +114,8 @@ export function registerTuiCommand(
         if (enablePlaywrightMcp && !options.sandbox) {
           throw new UsageRefusalError("--enable-playwright-mcp requires --sandbox");
         }
-        if (enablePlaywrightMcp && !supportsPlaywrightMcpAgent(agentId)) {
-          throw new UsageRefusalError(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
-        }
-        // Registered so the flag is refused by name (exit 64) instead of
-        // commander's generic parse error (exit 1): Claude Code's own flag
-        // works with --print only, so an interactive session cannot carry
-        // it, whatever the agent.
-        if (options.maxBudgetUsd !== undefined) {
-          throw new UsageRefusalError(
-            "--max-budget-usd is not supported on tui: Claude Code applies the spend limit to headless runs only; use run"
-          );
-        }
+        // Kept by codemux's provider meter for the whole launch (tui-meter.ts).
+        const maxBudgetUsd = parseBudgetUsdOption(options.maxBudgetUsd);
         const sandboxPolicyOverrides = parseSandboxPolicyOverrides({
           sandbox: Boolean(options.sandbox),
           sandboxTrust: options.sandboxTrust,
@@ -166,7 +162,7 @@ export function registerTuiCommand(
         // no-flag spelling everywhere: on a no-TUI-effort adapter it maps
         // to undefined here, or the adapter's own validateTuiRequest would
         // refuse what launches with no flag at all.
-        const resolvedEffort = resolveEffortForAdapter(agentId, caps, requestedEffort);
+        const resolvedEffort = resolveEffortForAdapter(agentId, caps, requestedEffort, { adapter, model, passthroughEnv, cwd: options.cwd, launch: "tui" });
         if (
           requestedEffort !== undefined &&
           requestedEffort !== "none" &&
@@ -181,8 +177,16 @@ export function registerTuiCommand(
             ? undefined
             : resolvedEffort;
         const sandboxOptions = options.sandbox
-          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, sandboxPolicyOverrides), adapter.providerOverride()?.baseUrl)
+          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, { ...sandboxPolicyOverrides, playwrightMcp: enablePlaywrightMcp }), adapter.providerOverride()?.baseUrl ?? (options.sandboxProviderNet ? adapter.ownEndpoint({ agent: agentId, prompt: "", model, passthroughEnv, cwd: options.cwd }) ?? undefined : undefined))
           : undefined;
+
+        // Before validation: the adapter then validates and builds the
+        // launch as a metered one (tui-meter.ts). Null on every launch
+        // without a meter-kept cap or a spend limit.
+        tuiMeter = openTuiMeter(adapter, {
+          model, maxBudgetUsd, passthroughEnv, cwd: options.cwd, printOnly: Boolean(options.printSandbox),
+          networkRestricted: sandboxOptions !== undefined && (Boolean(options.sandboxNoNet) || sandboxOptions.trust === "untrusted" || sandboxRestrictsNetwork(sandboxOptions)),
+        });
 
         // The whole request validates before any availability check, the
         // order the run path holds (its comment near the prompt gates):
@@ -242,7 +246,7 @@ export function registerTuiCommand(
         // version-gated. getTuiEnv is absent on purpose: it may need the
         // sandbox preparation that follows the gate.
         const gateEnv = adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) });
-        await assertHarnessSupported(
+        const harnessVersion = await assertHarnessSupported(
           agentId,
           adapter.binaryName,
           options.cwd,
@@ -251,6 +255,9 @@ export function registerTuiCommand(
           Boolean(options.sandbox),
           passthroughEnv
         );
+        // Codex's TUI flags follow the installed version (src/codex-tui-daemon.ts),
+        // on both launch arms below and in the --print-sandbox preview.
+        if (adapter instanceof CodexAdapter) adapter.tuiHarnessVersion = harnessVersion;
 
         // `sandboxOptions` resolves exactly when `options.sandbox` is set;
         // the compound guard lets the type system see that too.
@@ -273,7 +280,7 @@ export function registerTuiCommand(
           // the run and session spawns apply (withKeepEnvExemption).
           const geminiLaunch = adapter.id === "gemini" && enablePlaywrightMcp
             ? prepareGeminiTuiLaunch(adapter as GeminiAdapter, { model, cwd: workdir, autonomy, effort, passthroughEnv,
-              enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) })
+              enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) }, sandboxOptions)
             : undefined;
           const piLaunch = adapter instanceof PiAdapter && enablePlaywrightMcp
             ? preparePiTuiLaunch(adapter, { model, cwd: workdir, autonomy, effort, passthroughEnv, enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) })
@@ -283,9 +290,15 @@ export function registerTuiCommand(
               enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) }, sandboxOptions) : undefined;
           const kimiLaunch = adapter instanceof KimiAdapter && enablePlaywrightMcp
             ? prepareKimiTuiLaunch(adapter, { model, cwd: workdir, autonomy, effort, passthroughEnv,
-              enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) })
+              enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) }, sandboxOptions)
             : undefined;
-          const preparedTui = kimiLaunch ? { env: kimiLaunch.env, finalize: kimiLaunch.cleanup }
+          // A strict Gemini, Qwen, or Kimi TUI runs from the private home
+          // its strict run uses (src/strict-tui-launch.ts).
+          const strictLaunch = !kimiLaunch && !geminiLaunch && strictTuiHomeApplies(agentId, sandboxOptions)
+            ? prepareStrictTuiLaunch(adapter, sandboxOptions, { model, cwd: workdir, autonomy, effort, passthroughEnv, printOnly: Boolean(options.printSandbox) })
+            : undefined;
+          const preparedTui = strictLaunch ? { env: strictLaunch.env, finalize: strictLaunch.cleanup }
+            : kimiLaunch ? { env: kimiLaunch.env, finalize: kimiLaunch.cleanup }
             : clineLaunch ? { env: clineLaunch.env, finalize: clineLaunch.cleanup } : piLaunch
             ? { env: piLaunch.env, finalize: piLaunch.cleanup }
             : geminiLaunch
@@ -300,7 +313,7 @@ export function registerTuiCommand(
           if (!options.printSandbox) playwrightSockets?.create();
           const injectedEnv = {
             ...adapter.getEnv({ printOnly: Boolean(options.printSandbox) }),
-            ...preparedTui.env,
+            ...preparedTui.env, ...adapter.ownRouteEnv(preparedTui.env),
           };
           const adapterEnv = adapter.buildExecutionEnv(injectedEnv, passthroughEnv, { printOnly: Boolean(options.printSandbox) });
           // The Playwright binary the command embeds is trust-checked
@@ -317,7 +330,7 @@ export function registerTuiCommand(
           if (geminiLaunch?.playwrightCheck) nestedChecks.push(geminiLaunch.playwrightCheck);
           const droidCommand = adapter instanceof DroidAdapter
             ? adapter.prepareTuiCommand(model, autonomy, effort, Boolean(options.printSandbox)) : undefined;
-          const command = droidCommand ?? kimiLaunch?.command ?? clineLaunch?.command ?? piLaunch?.command ?? geminiLaunch?.command ?? adapter.buildTuiCommand(
+          const command = droidCommand ?? strictLaunch?.command ?? kimiLaunch?.command ?? clineLaunch?.command ?? piLaunch?.command ?? geminiLaunch?.command ?? adapter.buildTuiCommand(
             model,
             autonomy,
             effort,
@@ -328,8 +341,16 @@ export function registerTuiCommand(
             Boolean(options.printSandbox),
             playwrightSockets?.path
           );
+          // A strict OpenCode TUI on the operator's home takes the strict
+          // cache and state, as a strict run does (opencode-strict-runtime.ts).
+          const strictRuntime = agentId === "opencode" && opencodeStrictRuntimeApplies(sandboxOptions)
+            ? opencodeStrictRuntimeEnv(opencodeRealDataDir(process.env), opencodeRealStateDir(process.env), Boolean(options.printSandbox)) : null;
+          const native = command.indexOf("opencode");
+          // The spend-limit carrier's own arguments follow the TUI command's (src/tui-budget.ts).
+          const launchCommand = strictRuntime === null || native === -1 ? [...command, ...adapter.tuiExtraArgs]
+            : native === 0 ? ["env", ...strictRuntime, ...command] : [...command.slice(0, native), ...strictRuntime, ...command.slice(native)];
           const exitCode = await runSandboxed(
-            command,
+            launchCommand,
             workdir,
             adapterEnv,
             true,
@@ -364,7 +385,8 @@ export function registerTuiCommand(
       } catch (error) {
         handleUnexpectedError(error);
       } finally {
-        finalizeTui?.();
+        try { for (const line of await tuiMeter?.end() ?? []) console.error(line); }
+        finally { finalizeTui?.(); }
       }
     });
 }

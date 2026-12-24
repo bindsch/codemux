@@ -12,11 +12,14 @@ import {
   readAiderHistory,
 } from "../aider-history.js";
 import { createAiderRunFiles, type AiderRunContext } from "../aider-run-files.js";
-import { aiderReportedLengthStop, parseAiderAnalytics } from "../result-envelope/aider.js";
+import { assertAiderToolsRequest, closeAiderTools, closeAiderToolsSync, prepareAiderTools, withAiderToolLoopFailure } from "../aider-tools.js";
+import { aiderReportedLengthStop, parseAiderAnalytics, aiderResult } from "../result-envelope/aider.js";
 import { withTruncationNotice } from "../answer-complete.js";
 import { aiderHistoryHeader, aiderReplyAfterHeader } from "../aider-history-text.js";
 import { aiderHistoryProviderFailure, aiderProviderFailure } from "../aider-failure.js";
-import { assertCleanInstructionFiles } from "../clean-cwd.js";
+import { aiderRunStart, usesAiderIsolatedEntry } from "../aider-launcher.js";
+export { aiderRunStart };
+import { heldKeyEnvOmissions } from "../project-command-keys.js";
 import {
   assertProviderCap,
   readProviderOverride,
@@ -32,6 +35,7 @@ import type {
   RunResult,
 } from "../types.js";
 import { envKeyLoginState, type LoginState } from "../harness-health.js";
+import { finalizeAll } from "../run-finalizers.js";
 
 export const AIDER_EMPTY_CONFIG_PATH = fileURLToPath(
   new URL("../../resources/aider-empty.yml", import.meta.url)
@@ -138,32 +142,47 @@ export class AiderAdapter extends BaseAdapter {
     return cmd;
   }
 
-  override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, _sandbox?: SandboxOptions, launch: LaunchIntent = {}): AiderRunContext {
+  override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): AiderRunContext {
     const files = createAiderRunFiles(this.realAiderDir(), request.prompt,
-      this.modelFor(request.model), this.validatedProvider()?.maxOutputTokens, launch.printOnly);
+      this.modelFor(request.model), this.validatedProvider()?.maxOutputTokens, launch.printOnly, this.ownRouteLocal());
+    let tools: AiderRunContext | undefined;
     try {
+      // The tool loop of an experiment or Playwright run (aider-tools.ts).
+      tools = prepareAiderTools(request, this.validatedProvider()?.baseUrl, this.environment,
+        this.buildExecutionEnv({}, [], launch), sandbox, launch);
       return {
-        aiderRunFiles: files,
+        ...tools,
+        aiderRunFiles: files, ...(launch.printOnly ? { aiderPrintOnly: true } : {}),
         aiderHistoryFile: launch.printOnly
           ? { path: join(files.home, "history.txt"), finalize: () => {} }
           : createAiderHistoryFile(this.effectiveHome()),
-        ...(request.hermetic ? {
-          aiderHermeticHome: files,
-        } : {}),
+        ...(request.hermetic ? { aiderHermeticHome: files } : {}),
       };
     } catch (error) {
-      files.finalize();
+      // The tools started before the step that failed: their listener and server stop too.
+      try { closeAiderToolsSync(tools); } finally { files.finalize(); }
       throw error;
     }
   }
 
+  /** A session's tool loop: one for all its turns, closed by cleanupRun. */
+  prepareSessionTools(request: RunRequest, sandbox?: SandboxOptions): AiderRunContext {
+    return prepareAiderTools(request, this.validatedProvider()?.baseUrl, this.environment, this.buildExecutionEnv({}, []), sandbox, {});
+  }
+
   override cleanupRunSync(context?: AiderRunContext): void {
-    context?.aiderHistoryFile?.finalize();
-    context?.aiderHermeticHome?.finalize();
-    context?.aiderRunFiles?.finalize();
+    finalizeAll(context, [() => closeAiderToolsSync(context), () => context?.aiderHistoryFile?.finalize(),
+      () => context?.aiderHermeticHome?.finalize(), () => context?.aiderRunFiles?.finalize()]);
+  }
+
+  override cleanupRun(context?: AiderRunContext): void | Promise<void> {
+    if (!context?.experimentAider && !context?.aiderPlaywright) return this.cleanupRunSync(context);
+    return closeAiderTools(context).finally(() => this.cleanupRunSync(context));
   }
 
   /** The real ~/.aider directory both per-run scratch parents live under. */
+  /** The model settings file that points a TUI launch at its default-route meter (src/tui-meter.ts). */
+  ownRouteFiles(printOnly: boolean) { return createAiderRunFiles(this.realAiderDir(), "", undefined, undefined, printOnly, this.ownRouteLocal()); }
   private realAiderDir(): string {
     return join(this.effectiveHome(), ".aider");
   }
@@ -191,6 +210,8 @@ export class AiderAdapter extends BaseAdapter {
         result = { ...result, ...parseAiderAnalytics(analytics) };
       }
     }
+    const served = context?.experimentAider?.servedModel ?? context?.aiderPlaywright?.loop.servedModel;
+    if (served) result = { ...result, servedModel: result.servedModel ?? served };
     result = withTruncationNotice(result, "aider", { messages: [],
       truncated: aiderReportedLengthStop(`${result.stdout}\n${result.stderr}`) });
     const history = context?.aiderHistoryFile;
@@ -202,14 +223,18 @@ export class AiderAdapter extends BaseAdapter {
       : aiderHistoryProviderFailure(contents);
     if (failure !== null) result = { ...result, success: false,
       exitCode: result.exitCode || 1, stderr: `${result.stderr}\nError: ${failure}\n` };
-    if (contents === null) return { ...result, reply: "" };
+    result = withAiderToolLoopFailure(result, context);
     const header = aiderHistoryHeader(request.prompt);
-    const at = contents.indexOf(header);
-    return {
-      ...result,
-      reply: at < 0 ? "" : aiderReplyAfterHeader(contents.slice(at + header.length)),
-      scanSurface: `${result.stdout}\n${contents}`,
-    };
+    const at = contents === null ? -1 : contents.indexOf(header);
+    const reply = at < 0 ? "" : aiderReplyAfterHeader(contents!.slice(at + header.length));
+    // --result-json: the envelope carries the history's reply; the scan keeps the transcript.
+    if (request.resultJson) {
+      const scanned = `${result.stdout}\n${contents ?? ""}`;
+      const truncated = aiderReportedLengthStop(`${result.stdout}\n${result.stderr}`);
+      return { ...aiderResult(result, request, reply, truncated, context?.experimentRecording ?? null), reply, scanSurface: scanned };
+    }
+    if (contents === null) return { ...result, reply: "" };
+    return { ...result, reply, scanSurface: `${result.stdout}\n${contents}` };
   }
 
   /**
@@ -225,7 +250,7 @@ export class AiderAdapter extends BaseAdapter {
     if (override === null) return null;
     assertProviderCap("aider", override, "maxContextTokens",
       "aider 0.86.2 max_input_tokens is advisory: check_tokens asks 'Try to proceed anyway?' " +
-      "and --yes-always bypasses it; no hard context-token cap exists");
+      "and --yes-always bypasses it; no hard context-token cap exists", this.meteredCommand);
     return requireProviderOverride("aider", override, [
       "baseUrl",
       "apiKey",
@@ -264,21 +289,15 @@ export class AiderAdapter extends BaseAdapter {
       autonomyLevels: ["read-only", "low", "medium", "high"],
       supportsEffort: true,
       effortLevels: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-      // Hermetic (the 2026-10-04 refusal, closed): the pinned flags left
-      // open every config layer aider searches itself — .aider.conf.yml,
-      // .env, .aider.model.settings.yml and .aider.model.metadata.json
-      // from the home, the git root and the working directory, plus
-      // ~/.aider/oauth-keys.env (main.py at 0.86.2: default_config_files,
-      // load_dotenv_files, generate_search_path_list; read 2026-11-09) —
-      // and no flag closes them (the 2026-09-17 evidence stands). A private
-      // HOME (src/aider-hermetic.ts) empties the home entries at once, and
-      // the clean-working-directory rule refuses those four names from the
-      // working directory up to the project root, the same range aider
-      // searches. --result-json stays refused: aider 0.86.2 has no JSON
-      // output mode (its argparse surface and --help list none), so there
-      // is no machine-readable stream to fold.
+      // Hermetic: a private HOME (src/aider-hermetic.ts) empties the home
+      // entries of aider's configuration search. The git-root and
+      // working-directory entries are either absent (a clean directory
+      // named with --cwd) or never read (src/aider-launcher.ts). Aider has
+      // no JSON output mode, so codemux builds the --result-json envelope
+      // itself (src/result-envelope/aider.ts).
       supportsHermetic: true,
-      supportsProviderOverride: true,
+      supportsResultJson: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's provider meter on an override run
       supportsToolSelection: true,
     };
   }
@@ -321,7 +340,9 @@ export class AiderAdapter extends BaseAdapter {
         join(this.realAiderDir(), ".codemux-hermetic", "unprepared");
       cmd.push("env", `HOME=${home}`);
     }
-    cmd.push(...this.baseCommand(context));
+    // Strict for a command that will run: the plain command would load the project's configuration.
+    const start = aiderRunStart(request, this.environment.PATH, context !== undefined && context.aiderPrintOnly !== true, this.meteredCommand);
+    cmd.push(...start.entry, ...this.baseCommand(context).slice(1));
     const files = context?.aiderRunFiles;
     const previewRoot = join(this.realAiderDir(), ".codemux-hermetic", "unprepared");
     cmd.push("--no-stream", "--analytics-log", files?.analyticsPath ?? join(previewRoot, "analytics.jsonl"));
@@ -363,19 +384,17 @@ export class AiderAdapter extends BaseAdapter {
     if (request.effort) {
       cmd.push(...this.mapEffort(request.effort));
     }
-    cmd.push("--message-file", files?.promptPath ?? join(previewRoot, "prompt.txt"));
+    cmd.push(...start.flags, "--message-file", files?.promptPath ?? join(previewRoot, "prompt.txt"));
     return cmd;
   }
 
-  override getRunEnv(_request: RunRequest): Record<string, string> {
+  override getRunEnv(_request: RunRequest, context?: AiderRunContext): Record<string, string> {
     const override = this.validatedProvider();
     if (override === null) return {};
-    return {
-      OPENAI_API_KEY: override.apiKey,
-      OPENAI_API_BASE: override.baseUrl,
-    };
+    return { OPENAI_API_KEY: override.apiKey, OPENAI_API_BASE: context?.aiderToolUrl ?? override.baseUrl };
   }
 
+  override getEnvOmissions(): readonly string[] { return heldKeyEnvOmissions(this.meterRouteKey(), "aider", ["OPENAI_API_KEY", "OPENAI_API_BASE"]); }
   override getTuiEnv(): Record<string, string> {
     const override = this.validatedProvider();
     if (override === null) return {};
@@ -407,9 +426,12 @@ export class AiderAdapter extends BaseAdapter {
 
   override validateRunRequest(request: RunRequest): void {
     super.validateRunRequest(request);
-    assertNoAiderProjectExecutionConfig(
-      validateWorkingDirectory(request.cwd) ?? process.cwd()
-    );
+    // A hermetic run reads no project configuration: the directory is
+    // clean, or the isolated entry point starts aider (aider-launcher.ts),
+    // which reads no model settings or metadata from the project either.
+    if (!usesAiderIsolatedEntry(aiderRunStart(request, this.environment.PATH, true, this.meteredCommand).entry)) {
+      assertNoAiderProjectExecutionConfig(validateWorkingDirectory(request.cwd) ?? process.cwd());
+    }
     // The refusal class is usage (exit 64, UsageRefusalError), not a run
     // failure: a prompt that dispatches a slash command is a request only
     // the caller can fix, and the message names the rule (review D10,
@@ -427,21 +449,7 @@ export class AiderAdapter extends BaseAdapter {
     // model requirement early: the harness's own default model would hit the
     // custom endpoint and fail opaquely.
     this.modelFor(request.model);
-    if (request.hermetic) {
-      if (request.cwd === undefined) {
-        throw new UsageRefusalError("aider --hermetic requires an explicit --cwd owned by this run");
-      }
-      // The channels the private HOME cannot close: aider searches the same
-      // four names from the working directory up to the project root (the
-      // same range this walk covers). A dangling symlink counts (lstat):
-      // aider resolves it.
-      assertCleanInstructionFiles("aider", validateWorkingDirectory(request.cwd)!, [
-        ".aider.conf.yml",
-        ".aider.model.settings.yml",
-        ".aider.model.metadata.json",
-        ".env",
-      ]);
-    }
+    assertAiderToolsRequest(request, this.validatedProvider() !== null);
   }
 
   override validateTuiRequest(
@@ -452,14 +460,10 @@ export class AiderAdapter extends BaseAdapter {
     passthroughEnv: readonly string[] = [],
     enablePlaywrightMcp = false
   ): void {
-    super.validateTuiRequest(
-      model,
-      cwd,
-      autonomy,
-      effort,
-      passthroughEnv,
-      enablePlaywrightMcp
-    );
+    super.validateTuiRequest(model, cwd, autonomy, effort, passthroughEnv, enablePlaywrightMcp);
+    // Aider has no MCP client. Run and session start codemux's tool loop
+    // (aider-tools.ts); the TUI starts none, so the option is refused there.
+    if (enablePlaywrightMcp) throw new UsageRefusalError("aider --enable-playwright-mcp is available on run and session only: the TUI does not start codemux's tool loop");
     assertNoAiderProjectExecutionConfig(
       validateWorkingDirectory(cwd) ?? process.cwd()
     );

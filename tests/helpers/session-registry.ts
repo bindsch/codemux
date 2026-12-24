@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NewSessionRecord, ResumeProbe, SessionRecord } from "../../src/session/registry.js";
@@ -76,4 +76,18 @@ export function probe(overrides: Partial<ResumeProbe> = {}): ResumeProbe {
 export function seedRegistry(path: string, sessions: SessionRecord[]): void {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, `${JSON.stringify({ version: 1, sessions }, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** The native-session file beside a registry (src/session/registry/native-ids.ts). */
+export const nativeIdsFile = (registryPath: string): string => join(registryPath, "..", "session-native-ids.json");
+
+export function seedNativeIds(registryPath: string, sessions: Record<string, unknown>): void {
+  mkdirSync(join(registryPath, ".."), { recursive: true });
+  writeFileSync(nativeIdsFile(registryPath), `${JSON.stringify({ version: 1, sessions }, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** The entries of the native-session file; null when the file is absent. */
+export function nativeIds(registryPath: string): Record<string, Record<string, unknown>> | null {
+  if (!existsSync(nativeIdsFile(registryPath))) return null;
+  return (JSON.parse(readFileSync(nativeIdsFile(registryPath), "utf8")) as { sessions: Record<string, Record<string, unknown>> }).sessions;
 }

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeBinaryEnv, runCli } from "./helpers/cli.js";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 
 const CLAUDE = `if [ "$1" = "--version" ]; then printf '2.1.317 (Claude Code)\\n'; exit 0; fi
 cat >/dev/null
@@ -17,9 +18,10 @@ function socketDirs(text: string): string[] {
   return [...new Set(text.match(/\/tmp\/cmx-pw-[0-9a-f]{8}/g) ?? [])];
 }
 
-function serverEntry(printed: string): { args: string[]; env?: Record<string, string> } {
+/** The server's own entry, and whether codemux's tool filter is in front of it. */
+function serverEntry(printed: string): { args: string[]; env?: Record<string, string>; filtered: boolean } {
   const lines = printed.split("\n");
-  return JSON.parse(lines[lines.indexOf("--mcp-config") + 1] ?? "").mcpServers.playwright;
+  return ownServerEntry(JSON.parse(lines[lines.indexOf("--mcp-config") + 1] ?? "").mcpServers.playwright);
 }
 
 describe("CLI - --enable-playwright-mcp on the Claude family", () => {
@@ -53,9 +55,13 @@ describe("CLI - --enable-playwright-mcp on the Claude family", () => {
         const [dir, ...others] = socketDirs(stdout);
         expect(others).toEqual([]);
         expect(stdout).toContain(`--allow\n${dir}\n`);
+        // A run without --auto is read-only: the tool filter is in front of the server.
         expect(serverEntry(stdout)).toMatchObject({
-          args: ["--isolated", "--headless", "--no-sandbox"], env: { PWTEST_SOCKETS_DIR: dir },
+          args: ["--isolated", "--headless", "--no-sandbox"], env: { PWTEST_SOCKETS_DIR: dir }, filtered: true,
         });
+        const high = await runCli(["run", "-a", agent, "--enable-playwright-mcp", "--auto", "high", "--print-sandbox", "-p", "test"],
+          { ...fake.env, ZAI_API_KEY: "synthetic" });
+        expect(serverEntry(high.stdout)).toMatchObject({ args: ["--isolated", "--headless", "--no-sandbox"], filtered: false });
         expect(stdout).toContain("--allowedTools");
         expect(stdout).toContain("\nmcp__playwright\n");
         expect(existsSync(dir!)).toBe(false);
@@ -133,7 +139,7 @@ exit 0`,
       const [dir, ...others] = socketDirs(stdout);
       expect(others).toEqual([]);
       expect(stdout).toContain(`--allow\n${dir}\n`);
-      expect(serverEntry(stdout)).toMatchObject({ args: ["--isolated", "--no-sandbox"], env: { PWTEST_SOCKETS_DIR: dir } });
+      expect(serverEntry(stdout)).toMatchObject({ args: ["--isolated", "--no-sandbox"], env: { PWTEST_SOCKETS_DIR: dir }, filtered: true });
       expect(existsSync(dir!)).toBe(false);
     } finally { fake.cleanup(); }
   });
@@ -148,7 +154,7 @@ exit 0`,
       expect(others).toEqual([]);
       expect(stdout).toContain(`--allow\n${dir}\n`);
       expect(serverEntry(stdout)).toMatchObject({
-        args: ["--isolated", "--headless", "--no-sandbox"], env: { PWTEST_SOCKETS_DIR: dir },
+        args: ["--isolated", "--headless", "--no-sandbox"], env: { PWTEST_SOCKETS_DIR: dir }, filtered: true,
       });
       expect(existsSync(dir!)).toBe(false);
     } finally { fake.cleanup(); }

@@ -17,7 +17,10 @@
  *   turn; tool results ride user messages of tool_result blocks only.
  *
  * A capture may also be the json format's single array line (older
- * launches and fixtures): its elements are read the same way. */
+ * launches and fixtures): its elements are read the same way.
+ *
+ * A line that is not a frame is not read here; the result reader fails
+ * the answer for it (stream-frame-lines.ts, result-envelope/qwen.ts). */
 import { AnswerCollector, type AnswerTranscript } from "./answer-complete.js";
 import { StreamDropFold } from "./stream-drop-fold.js";
 

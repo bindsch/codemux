@@ -275,8 +275,10 @@ export const formatUsagePercent = (value: number): string =>
 /** A reset instant for a human reading a terminal: local time plus a
  * relative span ("in 5 d 11 h"), so nobody converts UTC in their head
  * (audit round 2, B13 — the `calls` table already printed local time).
- * A null, unparseable, or past instant answers null and the caller
- * prints its own placeholder. */
+ * A null or unparseable instant answers null and the caller prints its
+ * own placeholder. An instant up to a minute old reads "(now)": the
+ * window is resetting. An older one says how long ago it was, so a stale
+ * reading is not taken for a reset that is happening (review 29). */
 export const formatResetTime = (iso: string | null, now = new Date()): string | null => {
   if (iso === null) return null;
   const when = timestampMs(iso);
@@ -287,8 +289,8 @@ export const formatResetTime = (iso: string | null, now = new Date()): string | 
     `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ` +
     `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
   const until = when - now.getTime();
-  if (until <= 0) return `${local} (now)`;
-  const minutes = Math.floor(until / 60_000);
+  if (until <= 0 && until >= -60_000) return `${local} (now)`;
+  const minutes = Math.floor(Math.abs(until) / 60_000);
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
   const span =
@@ -297,7 +299,7 @@ export const formatResetTime = (iso: string | null, now = new Date()): string | 
       : hours > 0
         ? `${hours} h ${minutes % 60} m`
         : `${minutes} m`;
-  return `${local} (in ${span})`;
+  return until <= 0 ? `${local} (${span} ago)` : `${local} (in ${span})`;
 };
 
 export const formatUsageSnapshot = (snapshot: UsageSnapshot): string => {

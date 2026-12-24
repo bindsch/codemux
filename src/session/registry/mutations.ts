@@ -6,6 +6,7 @@ import { chmodSync, lstatSync, linkSync, mkdirSync, readdirSync, unlinkSync } fr
 import { basename, dirname, join } from "node:path";
 import { readProcessTable } from "../../process-table.js";
 import { LOCK_ATTEMPTS, LOCK_RETRY_MS, REGISTRY_DIR_MODE, LockBusyError, acquireLock, currentProcessIdentity, processIdentityAlive, registryPlacementProblem, resolveRegistryPath, writeRegistryAtomic, type LockHandle, type LockOptions } from "../registry-io.js";
+import { forgetNativeSession } from "./native-ids.js";
 import { readRegistry, validRegistryFile, REGISTRY_MAX_BYTES, REGISTRY_MAX_ENTRIES, type RegistryFile, type SessionRecord } from "./format.js";
 
 /** The bytes one record adds to the written file: its pretty-printed
@@ -283,6 +284,9 @@ export function recordSessionStart(
       ) {
         return `session ${record.id} is still owned by live process ${existing.owner_pid} (session_busy)`;
       }
+      // A new session, not this process's resume, drops a native id left under its id.
+      const stale = existing?.owner_pid === identity.pid ? null : forgetNativeSession(path, record, file.sessions);
+      if (stale !== null) return stale;
       const full: SessionRecord = {
         ...record,
         // The session's one network mode (src/provider-net-env.ts): set by
@@ -455,8 +459,8 @@ export function recordSessionEnd(path: string, id: string, final = false, lockOp
  * values, so a caller that drops the outcome leaves no trace (review
  * live13 for the drivers, live21 for the CLI). */
 export function releaseSessionRecord(path: string, id: string, final = false, lockOptions?: LockOptions): boolean {
-  // The shared turn driver's end path asks for one attempt: a held rival lock
-  // must not block shutdown for the default forty tries.
+  // Every driver's end keeps the full lock budget (updateRegistry): one attempt lost the stamp
+  // whenever another codemux process held the lock (review a32). `lockOptions` is a test's budget.
   const outcome = recordSessionEnd(path, id, final, lockOptions);
   if (!outcome.ok) {
     console.error(

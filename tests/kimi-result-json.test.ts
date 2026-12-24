@@ -157,7 +157,7 @@ describe("Kimi result-json", () => {
       expect(result.success).toBe(true);
       const envelope = JSON.parse(result.stdout);
       expect(envelope).toEqual({ reply: "Working\n\nA\nB\n", events, session_id: KIMI_STREAM_SESSION, codemux: {
-        agent: "kimi", model: "test-model", served_model: null, model_alias: null, labels: { wf: "synthetic" }, session_id: null, recording: null, failure_code: null,
+        agent: "kimi", model: "test-model", served_model: null, model_alias: null, labels: { wf: "synthetic" }, session_id: KIMI_STREAM_SESSION, recording: null, failure_code: null,
         final_message: "A\nB\n\n", truncated: false,
         usage: { input_tokens: 13, cached_input_tokens: 28, output_tokens: 10, total_tokens: 51, cost_usd: null },
       } });
@@ -372,7 +372,7 @@ process.stdout.write(${JSON.stringify(stream(captured))});`);
     const result = await runCli(["run", "-a", "kimi", "--hermetic", "--tools", "none", "--experiment-mcp", spec,
       "--cwd", cwd, "-p", "fixture", ...(resultJson ? ["--result-json"] : [])], { ...fake.env, HOME: f.home,
       CODEMUX_KIMI_PROVIDER_MODEL: "provider-selected-model", CODEMUX_KIMI_PROVIDER_BASE_URL: "https://example.invalid/v1",
-      CODEMUX_KIMI_PROVIDER_API_KEY: "synthetic" });
+      CODEMUX_KIMI_PROVIDER_API_KEY: "fixture-provider-key" });
     expect(result.exitCode).toBe(1);
     if (resultJson) expect(JSON.parse(result.stdout)).toMatchObject({ reply: "Working\n\nA\nB\n", events: captured,
       session_id: KIMI_STREAM_SESSION, codemux: { model: "provider-selected-model", failure_code: captureError ? "protocol" : "inventory_mismatch",

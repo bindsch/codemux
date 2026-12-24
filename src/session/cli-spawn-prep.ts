@@ -1,25 +1,25 @@
-// What the long-lived session child runs under: the argv, the run
-// context, the environment with its keep-env preflight, and the
-// --print-sandbox introspection. src/session/cli.ts owns the command
-// and the spawn itself.
+// What the long-lived session child runs under: the argv, the run context, the
+// environment with its keep-env preflight, and the --print-sandbox introspection.
+// src/session/cli.ts owns the command and the spawn itself.
 import { randomUUID } from "node:crypto";
 import { nativeSessionId } from "./scoped-id.js";
 import { join } from "node:path";
 import { piProviderModelSelector } from "../pi-provider.js";
+import { piRpcPreviewArgv } from "./pi-preview-argv.js";
 import { buildCopilotRpcLaunch } from "./copilot-rpc-config.js";
 import { previewClineSessionSettings } from "./cline-settings.js";
 import { buildClineSessionCommand } from "./cline-session.js";
 import { SESSION_AGENTS } from "./cli-agents.js";
 import { turnAgentStateRoot, turnAgentHermeticTurnContext, turnSessionProviderOverride } from "./turn-driver-homes.js";
 import { prepareCallerTurnContext } from "./turn-driver-caller-context.js";
-import { AiderAdapter } from "../adapters/aider.js";
+import { AiderAdapter, aiderRunStart } from "../adapters/aider.js";
 import { buildAiderSessionPreview } from "./aider-preview.js";
 import { buildKimiSessionPreview } from "./kimi-preview.js";
 import { printKimiSessionSandbox } from "./kimi-print-sandbox.js";
 import { kimiHermeticTurnContext } from "./kimi-turn-context.js";
 import { buildOpenhandsPreviewCommand, openhandsPreviewContext } from "./openhands-preview.js";
 import { aiderHarnessHome } from "./cli-homes.js";
-import { buildAgySessionCommand } from "./agy-session.js";
+import { buildAgySessionCommand } from "./agy-session.js"; import { agyAsks } from "./agy-ask-mode.js";
 import { buildOpenCodeTurnCommand } from "./opencode-command.js";
 import { openCodeHermeticTurnPrefix } from "./opencode-session.js";
 import { OpencodeAdapter, opencodeRealDataParent } from "../adapters/opencode.js";
@@ -41,6 +41,8 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 import { assertResumableHome } from "./private-home.js";
 import { callerHarnessHomeEnvAssignments, isCallerHarnessHome } from "./harness-home.js";
 import { usageError } from "./cli-usage.js";
+import { acpAsks } from "./acp-ask-mode.js";
+import { openCodeAcpPlan } from "./opencode-ask-driver.js";
 import { applyTurnProjectSandbox, isTurnAgent, TURN_AGENT_PROFILES, turnArgvExtras } from "./turn-driver-launch.js";
 import { resolveSessionSandboxSpawn } from "./spawn.js";
 import type { AgentId, AutonomyLevel, ReasoningEffort, RunRequest } from "../types.js";
@@ -99,13 +101,15 @@ export async function prepareSessionChild({
   // Preview preparation owns its policy, including every nested list.
   if (options.printSandbox) sandboxOptions = structuredClone(sandboxOptions);
   const callerHome = isCallerHarnessHome(sessionPrivateHome) ? sessionPrivateHome : null;
+  const acpTurns = acpAsks({ autonomy, denyPolicy: options.permissionPolicy === "deny", tools: runLike.tools });
   const callerPreviewContext = (): RunContext => {
     if (callerHome === null) return {};
     if (agentId === "opencode") return prepareOpenCodeCallerTurnContext(callerHome, override, model, ["opencode"], true).context;
     if (!isTurnAgent(agentId)) return {};
     const provider = ["pi", "droid", "gemini", "goose", "qwen"].includes(agentId)
       ? turnSessionProviderOverride(agentId as "pi" | "droid" | "gemini" | "goose" | "qwen") : null;
-    return prepareCallerTurnContext({ agent: agentId, adapter, request: runLike, home: callerHome, override: provider, model, printOnly: true });
+    return prepareCallerTurnContext({ agent: agentId, adapter, request: runLike, home: callerHome, override: provider, model, printOnly: true,
+      denyPolicy: options.permissionPolicy === "deny" });
   };
   // Preview paths use the driver's naming rules without opening its state.
   // A fresh preview ID is representative; a resume keeps its known ID.
@@ -114,7 +118,7 @@ export async function prepareSessionChild({
         harnessHome: aiderHarnessHome(),
         sessionId: resumeId ?? randomUUID(),
         resume: resumeId !== undefined,
-        hermetic: runLike.hermetic === true,
+        hermetic: runLike.hermetic === true, start: aiderRunStart(runLike, adapter.executionPathEnv()),
         callerHome: isCallerHarnessHome(sessionPrivateHome) ? sessionPrivateHome : undefined,
         autonomy, effort,
         model: adapter.wireModelFor(model),
@@ -125,11 +129,13 @@ export async function prepareSessionChild({
       })
     : null;
   const codexPlaywright = agentId === "codex" ? codexPlaywrightMcpOverrides(Boolean(options.sandbox), {
-    enabled: options.enablePlaywrightMcp, pathEnv: adapter.executionPathEnv(), forbiddenRoot: workdir,
+    enabled: options.enablePlaywrightMcp, pathEnv: adapter.executionPathEnv(), forbiddenRoot: workdir, autonomy,
   }) : { overrides: [], check: null };
   const extraExecutableChecks = [
     ...(codexPlaywright.check === null ? [] : [codexPlaywright.check]),
     ...(codexSessionCatalog === null ? [] : [codexSessionCatalog.check]),
+    // An agy session's Playwright server is planted in its run home.
+    ...(agyRunContext?.playwrightMcpCheck == null ? [] : [agyRunContext.playwrightMcpCheck]),
   ];
   const argv =
     claudeBuilt !== null
@@ -156,7 +162,7 @@ export async function prepareSessionChild({
             // the same trust-checked overrides the run path embeds
             // (codex-playwright-mcp.ts); the session gate has already
             // required --sandbox when the flag is on.
-            [...(options.harnessHome === undefined ? [] : codexCallerHomeConfigArgs(override, model)), ...codexPlaywright.overrides],
+            [...(options.harnessHome === undefined ? [] : codexCallerHomeConfigArgs(override, model)), ...codexPlaywright.overrides, ...(override === null ? adapter.defaultRouteFlags?.(runLike) ?? [] : [])],
             { hermetic: runLike.hermetic, projectSettings: runLike.experimentProjectSettings,
               tools: runLike.tools, noToolsCatalog: codexSessionCatalog,
               // The launch's own version probe gates the two config keys
@@ -167,16 +173,17 @@ export async function prepareSessionChild({
         : agentId === "agy"
           ? buildAgySessionCommand({
               permissionPolicy: options.permissionPolicy as "default" | "deny" | undefined,
+              tools: options.tools as "none" | "default" | undefined,
               privateHomeDir: sessionPrivateHome?.dir ?? agyRunContext?.agyProbe?.home,
               callerHome: isCallerHarnessHome(sessionPrivateHome) ? sessionPrivateHome : undefined,
               resumeConversationId: resumeId,
-              model,
+              model: model ?? override?.model, provider: override !== null, acp: agyAsks({ autonomy, denyPolicy: options.permissionPolicy === "deny", tools: runLike.tools, providerOverride: override !== null }),
               autonomy,
               effort,
             })
           : options.printSandbox && agentId === "kimi" && callerHome !== null
             ? buildKimiSessionPreview({ model: override === null ? model : undefined, resumeSessionId: resumeId,
-              harnessHome: callerHome.dir, hermetic: false, callerHome, tools: runLike.tools })
+              harnessHome: callerHome.dir, hermetic: false, callerHome, tools: runLike.tools, asksIn: acpTurns ? workdir : undefined })
             : aiderPreview?.argv ?? null;
   // The run context, exactly as run's launch path builds one
   // (launch.ts). Codex under an override carries the SESSION's
@@ -334,7 +341,7 @@ export async function prepareSessionChild({
   if (options.printSandbox && agentId === "kimi") {
     const preview = await printKimiSessionSandbox({ adapter, runLike, sessionPrivateHome, buildSessionEnvironment,
       overrideActive: override !== null, model, resumeId, enablePlaywrightMcp: options.enablePlaywrightMcp,
-      workdir, requestedAutonomy, sandboxOptions });
+      workdir, requestedAutonomy, sandboxOptions, asks: acpTurns });
     return { argv: preview, buildLongLivedEnvironment, extraExecutableChecks, printedSandbox: true };
   }
   if (options.printSandbox && agentId === "opencode" && adapter instanceof OpencodeAdapter) {
@@ -353,17 +360,18 @@ export async function prepareSessionChild({
       let preview = [...(prefix ?? []), ...buildOpenCodeTurnCommand({
         autonomy, effort, model: adapter.wireModelFor(model), resumeSessionId: resumeId,
         projectSettings: runLike.experimentProjectSettings === true,
-        privateHome: sessionPrivateHome, tools: runLike.tools,
+        privateHome: sessionPrivateHome, tools: runLike.tools, strictRuntime: sandboxOptions?.strict === true, preview: true,
         playwrightMcp: options.enablePlaywrightMcp, sandboxed: Boolean(options.sandbox),
         pathEnv: adapter.executionPathEnv(), cwd: workdir, executableChecks,
         permissionPolicy: options.permissionPolicy as "default" | "deny" | undefined,
       })];
       if (callerHome !== null) preview = prepareOpenCodeCallerTurnContext(callerHome, override, model, preview, true).argv;
+      if (acpTurns) preview = openCodeAcpPlan(preview)?.argv ?? preview; // the ACP server a turn at --auto low runs (opencode-ask-driver.ts)
       const policy = sandboxOptions === undefined ? undefined : withKeepEnvExemption(
         sessionPrivateHome && callerHome === null ? openCodeSessionSandboxOptions(sandboxOptions, sessionPrivateHome, sessionPrivateHome.dir, context.opencodeProviderConfig?.path, callerBlockPaths, context.opencodeHermeticHome?.home) : sandboxOptions,
         { ...adapter.getEnv(), ...probe.runEnv }, override !== null);
       const { scodeCmd } = await resolveSessionSandboxSpawn(preview, probe.env, {
-        cwd: workdir, sandboxed: true, autonomy: requestedAutonomy,
+        cwd: workdir, agentId, sandboxed: true, autonomy: requestedAutonomy,
         sandboxOptions: policy, envOmissions: adapter.getEnvOmissions(), extraExecutableChecks: executableChecks,
       }, workdir);
       process.stdout.write(scodeCmd.map(escapeArgvForPrint).join("\n") + "\n");
@@ -380,7 +388,7 @@ export async function prepareSessionChild({
         agentId === "cursor" || agentId === "droid" || agentId === "goose" || agentId === "cline" ||
         agentId === "openhands" || agentId === "qwen")) {
       const id = resumeId ?? (agentId === "cline" ? `${Date.now()}_print_cli` : randomUUID());
-      const privateDir = runLike.hermetic && agentId !== "qwen" && agentId !== "cursor"
+      const privateDir = runLike.hermetic && agentId !== "qwen"
         ? join(turnAgentStateRoot(agentId, runLike.passthroughEnv ?? []),
             ".codemux-hermetic", `session-${id}`)
         : null;
@@ -392,7 +400,7 @@ export async function prepareSessionChild({
       try {
         const context = agentId === "cline"
           ? previewClineSessionSettings({ request: runLike, prepared, privateDir, environment: process.env })
-          : privateDir === null ? prepared : { ...prepared, ...turnAgentHermeticTurnContext(agentId, { dir: privateDir }) };
+          : privateDir === null ? prepared : { ...prepared, ...turnAgentHermeticTurnContext(agentId, { dir: privateDir }, true) };
         const probe = buildSessionEnvironment(context);
         const provider = adapter.providerOverride();
         const selected = model ?? provider?.model;
@@ -402,9 +410,10 @@ export async function prepareSessionChild({
         const turnInput = {
           text: "<session prompt>", sessionId: nativeSessionId(agentId, id), firstTurn: resumeId === undefined,
           hermeticHome: privateDir, autonomy, model, effort, cwd: workdir,
-          callerHome: callerHome?.dir,
+          callerHome: callerHome?.dir, sandboxed: Boolean(options.sandbox), projectSettings: runLike.experimentProjectSettings === true,
           tools: runLike.tools, playwrightMcp: runLike.enablePlaywrightMcp === true,
           ...turnArgvExtras(agentId, runLike, prepared, adapter),
+          ...((agentId === "qwen" || agentId === "droid" || agentId === "cursor" || agentId === "goose" || agentId === "openhands") && options.permissionPolicy === "deny" ? { denyPolicy: true } : {}),
           ...(agentId === "pi" && provider !== null && selected !== undefined
             ? { providerModelId: piProviderModelSelector(selected) } : {}),
         };
@@ -423,23 +432,17 @@ export async function prepareSessionChild({
           turnAgentStateRoot(agentId, runLike.passthroughEnv ?? []), privateDir, prepared);
         let previewArgv = agentId === "cline" ? buildClineSessionCommand({ home: privateDir ?? callerHome?.dir, autonomy, effort,
           permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default" }) : agentId === "openhands" ? buildOpenhandsPreviewCommand({
-          resumeId, callerHomeDir: callerHome?.dir, privateDir, model }) : TURN_AGENT_PROFILES[agentId].buildTurnCommand(turnInput);
+          resumeId, callerHomeDir: callerHome?.dir, privateDir, model, asks: acpAsks(turnInput) }) : TURN_AGENT_PROFILES[agentId].buildTurnCommand(turnInput);
         if (SESSION_AGENTS[agentId]?.interrupt) {
           if (agentId === "copilot") previewArgv = buildCopilotRpcLaunch({
             adapter, request: { ...runLike, resultJson: false }, context,
             turn: turnInput, harnessHome: turnAgentStateRoot(agentId, runLike.passthroughEnv ?? []),
           }).argv;
-          if (agentId === "pi") {
-            const mode = previewArgv.indexOf("--mode");
-            if (mode < 0 || previewArgv[mode + 1] !== "json") throw new Error("Pi preview requires its JSON profile");
-            previewArgv[mode + 1] = "rpc";
-            const print = previewArgv.indexOf("--print");
-            if (print >= 0) previewArgv.splice(print, 1);
-          }
+          if (agentId === "pi") previewArgv = piRpcPreviewArgv(previewArgv);
         }
         if (callerHome !== null) previewArgv = ["env", ...callerHarnessHomeEnvAssignments(callerHome), ...previewArgv];
         const { scodeCmd } = await resolveSessionSandboxSpawn(previewArgv, probe.env, {
-          cwd: workdir, sandboxed: true, autonomy: requestedAutonomy,
+          cwd: workdir, agentId, sandboxed: true, autonomy: requestedAutonomy,
           sandboxOptions: printedOptions === undefined ? undefined
             : withKeepEnvExemption(printedOptions,
                 { ...adapter.getEnv(), ...probe.runEnv }, override !== null),
@@ -472,7 +475,7 @@ export async function prepareSessionChild({
       argv,
       probeEnvironment.env,
       {
-        cwd: workdir,
+        cwd: workdir, agentId,
         sandboxed: true,
         autonomy: requestedAutonomy,
         sandboxOptions: printedSandboxOptions,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parityGaps, parityGateVerdict, type ParityGap } from "../src/parity/gate.js";
 import { PARITY } from "../src/parity/index.js";
 import { parityGateMain } from "../scripts/check-parity-gate.js";
+import { readUnclassified } from "../src/parity/unclassified.js";
 
 const gaps: ParityGap[] = [
   { agent: "cursor", feature: "run.provider-override", reason: "r" },
@@ -66,8 +67,12 @@ test("the gate script: exit code, the per-feature lines, and a missing or unread
   const verdict = parityGateVerdict(JSON.parse(readFileSync(shipped, "utf8")));
   const open = verdict.blocking.length;
   const code = parityGateMain(shipped, undefined, (line) => out.push(line), (line) => err.push(line));
-  expect(code).toBe(open === 0 && verdict.stale.length === 0 ? 0 : 1);
-  expect(out).toEqual([`[parity] ${open} blocking gaps, ${verdict.approved.length} approved by the owner, ${verdict.stale.length} approval errors`]);
+  const { ledger, errors } = readUnclassified(JSON.parse(readFileSync(join(import.meta.dir, "..", "PARITY-UNCLASSIFIED.json"), "utf8")));
+  const unrecorded = ledger.refusals.length + ledger.open.length + errors.length;
+  expect(code).toBe(open === 0 && verdict.stale.length === 0 && unrecorded === 0 ? 0 : 1);
+  expect(out).toEqual([`[parity] ${open} blocking gaps, ${verdict.approved.length} approved by the owner, ${verdict.stale.length} approval errors`,
+    `[parity] ${ledger.refusals.length} unclassified harness refusals, ${ledger.open.length} open audit items, ${errors.length} ledger errors`]);
+  if (code !== 0) expect(err.at(-1)).toContain("release refused");
   if (open > 0) {
     expect(err.at(-1)).toContain("release refused");
     expect(err.some((line) => /^\[parity\] [a-z.-]+: missing on /.test(line))).toBe(true);
@@ -84,6 +89,7 @@ test("the gate script: exit code, the per-feature lines, and a missing or unread
 test("the gate script as a process exits with the same code", () => {
   const run = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "..", "scripts", "check-parity-gate.ts")], { stdout: "pipe", stderr: "pipe" });
   const verdict = parityGateVerdict(JSON.parse(readFileSync(join(import.meta.dir, "..", "PARITY-APPROVALS.json"), "utf8")));
-  expect(run.exitCode).toBe(verdict.blocking.length === 0 && verdict.stale.length === 0 ? 0 : 1);
+  const { ledger, errors } = readUnclassified(JSON.parse(readFileSync(join(import.meta.dir, "..", "PARITY-UNCLASSIFIED.json"), "utf8")));
+  expect(run.exitCode).toBe(verdict.blocking.length === 0 && verdict.stale.length === 0 && ledger.refusals.length + ledger.open.length + errors.length === 0 ? 0 : 1);
   expect(run.stdout.toString()).toContain("blocking gaps");
 });

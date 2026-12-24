@@ -61,3 +61,25 @@ export function assertNoCallerBlockOverStateDirs(
     }
   }
 }
+
+/** Refuses a hidden instruction file that scode would leave readable.
+ * Scode resolves a block's symlinks and denies the link name and its
+ * target, so a hidden `AGENTS.md` that is a link stays hidden (scode
+ * 0.7.1 `--dry-run`, read 2026-12-11). The one exception is a target
+ * inside a writable grant: the allow wins and scode drops the block under
+ * every spelling. A project link into the launch's own private home (a
+ * session's earlier turn can write both) would then be loaded as
+ * instructions by a hermetic launch. Called with the final grants. */
+export function assertInstructionBlocksHold(instructionBlockPaths: readonly string[], writableGrants: readonly string[]): void {
+  if (instructionBlockPaths.length === 0 || writableGrants.length === 0) return;
+  const grants = writableGrants.map((grant) => canonicalSandboxBlockPath(grant));
+  for (const blocked of instructionBlockPaths) {
+    const canonical = canonicalSandboxBlockPath(blocked);
+    const grant = grants.findIndex((directory) => canonical === directory || canonical.startsWith(directory === "/" ? "/" : `${directory}/`));
+    if (grant === -1) continue;
+    throw new UsageRefusalError(
+      `--hermetic cannot hide the project instruction file ${blocked}: it resolves to ${canonical}, inside the launch's own writable ` +
+        `directory ${writableGrants[grant] as string}, where the sandbox drops the block. Remove the link and launch again.`
+    );
+  }
+}

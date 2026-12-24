@@ -254,18 +254,24 @@ describe("CLI - Run validation", () => {
 });
 
 describe("CLI - Run warnings (no actual execution)", () => {
-  test("effort flag on unsupported agent fails explicitly", async () => {
-    // cursor is the effort limitation (goose gained effort in the 2.0.0
-    // parity pass): bracket-style effort overrides are silently dropped
-    // server-side, so no tier can be verified delivered.
+  test("an effort the agent cannot carry fails explicitly", async () => {
+    // Cursor carries the effort in the model id (src/cursor-effort.ts):
+    // a level outside its ids is refused by name, and a level without a
+    // model family is refused because there is no id to carry it.
     const fake = createFakeBinaryEnv({ cursor: "exit 0" });
     try {
-      const { stderr, exitCode } = await runCli(
+      const outside = await runCli(
+        ["run", "--no-sandbox", "--auto", "high", "-a", "cursor", "--effort", "minimal", "-p", "test"],
+        fake.env
+      );
+      expect(outside.exitCode).toBe(64);
+      expect(outside.stderr).toContain("does not support reasoning effort 'minimal'");
+      const noFamily = await runCli(
         ["run", "--no-sandbox", "--auto", "high", "-a", "cursor", "--effort", "high", "-p", "test"],
         fake.env
       );
-      expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("does not support reasoning effort 'high'");
+      expect(noFamily.exitCode).toBe(64);
+      expect(noFamily.stderr).toContain("cursor --effort needs --model with a model family");
     } finally {
       fake.cleanup();
     }

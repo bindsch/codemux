@@ -70,10 +70,25 @@ export function verifyGeminiExperimentEvidence(source: GeminiExperimentEvidenceS
       spans.set(key, record);
     }
   }
+  // Gemini 0.60.0 logs api_response once the stream is exhausted, outside
+  // the generator span: live on 2026-12-12 the record had no spanContext.
+  // Such a response belongs to the one request of its role and prompt that
+  // is still unanswered in log order; any other count fails.
   const responses = new Map<string, JsonObject>();
+  const unanswered = new Map<string, string[]>();
   for (const record of records) {
-    if (record.attributes?.["event.name"] !== "gemini_cli.api_response") continue;
-    const key = `${record.spanContext?.traceId}/${record.spanContext?.spanId}`;
+    const name = record.attributes?.["event.name"];
+    if (name !== "gemini_cli.api_request" && name !== "gemini_cli.api_response") continue;
+    const turn = `${record.attributes.role}/${record.attributes.prompt_id}`;
+    const open = unanswered.get(turn) ?? [];
+    unanswered.set(turn, open);
+    let key = record.spanContext?.spanId ? `${record.spanContext.traceId}/${record.spanContext.spanId}` : undefined;
+    if (name === "gemini_cli.api_request") { open.push(key ?? "undefined/undefined"); continue; }
+    if (key === undefined) {
+      if (open.length !== 1) throw new ExperimentFailure(Code.HarnessLogMissing, "Gemini API response has no unique unanswered request");
+      key = open[0]!;
+    }
+    if (open.includes(key)) open.splice(open.indexOf(key), 1);
     if (responses.has(key)) throw new ExperimentFailure(Code.HarnessLogMissing, "Gemini telemetry repeats an API response");
     responses.set(key, record);
   }

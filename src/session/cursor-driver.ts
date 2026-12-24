@@ -4,11 +4,11 @@
  * (--new-session-id) and resumed on every later one (--resume), the
  * prompt on stdin, and the one result line of
  * `--output-format stream-json` as the turn's whole verdict
- * (src/session/cursor-session.ts). Not hermetic-capable: the session CLI
- * refuses --hermetic for cursor, and the driver's private home stays
- * null.
+ * (src/session/cursor-session.ts). A hermetic session keeps the run path's
+ * private HOME for its lifetime (src/cursor-hermetic.ts).
  */
 
+import { cursorEffortModel } from "../cursor-effort.js";
 import { emptyUsage } from "../result-envelope.js";
 import type { TurnAgentProfile } from "./turn-driver-core.js";
 import {
@@ -16,12 +16,15 @@ import {
   cursorSessionCapabilities,
   parseCursorSessionTurn,
 } from "./cursor-session.js";
+import { CURSOR_COPY_MOVE } from "./cursor-rebind.js";
 
 export const CURSOR_DRIVER_PROFILE: TurnAgentProfile = {
   agent: "cursor",
   capabilities: cursorSessionCapabilities(),
   identity: "minted",
   promptCarrier: "stdin",
+  // `--rebind-cwd`: the chat store is copied to the new directory's hash.
+  copyMove: CURSOR_COPY_MOVE,
   buildTurnCommand: (input) => {
     if (input.sessionId === null) {
       throw new Error("the minted cursor identity names its id before any turn");
@@ -30,11 +33,19 @@ export const CURSOR_DRIVER_PROFILE: TurnAgentProfile = {
       autonomy: input.autonomy,
       sessionId: input.sessionId,
       startSession: input.firstTurn,
-      model: input.model,
+      // The effort rides the model id, as on the run path (src/cursor-effort.ts).
+      model: cursorEffortModel(input.model, input.effort),
+      ...(input.sandboxed === true ? { sandboxed: true } : {}),
+      ...(input.hermeticHome === null ? {} : { hermeticHome: input.hermeticHome }),
+      ...(input.projectSettings === true ? { projectSettings: true } : {}),
       // `--tools none` reapplies on every turn (the run path's
       // --allowed-tools carrier, so a resumed session keeps the tool set
       // the first turn promised).
-      ...(input.tools !== undefined ? { tools: input.tools } : {}),
+      // Under --permission-policy deny the same allowlist applies whatever
+      // the caller's tool selection: Cursor has no permission channel to
+      // answer, so the policy removes the tools (the droid rule).
+      ...(input.denyPolicy === true ? { tools: "none" as const } : input.tools !== undefined ? { tools: input.tools } : {}),
+      ...(input.playwrightMcp === true && input.denyPolicy !== true ? { playwrightMcp: true } : {}),
     });
   },
   parseTurnOutput: (stdout, knownSessionId) => {

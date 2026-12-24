@@ -18,12 +18,12 @@ export interface PiBudgetArtifact {
 }
 export type PiBudgetRunContext = PiMcpRunContext & { piBudget?: PiBudgetArtifact };
 
-export function piBudgetExtensionSource(limit: number, evidencePath: string): string {
+export function piBudgetExtensionSource(limit: number, evidencePath: string, spent = 0): string {
   return `import { appendFileSync } from "node:fs";\n` +
     `const piBudgetUsage = ${piBudgetUsage.toString()};\n` +
     `const piBudgetModel = ${piBudgetModel.toString()};\n` +
     `const install = ${installPiBudgetExtension.toString()};\n` +
-    `export default function(pi) { let bytes=0; install(pi, {limit:${JSON.stringify(limit)}, record(kind,fields) {\n` +
+    `export default function(pi) { let bytes=0; install(pi, {limit:${JSON.stringify(limit)}, spent:${JSON.stringify(spent)}, record(kind,fields) {\n` +
     ` const line=JSON.stringify({kind,...fields})+"\\n"; bytes+=Buffer.byteLength(line);\n` +
     ` if(bytes>${MAX_BUDGET_EVIDENCE_BYTES}) throw new Error("Pi budget evidence exceeded its bound");\n` +
     ` appendFileSync(${JSON.stringify(evidencePath)},line,{mode:0o600});\n` +

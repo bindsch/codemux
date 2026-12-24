@@ -314,7 +314,7 @@ test("a failed state write-back after the run keeps the run's result and warns o
     const work = join(f.root, "work");
     mkdirSync(work);
     const child = await spawnSessionChild(["env", `KIMI_CODE_HOME=${brand}`, join(bin, "kimi")], env,
-      { cwd: work, sandboxed: false, autonomy: "low", graceMs: 50 }, { onLine: () => {}, onFatal: () => {} });
+      { cwd: work, agentId: "kimi", sandboxed: false, autonomy: "low", graceMs: 50 }, { onLine: () => {}, onFatal: () => {} });
     const warned = spyOn(process.stderr, "write").mockReturnValue(true);
     try {
       await child.settled;

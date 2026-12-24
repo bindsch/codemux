@@ -397,7 +397,7 @@ export abstract class KimiDriverEvents extends KimiDriverFinalize {
    * or a count is unreportable (kimiWireUsage's partial shape). */
   private readWireTotals(sessionId: string): CompleteUsage | null {
     try {
-      const totals = kimiWireUsage(findKimiWireLog(this.wireBrandHome(sessionId), sessionId));
+      const totals = kimiWireUsage(findKimiWireLog(this.wireBrandHome(sessionId), this.nativeId(sessionId)));
       return totals.input_tokens === null || totals.output_tokens === null ||
         totals.cached_input_tokens === null || totals.total_tokens === null
         ? null

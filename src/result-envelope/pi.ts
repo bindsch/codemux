@@ -3,6 +3,7 @@ import {
   appendDiagnostic,
   boundResultEnvelope,
   emptyUsage,
+  nativeRunId,
   reportedCount,
   reportedTokenCount,
   safeTokenSum,
@@ -10,6 +11,7 @@ import {
 import { markOverflowed } from "../usage-overflow.js";
 import { AnswerCollector, answerBlockFields, completeAnswer, withTruncationNotice, type AnswerTranscript } from "../answer-complete.js";
 import { AnswerStreamFold, opensWith } from "../answer-stream-fold.js";
+import { malformedFrameLine, malformedFrameText } from "../stream-frame-lines.js";
 
 /**
  * Parses the newline-separated event wire pi prints for a run launched
@@ -31,13 +33,19 @@ import { AnswerStreamFold, opensWith } from "../answer-stream-fold.js";
  * marks the answer truncated (pi-ai StopReason). An assistant message whose
  * `stopReason` is "error" or "aborted" failed: text mode prints
  * `errorMessage` to stderr and exits 1, and the envelope fails the same
- * way. Usage is summed over every assistant message_end — each assistant
+ * way. Usage is summed over the same messages as the answer, every
+ * assistant message_end after the last user message_end: each assistant
  * message is one completed model response whose `usage` reports
  * `{input, output, cacheRead, cacheWrite, totalTokens, cost:{…,total}}`
  * in camelCase, where `input` already excludes the cache (the faux
  * provider computes `input = promptTokens - cacheRead`). The assistant
  * message also carries `model`, the provider's own name for what served
- * it: one distinct value across messages becomes served_model.
+ * it: one distinct value across the answer's messages becomes
+ * served_model. A capture that holds an earlier exchange reports the
+ * last one alone: answer, usage, and model cover the same messages.
+ *
+ * A line that is not a JSON frame fails the answer by the shared rule
+ * (src/stream-frame-lines.ts): a lost frame can be an assistant message.
  */
 /** The field pi's --result-json envelope spells its answer text with; pi's
  * wire is event lines with no single native result field, so the envelope
@@ -51,10 +59,29 @@ export interface PiEnvelopeInfo {
   /** The last assistant message's stopReason, when it names a failure. */
   stopReason: string | null;
   errorText: string | null;
+  /** What is wrong with the final assistant message's stopReason, else
+   * null (review 24): it is missing, not a string, or names a stop that
+   * is not the end of an answer, such as `toolUse` on a run that ended
+   * while a tool call was open. */
+  stopDefect: string | null;
   /** Every assistant message after the last user message. */
   transcript: AnswerTranscript;
   /** The last assistant message's text alone. */
   finalText: string | null;
+  /** The 1-based number of the first line that is not a frame, else null. */
+  malformedLine: number | null;
+  /** The id of the `{type:"session"}` header line, else null. */
+  sessionId: string | null;
+}
+
+/** The failure a parsed wire reports, else null: a line that is not a
+ * frame, a final assistant message that stopped on a failure, or no
+ * assistant text. */
+export function piStreamFailure(parsed: PiEnvelopeInfo): string | null {
+  return parsed.malformedLine !== null ? `a malformed stream (${malformedFrameText(parsed.malformedLine)})`
+    : parsed.stopReason === "error" || parsed.stopReason === "aborted"
+      ? `an ${parsed.stopReason} stop (${parsed.errorText ?? "no error message"})`
+      : parsed.stopDefect ?? (parsed.answer === null || parsed.answer.trim() === "" ? "no assistant message" : null);
 }
 
 interface UsageSum {
@@ -126,41 +153,53 @@ function assistantText(message: Record<string, unknown>): string | null {
   return parts.length > 0 ? parts.join("\n") : null;
 }
 
+/** The stopReason values a final assistant message may carry: the end
+ * of an answer, a length stop (reported as truncation), and the two
+ * failures piStreamFailure names itself. */
+const PI_FINAL_STOPS: ReadonlySet<string> = new Set(["stop", "length", "error", "aborted"]);
+
 export function parsePiResultEnvelope(stdout: string): PiEnvelopeInfo | null {
   let sawWire = false;
   let answer: string | null = null;
   let stopReason: string | null = null;
   let errorText: string | null = null;
-  const models = new Set<string>();
-  const sums: UsageSum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null, complete: true, seen: false };
+  let stopDefect: string | null = null;
+  let sessionId: string | null = null;
+  let models = new Set<string>();
+  const noUsage = (): UsageSum => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null, complete: true, seen: false });
+  let sums = noUsage();
   const collector = new AnswerCollector();
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
+    // Not a frame: malformedFrameLine below decides whether it fails the answer.
+    try { parsed = JSON.parse(trimmed); } catch { continue; }
     if (typeof parsed !== "object" || parsed === null) continue;
     const event = parsed as Record<string, unknown>;
     sawWire = true;
+    if (event.type === "session") sessionId ??= nativeRunId(event.id);
     if (event.type !== "message_end") continue;
     const message = event.message;
     if (typeof message !== "object" || message === null) continue;
     const typed = message as Record<string, unknown>;
     if (typed.role === "user") {
+      // A new exchange: the answer restarts, and so do the usage and
+      // the models, which describe the answer's messages.
       collector.userTurn();
-      answer = stopReason = errorText = null;
+      answer = stopReason = errorText = stopDefect = null;
+      models = new Set();
+      sums = noUsage();
     }
     if (typed.role !== "assistant") continue;
-    // Every assistant message joins the answer; the last one's text stays
-    // the final message, and every one contributes usage and model.
+    // Every assistant message of the exchange joins the answer; the last
+    // one's text stays the final message, and each adds usage and model.
     answer = assistantText(typed);
     collector.message(answer ?? "", typed.stopReason);
     stopReason = typeof typed.stopReason === "string" ? typed.stopReason : null;
     errorText = typeof typed.errorMessage === "string" ? typed.errorMessage : null;
+    stopDefect = stopReason === null ? "a final assistant message without a stopReason"
+      : PI_FINAL_STOPS.has(stopReason) ? null : `a final assistant message that stopped on ${JSON.stringify(stopReason)}, not on the end of an answer`;
     if (typeof typed.model === "string") models.add(typed.model);
     recordUsage(sums, typed.usage);
   }
@@ -174,6 +213,9 @@ export function parsePiResultEnvelope(stdout: string): PiEnvelopeInfo | null {
     servedModel: models.size === 1 ? [...models][0]! : null,
     stopReason,
     errorText,
+    stopDefect,
+    malformedLine: malformedFrameLine(stdout),
+    sessionId,
   };
 }
 
@@ -204,12 +246,7 @@ export function piResult(result: RunResult, request: RunRequest): RunResult {
       success: false,
     };
   }
-  const failure =
-    parsed.stopReason === "error" || parsed.stopReason === "aborted"
-      ? `an ${parsed.stopReason} stop (${parsed.errorText ?? "no error message"})`
-      : parsed.answer === null || parsed.answer.trim() === ""
-        ? "no assistant message"
-        : null;
+  const failure = piStreamFailure(parsed);
   const block: CodemuxResultBlock = {
     agent,
     labels: request.labels ?? null,
@@ -217,7 +254,7 @@ export function piResult(result: RunResult, request: RunRequest): RunResult {
     model: request.model ?? null,
     served_model: parsed.servedModel,
     usage: parsed.usage,
-    session_id: null,
+    session_id: parsed.sessionId,
     recording: null,
     failure_code: failure !== null ? "harness-error" : null,
     ...answerBlockFields(parsed.transcript, parsed.finalText),

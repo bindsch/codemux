@@ -57,7 +57,8 @@ describe.each([...AGENT_IDS])("%s declarations", (agent) => {
       "run.max-budget-usd": caps.budgetLimit === true,
       "tui.model": adapter.supportsTuiModel(),
       "tui.effort": adapter.supportsTuiEffort(),
-      "run.prompt-stdin": !adapter.promptInArgv({ agent, prompt: "synthetic" }),
+      // The cell is about a prompt read from a file or stdin (`-f`), which the run marks with promptOffArgv.
+      "run.prompt-stdin": !adapter.promptInArgv({ agent, prompt: "synthetic", promptOffArgv: true }),
     };
     for (const [feature, value] of Object.entries(facts)) {
       expect(supports(feature as ParityFeature), `${agent} ${feature}`).toBe(value);

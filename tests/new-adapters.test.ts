@@ -42,10 +42,14 @@ describe("AgyAdapter", () => {
       supportsAutonomy: true,
       autonomyLevels: ["read-only", "low", "medium", "high"],
       supportsEffort: true,
-      effortLevels: ["low", "medium", "high", "xhigh", "max"],
+      effortLevels: ["none", "low", "medium", "high", "xhigh", "max"],
       supportsResultJson: true,
       supportsHermetic: true,
       supportsToolSelection: true,
+      // The Gemini API route (src/adapters/agy-provider.ts); the spend
+      // limit is codemux's provider meter on an override run.
+      supportsProviderOverride: true,
+      budgetLimit: true,
     });
     // VERIFIED by Round 11 live checks: private HOME and a login mirror isolate
     // configuration; deny settings and native attempt checks enforce tools-none.

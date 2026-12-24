@@ -31,7 +31,8 @@ describe("openhands project-settings gates", () => {
 
   test("the shared agent gate passes openhands", () => {
     expect(() => assertProjectSettingsAgent("openhands")).not.toThrow();
-    expect(() => assertProjectSettingsAgent("aider")).toThrow(
+    // Every harness has a mapping now; the refused name is one no harness has.
+    expect(() => assertProjectSettingsAgent("synthetic-harness")).toThrow(
       /no project setting source mapping/
     );
   });

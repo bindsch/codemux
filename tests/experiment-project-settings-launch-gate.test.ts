@@ -2,12 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AiderAdapter } from "../src/adapters/aider.js";
+import { getAdapter } from "../src/adapters/index.js";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
 import { ZaiAdapter } from "../src/adapters/zai.js";
-import { PROJECT_SETTINGS_AGENTS } from "../src/claude-project-settings.js";
 import { launchRunRequest } from "../src/launch.js";
 import { UsageRefusalError } from "../src/validation.js";
 import type { BaseAdapter } from "../src/adapters/base.js";
@@ -36,7 +35,7 @@ describe("--experiment-project-settings on the programmatic launch paths", () =>
     mkdirSync(bin);
     // The fake harness binaries write a marker when they run, so a test
     // asserts the refusal preceded the spawn, not merely failed after it.
-    for (const name of ["claude", "zai", "opencode", "codex", "aider"]) {
+    for (const name of ["claude", "zai", "opencode", "codex", "cursor-agent"]) {
       writeFileSync(
         join(bin, name),
         `printf ran > "${join(root, "spawned")}"\nexit 7`,
@@ -110,10 +109,12 @@ describe("--experiment-project-settings on the programmatic launch paths", () =>
       "requires --auto low or high"
     ));
 
-  test("an unmapped agent is refused at validateRunRequest before prepareRun", () =>
+  // Every harness has a mapping now; the unmapped-name refusal is covered in
+  // tests/experiment-project-settings.test.ts. Cursor's own gate runs here.
+  test("cursor adapter.run without the sandbox refuses at validateRunRequest before prepareRun", () =>
     expectRefusal(
-      () => new AiderAdapter(environment()).run(request("aider")),
-      `applies to the ${PROJECT_SETTINGS_AGENTS.join(", ")} agents only`
+      () => getAdapter("cursor", environment()).run(request("cursor")),
+      "--experiment-project-settings requires the scode sandbox"
     ));
 
   test("codex adapter.run without the sandbox refuses before the spawn", () =>

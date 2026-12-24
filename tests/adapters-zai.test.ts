@@ -37,7 +37,7 @@ describe("ZaiAdapter", () => {
     expect(caps.autonomyLevels).toEqual(["read-only", "low", "medium", "high"]);
     // Native thinking disable is checked against the resolved model.
     expect(caps.supportsEffort).toBe(true);
-    expect(caps.effortLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(caps.effortLevels).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
   });
 
   test("buildRunCommand defaults to opus model", () => {
@@ -187,7 +187,7 @@ describe("ZaiAdapter", () => {
       // round 391, item 13), so this test's adapter carries the fake's root.
       const pathAdapter = new ZaiAdapter({ ZAI_API_KEY: "test-key-123", PATH: process.env.PATH });
       const cmd = pathAdapter.buildRunCommand({
-        agent: "zai", prompt: "t", sandboxed: true, enablePlaywrightMcp: true, cwd,
+        agent: "zai", prompt: "t", sandboxed: true, enablePlaywrightMcp: true, cwd, autonomy: "high",
       });
       expect(cmd).toContain("--setting-sources");
       expect(cmd).toContain("--strict-mcp-config");

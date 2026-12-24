@@ -121,7 +121,8 @@ describe("doctor login rows over fixture stores", () => {
       "| NO-LOGIN |",
       1,
     ],
-    // cursor: the file store the sandbox needs.
+    // cursor: the file store the sandbox needs, on the audited ceiling
+    // (2026.12.10), which also meets Cursor's feature floors.
     [
       "cursor",
       { ".cursor/auth.json": '{"github":{}}' },
@@ -162,7 +163,7 @@ describe("doctor login rows over fixture stores", () => {
         zai: { claude: script("2.1.300 (Claude Code)") },
         codex: { codex: script("codex-cli 0.166.0") },
         kimi: { kimi: script("2.5.2") },
-        cursor: { "cursor-agent": script("2026.11.05-86047df") },
+        cursor: { "cursor-agent": script("2026.12.10-878bda3") },
         opencode: { opencode: script("1.19.5") },
         qwen: { qwen: script("0.6.2") },
       };

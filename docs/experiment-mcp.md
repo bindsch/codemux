@@ -3,7 +3,7 @@ read_when: "Checking the experiment MCP server contract, flags, or recordings."
 ---
 # Experiment MCP
 
-`run --experiment-mcp <spec.json>` connects one experiment-owned stdio MCP server with Claude, Z.AI, Codex, Kimi, OpenCode, Copilot, Gemini, Goose, Pi, Qwen, Cline, or Antigravity (agy). It requires `--hermetic --tools none --auto read-only`, scode, and no Playwright MCP. Claude and Z.AI use Claude Code's SDK control bridge. The other harnesses use a loopback HTTP relay; Codex, Kimi, Gemini, and Antigravity require explicit result-header opt-ins, and Gemini and Antigravity also an explicit schema opt-in. Unsupported adapters refuse before reading the spec or starting a model; [harness limitations](harnesses.md) give their native evidence.
+`run --experiment-mcp <spec.json>` connects one experiment-owned stdio MCP server with Claude, Z.AI, Codex, Kimi, OpenCode, Copilot, Gemini, Goose, Pi, Qwen, Cline, Antigravity (agy), Droid, OpenHands, Aider, or Cursor. It requires `--hermetic --tools none --auto read-only`, scode, and no Playwright MCP. Claude and Z.AI use Claude Code's SDK control bridge. The other harnesses use a loopback HTTP relay; Codex, Kimi, Gemini, Antigravity, and OpenHands require explicit result-header opt-ins, and Gemini, Antigravity, Droid, and OpenHands an explicit schema opt-in. Unsupported adapters refuse before reading the spec or starting a model; [harness limitations](harnesses.md) give their native evidence.
 
 OpenCode's native `chat.headers` hook identifies its auxiliary title agent.
 That agent sends requests without a `tools` field. Codemux verifies those
@@ -22,19 +22,70 @@ new request ID; an authentication refresh resends the same ID. The first
 successful main attempt after failed ones adds one `provider_attempt_retried`
 per failed attempt, naming the retry's request ID. The run still fails when its
 last main turn never succeeds, when a call result is never delivered, or when a
-native call follows a failed turn without a successful retry. OpenCode, Pi, Qwen, Gemini, Copilot, Cline, and Antigravity
+native call follows a failed turn without a successful retry. OpenCode, Pi, Qwen, Gemini, Copilot, Cline, Antigravity, Droid, OpenHands, Aider, and Goose
 record each verified delivery as `model_tool_result` and `result_comparison`,
 and only after their native delivery and terminal checks have passed. Repeated
 request history emits one pair per call. Gemini records the exact wrapped
 function-response output under `canonical-generator-request`; `equal: true`
 means it matches the relay text under the opted-in `gemini-untrusted-context`
 projection. Copilot and Cline record unchanged relay content under
-`captured-provider-request`. Probe G checks these content-shaped records.
+`captured-provider-request`. Droid, OpenHands, Aider, and Goose record the relay
+content under `captured-provider-request` too, beside the provider requests
+themselves (`droid_provider_request`, `openhands_provider_request`,
+`aider_provider_request`, `goose_provider_request`). Antigravity records it under `agy-generation-record`
+with the result text of its generation record as `output`. Probe G checks these
+content-shaped records. For Droid, OpenHands, Aider, and Goose it also requires a
+recorded provider request whose `tool` message holds the model-bound text: the
+bare result, or on OpenHands the result after `[Tool '<name>' executed.]`.
 
-Goose remains excluded from these delivery records. Its SQLite ledger reader
-matches stored calls and results but discards message roles and ordering and
-captures no later provider request consuming the result. Ledger equality and
-a final stdout object do not prove exact model delivery; probe G fails for Goose.
+A Goose experiment runs on a provider override only. It needs `--hermetic`, and
+a hermetic Goose run has no provider but the override; without one the run is
+refused with exit 64. Codemux reads every chat-completions request between
+Goose and the override endpoint, as it does for Droid and OpenHands. The probe
+server rides the private root's `config.yaml` as a streamable HTTP extension,
+and the same file declares Goose's platform extensions (developer, analyze,
+summon, todo, apps, extensionmanager, skills) disabled. The Goose child runs in
+`auto` mode: in `chat` mode, which read-only autonomy maps to, Goose skips every
+tool call. Scode stays read-only. A check's control, which is not hermetic,
+gets the same file in the check's scratch configuration home. The server's tools reach
+the model as `<name>__<tool>`, where `<name>` is the spec name in lowercase
+letters, digits, and underscores; a spec name that leaves nothing, or that is a
+platform extension's name, is refused. A request that carries any other tool, a
+server tool under another name or schema, or a changed result text fails the
+run, and the requests as read stay in the recording
+(`goose_provider_exchange_unverified`). Goose's session ledger is no longer
+read: a stored result does not show a model request that carried it. Run live on
+2026-12-11 (Linux, Goose 1.50.1, scode 0.7.0) against a stand-in endpoint on
+loopback, which is no model: `run`, `check`, and the release gate's probe G
+passed, the requests carried the one tool `gateecho__bash` with the server's
+schema unchanged, and the recording holds the delivery records. That proves
+what Goose sends and that codemux records the delivery, not how a real model
+behaves.
+
+A Cursor experiment needs cursor-agent 2026.12.10 or later. The run's private
+HOME carries the server: its `.cursor/mcp.json` names the loopback relay as a
+remote server with a bearer header, and its `.cursor/cli-config.json` allows
+that server's tools and nothing else. The launch adds `--approve-mcps` and
+keeps `mcp_tool_call` in the `--tools none` allowlist. A check's control, which
+is not hermetic, gets a private HOME too, since no other place can hold a
+server file for one run. Cursor's MCP request carries no call id, so each
+relay request takes the id of the one unclaimed `tool_call` started event on
+stdout with the same tool and arguments; two identical calls open at once fail
+the run. The model runs on Cursor's servers, so codemux cannot read the request
+that carries a result to the model. The evidence is what the Cursor client
+holds: the `tool_call` completed event must carry the server's text unchanged,
+and the delivery records name that boundary, `cursor-client-tool-result`. A
+call the client answers itself is recorded as `cursor_client_refused_call` and
+is no delivery: a tool the server does not have, or Cursor's own `cursor`
+discovery server, which the permission file rejects. A built-in tool call, a
+result for a call the server never received, a changed result, or events after
+the result line fail the run. Results must be plain text blocks without
+`isError`. Run live on 2026-12-13 (macOS, cursor-agent 2026.12.10, scode 0.7.1,
+model `composer-2.5`): the run exited 0, the answer repeated the fixture's
+marker, and the recording holds one `model_tool_result` and one
+`result_comparison`. `check --hermetic --tools none --experiment-mcp` exited 0
+the same day: the hermetic probe did not see the planted code word and the
+control did.
 
 The server runs **outside scode** with only the environment names in the spec. Its command and arguments are operator-controlled. The harness remains inside read-only scode. Hermetic mode excludes operator-configured MCP integrations; this explicitly requested server is the exception.
 
@@ -42,7 +93,17 @@ Qwen requires version 0.24.0 or later. A private `--mcp-config` file supplies th
 
 Qwen experiments use a private home and settings layers. They require an OpenAI-compatible provider override, a complete OpenAI environment passed to the child, or the native OAuth credential file. Qwen replaces that file by rename on refresh, so the private home receives only its access token, type, expiry, and resource URL, never the refresh token; an access token at or near expiry refuses the run. Safe mode still loads workspace settings and dotenv files. Qwen 0.24.0 reads `.qwen/settings.json` from the working directory only, so that file is refused there, and `.qwen/.env` and `.env` are refused through every working-directory ancestor. `check --experiment-mcp` retains the same relay and tool policy in both runs. Its control alone loads the planted instruction file through `QWEN_SYSTEM_MD`. This explicit-file control does not change the limitation on ordinary Qwen instruction-discovery checks.
 
-OpenHands 1.16.0 with SDK 1.21.0 changes MCP input schemas and omits the final provider declarations from its completion logs. It refuses experiment runs and checks before creating private state or starting a server.
+OpenHands 1.16.0 with SDK 1.21.0 changes MCP input schemas and omits the final provider declarations from its completion logs. An experiment run or check therefore needs the provider override and two spec fields, and codemux reads the requests on the wire; see [OpenHands](#openhands).
+
+### Aider
+
+Aider 0.86.2 has no MCP client, so no flag or file can attach a server to it. Codemux runs the tool calls itself. The run needs a provider override with a chat-completions endpoint (`CODEMUX_AIDER_PROVIDER_BASE_URL`, `_API_KEY`, `_MODEL`); without one it is refused with exit 64.
+
+For the run, a loopback listener stands in for the override endpoint, and Aider is given its address as `OPENAI_API_BASE`. The address holds a random path that only this run knows. For every chat-completions request Aider sends, the listener adds the server's tools, sends the request to the real endpoint without streaming, calls the relay for each tool call the model makes, appends the results, and sends again. Aider receives the first answer that holds no tool call. A request that already carries tool results is sent again when the endpoint answers 429 or 5xx, so a rate limit does not run a tool twice.
+
+Codemux builds every provider request of the run, so the evidence is exact. Each request body is recorded as `aider_provider_request` and checked before it is sent: its tools equal the server's inventory, every tool call in it is one the model made (`aider_native_call`), and every tool message holds the server's text unchanged. A result counts as delivered when the endpoint accepted a request that carries it (`tool_result_delivered`). `model_tool_result` and `result_comparison` follow after all checks pass, with `evidence_boundary: "captured-provider-request"`. A server result must be one plain text block; any other shape fails the run with `unsupported_result`.
+
+The envelope's `served_model` is the model the endpoint named in its answers, when all of them name the same one.
 
 ### Antigravity (agy)
 
@@ -73,11 +134,63 @@ Results must be nonempty text blocks without annotations; other shapes are refus
 
 Each call's identity before dispatch comes from two native sources that must agree: the stream's `step_update` for the tool step (`state: "ACTIVE"`, step index, tool name, displayed arguments), and the step index at the end of the MCP request's `_meta.progressToken`. The call ID is `<conversation_id>:<step_index>`; `tool_call_identified` adds the model's own tool call ID from the database. The stream displays strings cut to 512 characters, so this check compares the displayed form; the database comparison afterwards is exact.
 
-Antigravity 1.5.25 opens with the MCP `server/discover` request of protocol revision 2026-07-28. A relay that performed the handshake itself answers it with `-32601`, records `relay_discover`, and the client falls back to `initialize`. On the other harnesses the relay forwards that method like any other.
+Antigravity 1.5.25 opens with the MCP `server/discover` request of protocol revision 2026-07-28. A relay that performed the handshake itself answers it with `-32601`, records `relay_discover`, and the client falls back to `initialize`. On the other harnesses the relay forwards that method like any other; a server that does not know it answers `-32601` (see [optional methods](#optional-mcp-methods)).
 
 `check -a agy --hermetic --tools none --experiment-mcp <spec.json>` runs Antigravity's own canary pairs and then a third pair, `EXPERIMENT`: the hermetic probe and its control, each with the experiment server attached and each verified against its own conversation database. The control's recording has the `.control.jsonl` suffix. Antigravity checks plant their own working directory, so `--cwd` is refused.
 
 Verified live on Linux on 2026-12-07 with Antigravity 1.5.25, scode 0.7.0, `Gemini 4 Neon (High)` and `gemini-4-hydrogen-low`: a plain result, a 600-character argument, an `isError` result, a two-block result, and the paired check, all with the experiment agent. Before the agent was added, a denied `read_file` attempt was also run and recorded as `model_tool_error`. Not run on macOS.
+
+### Provider capture: Droid and OpenHands
+
+Droid and OpenHands keep no log that shows the request the model received. Droid has none, and the OpenHands SDK logger removes the final tool list. For these two harnesses codemux reads the requests on the wire. An experiment run requires the provider override, and codemux puts a loopback forwarder between the harness and the override endpoint for the length of the run. The forwarder keeps every chat-completions request as it was sent upstream, with the endpoint's response. A streamed response is joined into the one message it spells.
+
+Verification reads those requests alone:
+
+- Every tool in a request is one of the harness's own tools named below or a server tool, and each server tool's name, description, and input schema equal what the harness is declared to send.
+- Every server tool call in a response reached the relay with the same arguments, under the response's call ID.
+- Every tool result in a later request equals the server's text, with the declared header where the harness adds one.
+
+Each checked request is recorded as `<harness>_provider_request` with the request and the joined response. A request the endpoint refused, such as a rate-limit answer the harness retried, is recorded as `<harness>_provider_error` with its status and is not evidence: the model saw nothing of it. `<harness>_inventory` lists the server tools the model received. A run that fails verification records what the forwarder read as `<harness>_provider_exchange_unverified`.
+
+`check --hermetic --tools none --experiment-mcp <spec.json>` runs the hermetic probe and its control with the server attached. The control is not hermetic, so its server file goes to the check's scratch home, never to the operator's.
+
+#### Droid
+
+Droid requires 0.221.0 or later and this spec field:
+
+```json
+"accept_harness_schema": ["droid-tool-search"]
+```
+
+The relay rides the private brand home's `mcp.json` as an HTTP entry with a bearer token. Droid never puts an MCP tool in the first request. It tells the model which tools it may load in a `Deferred tools:` list, and the model loads one through Droid's own `ToolSearch` tool. From the next request on, the tool is in the tool list as `<server>___<tool>` with the server's description and input schema unchanged. `ToolSearch` stays in every request. Verification requires that each request offers exactly the server's tools, loaded or listed for loading, and that the model calls a server tool only in a request that carries it. `droid_inventory` records both lists.
+
+Droid allows no MCP call in a run without `--auto`. The Droid child of an experiment run therefore runs `--auto low`, with the server's tools set to the `low` impact level in the per-run settings file and a tool list of `ToolSearch` and the server's tools only (`--only-tools ToolSearch --add-tools MCP:<server>`). The captured requests show that no Droid tool that reads, writes, or executes is present. The codemux request still requires `--auto read-only`, and the sandbox is read-only.
+
+Verified live on Linux on 2026-12-11 with Droid 0.221.0, scode 0.7.0, and a GLM 5.3 endpoint through the provider override: a run loaded the tool, called it, and answered with the result text; the same run passed with a server tool that carries no `readOnlyHint`; a paired check passed with the tool offered in both probes.
+
+#### OpenHands
+
+OpenHands requires 1.16.0 or later (SDK 1.21.0) and these spec fields:
+
+```json
+"accept_harness_schema": ["openhands-action-schema"],
+"accept_harness_prefix": ["openhands-tool-header"]
+```
+
+The relay rides the private persistence directory's `mcp.json` as an HTTP entry with a bearer token. The relay reads the server's tools before launch, and the planted `agent_settings.json` removes the default tools and keeps only tools with those names.
+
+The SDK rebuilds every MCP input schema, and no option turns that off. `openhands-action-schema` accepts the rebuild:
+
+- A property keeps its JSON type and its description. `enum` and every other constraint are dropped, as are `$schema` and `additionalProperties`.
+- The required property `security_risk` (an enum of `UNKNOWN`, `LOW`, `MEDIUM`, `HIGH`) and the optional string property `summary` are added. The model's arguments carry them, and they are removed before the call reaches the server.
+
+The model is therefore not told a property's allowed values, and the server may receive a value outside them. The recording says so: `openhands_schema_allowance` lists the accepted spec values, the added properties, and, for each tool, the path of every keyword the rebuild dropped (`properties.command.enum`). Verification compares each request's schema with the rebuild of the server's schema. Codemux has verified the conversion for scalar properties and arrays of scalars; a server tool with any other property form, an object-typed property included, fails `inventory_mismatch`, and so does a server property named `security_risk` or `summary`.
+
+`openhands-tool-header` accepts the line `[Tool '<tool>' executed.]` that OpenHands puts before each result text.
+
+A check's control loads the planted skill, and OpenHands then adds its own `invoke_skill` tool. The control accepts that tool; a hermetic run does not.
+
+Verified live on Linux on 2026-12-11 with OpenHands 1.16.0, scode 0.7.0, and a GLM 5.3 endpoint through the provider override: a run against a server tool with an `enum` property called the tool and answered with the result text, the request carried the rebuilt schema and no other tool, and the recording listed `properties.command.enum` as dropped; a paired check passed.
 
 ## Specification
 
@@ -92,8 +205,8 @@ exactly these supported fields. Unknown properties, including `control`, fail.
 | `env` | Yes | Array of unique names matching `[A-Za-z_][A-Za-z0-9_]*`; every named variable must be set |
 | `recording` | No | Nonempty directory path without NUL; relative to the spec's directory; existing non-directory, symlinked leaf, or foreign-owned directory rejected; symlinked ancestors resolved before creation; mode forced to 0700 |
 | `tool_timeout_seconds` | No | Positive integer, default 7200, maximum 86400; private Codex, Kimi, and Antigravity tool-call timeout |
-| `accept_harness_prefix` | No | Array of unique strings: `"codex-wall-time"`, `"kimi-wall-time"`, `"gemini-untrusted-context"`, and `"agy-error-header"`. Codex, Kimi, Gemini, and Antigravity each require their own value; ignored elsewhere |
-| `accept_harness_schema` | No | Array of unique strings: `"gemini-wait-for-previous"` (Gemini adds an optional boolean `wait_for_previous` property to object tool schemas) and `"agy-tool-summary"` (see [Antigravity](#antigravity-agy)). Gemini and Antigravity each require their own value; ignored elsewhere |
+| `accept_harness_prefix` | No | Array of unique strings: `"codex-wall-time"`, `"kimi-wall-time"`, `"gemini-untrusted-context"`, `"agy-error-header"`, and `"openhands-tool-header"`. Codex, Kimi, Gemini, Antigravity, and OpenHands each require their own value; ignored elsewhere |
+| `accept_harness_schema` | No | Array of unique strings: `"gemini-wait-for-previous"` (Gemini adds an optional boolean `wait_for_previous` property to object tool schemas) and `"agy-tool-summary"` (see [Antigravity](#antigravity-agy)), `"droid-tool-search"` (see [Droid](#droid)), and `"openhands-action-schema"` (see [OpenHands](#openhands)). Gemini, Antigravity, Droid, and OpenHands each require their own value; ignored elsewhere |
 
 The command must be a trusted regular executable owned by the user or root, not group/world writable, and outside the execution cwd. No shell is inserted. Claude and Z.AI prompts must fit a 1 MiB serialized control frame, including escaping and wrapper. Codex uses a 16 MiB stdin limit; Kimi uses a 32 KiB argv bound.
 
@@ -147,7 +260,8 @@ continue; changed definitions fail the run. The notification never reaches
 Claude, and call responses still resolve by their pending request IDs.
 Every other server-initiated message, including `notifications/progress`,
 sampling, elicitation, and requests with an `id`, is refused. Forwarded JSON-RPC errors
-are fatal. Claude and Z.AI forward `ping` and also fail on its errors.
+are fatal, with one exception on the HTTP relay (see [optional methods](#optional-mcp-methods)).
+Claude and Z.AI forward `ping` and also fail on its errors.
 
 `tools/list` must produce a complete nonempty inventory, following pagination
 without repeated cursors and within 100 pages; a server whose pagination
@@ -159,6 +273,10 @@ such as `foo-bar` and `foo_bar`, with `inventory_mismatch` for every harness bef
 Definitions, `inputSchema` included, pass through unchanged and must not change during the run; a large inventory (a hundred tools with schemas) is bounded only by the 1 MiB control frame.
 Claude's exposed inventory must equal the advertised namespaced set before
 conversation frames or tool calls are accepted.
+
+### Optional MCP methods
+
+A server that declares only the `tools` capability answers `-32601` (Method not found) to the other MCP methods, and some harnesses ask anyway: Copilot 1.0.85 opens with `server/discover`, and Qwen 0.24.0 asks `prompts/list`. On the HTTP relay, which every harness except Claude and Z.AI uses, a `-32601` reply to `server/discover`, `prompts/list`, `prompts/get`, `completion/complete`, `logging/setLevel`, `resources/subscribe`, or `resources/unsubscribe` is passed to the client unchanged and the run continues. The relay records `relay_method_unsupported` with `method` and `rpc_id`. Every other error reply fails the run with `server_error`: another error code, an error to `initialize`, `tools/list`, `tools/call`, or `ping`, and an error to a method MCP does not define. The relay still answers the resource trio and `ping` itself, and `server/discover` after its own handshake, without forwarding them.
 
 ### Codex and Kimi relay
 
@@ -312,6 +430,10 @@ The native log is copied before private-home cleanup. The recording closes after
 
 Kimi's model-bound bytes are **reconstructed**, unlike Claude's observed frames and Codex's rollout output item. The wire log does not contain the provider request. Codemux reproduces Kimi 2.3.2's `agent/contextMemory/toolResultRender.ts` and `agent/contextProjector/projection.ts`, using raw tool-message content and the loop result's `isError`, `durationMs`, and `note`. The producer is `agent/loop/loopService.ts`; `agent/contextMemory/loopEventFold.ts` attaches these fields. These paths are under `packages/agent-core-v2/src/`.
 
+A Kimi experiment run whose prompt came from a file or stdin (`-f`), or whose `-p` prompt is over 32768 bytes, runs over `kimi acp` with the prompt on stdin, so the prompt is in no process's arguments. `kimi acp` takes no agent file, so the one-pattern tool list (`mcp__<server>__*`) goes into `[tools] enabled` of the run's private `config.toml`. The server's stdout is JSON-RPC there, and each line is recorded as `harness_stdout`. The evidence check is the same one: codemux builds the assistant and tool frames print mode would have printed from the ACP `session/update` notifications (text from `agent_message_chunk`, the call id and arguments from `tool_call` and `rawInput`, the result from `rawOutput`). ACP gives a tool's description as its title, so the call's name comes from the wire log record with the same call id. A turn that failed ends an ACP prompt with `end_turn`; the wire log's `turn.ended` record keeps the reason and fails the run. The control probe of `check --experiment-mcp` keeps print mode.
+
+Kimi 2.10.0 writes wire protocol 1.5, which has no `agent.message.appended` record: the assistant message and the tool message exist only as loop events. A log that states protocol 1.5 or later and holds no such record is read from the loop events alone. The tool message is then the loop result's output, which the earlier record had to equal, and the `model_tool_result` record carries `item.type: "codemux.loop_projection"`. A log of an earlier protocol, or one that holds any message record, keeps the message checks. Seen live on 2026-12-13 (Linux, Kimi 2.10.0): before this, every Kimi experiment run failed with "Kimi assistant message count does not match completed steps".
+
 The October 29, 2026 source comparison of tags `@moonshot-ai/kimi-code@2.3.2` and `@moonshot-ai/kimi-code@2.4.0` keeps the experiment floor at 2.3.2. The renderer, projection, MCP output conversion, wire event contracts, prompt renderer, and MCP schema are unchanged. `loopService.ts` adds logging and a ten-minute warning watchdog (`2.4.0:133-134,1140-1195,1263,2124`); its result producer is unchanged (`1790-1810`). `loopEventFold.ts` adds a mutable sink (`229-366`), retaining the result-field mapping (`193-208`). `run-v2-print.ts` changes telemetry, Plan mode handling, and workspace leases (`273-283,441-451,474,495,522-528,554-571`), while retaining completion/error and resume-hint behavior (`633-685,361`). `mcpCore/connection-manager.ts` adds probing and reconnect states (`484-660,725-779`); timeout precedence (`793-794`) and tool mapping (`868-875`) remain equivalent. `workspace/sessionLifecycle/sessionLifecycle.ts:8,10` and `sessionLifecycleService.ts:348,358-412,429-442` add reclaim reasons and lifecycle telemetry without changing the wire-log contract. These are source checks, not a successful live 2.4.0 delivery check.
 
 The `kimi-wall-time` opt-in accepts `Wall time: N.NNN seconds\n`, with exactly three
@@ -396,6 +518,7 @@ Usage = {"input":int,"output":int,"cache_read":int,"cache_write":int}
 {"run_id":…,"seq":…,"t":float,"kind":"relay_ping","rpc_id":int|str}
 {"run_id":…,"seq":…,"t":float,"kind":"relay_reinitialize","rpc_id":int|str}
 {"run_id":…,"seq":…,"t":float,"kind":"relay_resources","method":str,"rpc_id":int|str|null}
+{"run_id":…,"seq":…,"t":float,"kind":"relay_method_unsupported","method":str,"rpc_id":int|str|null}
 {"run_id":…,"seq":…,"t":float,"kind":"harness_top_level_tools","tools":object}
 {"run_id":…,"seq":…,"t":float,"kind":"harness_builtin_call","call_id":str,"name":str,"input":unknown,"harness_output":unknown}
 {"run_id":…,"seq":…,"t":float,"kind":"relay_sse","rpc_id":int|str,"keepalives":int}
@@ -483,3 +606,5 @@ opt-in. Kimi's relay, naming, tool policy, and reconstructed projection are
 grounded in Kimi Code 2.3.2 source. The October 29 live probes established
 the Kimi header and Codex code-mode call. The 01:41 Codex probe called tool search;
 the 01:58 probe called the experiment tool directly and reached the relay, then failed while waiting for usage. The preserved `gpt-6-astra` excerpt verifies delivery with a synthetic restricted world state; the unmodified preserved rollout is rejected. No new live probe was run for these fixes.
+
+Run live on Linux on 2026-12-12 with scode 0.7.0, through the provider override on a loopback stand-in model that calls the experiment tool once and then answers: Copilot 1.0.85, Gemini 0.60.0, Pi 0.85.1, Cline 3.0.74, and Qwen 0.24.0 each ended with exit 0, `failure_code` null, one call dispatched and one delivered. All five ran against the repository's fixture server, which answers `-32601` to `server/discover` and `prompts/list`. A Cline tool definition carries `name`, `description`, and `inputSchema` only: the Cline plugin leaves out a server definition's other keys (the fixture's `annotations`, or `title`, `outputSchema`, `_meta`), and the plugin's `ready` evidence and the `tool_inventory` record name them per tool in `dropped_keys`. A definition the plugin still refuses (an invalid or repeated name, a schema that is not an object, a paginated inventory) fails the run with `inventory_mismatch` and the plugin's reason. The model was a stand-in, so these runs show each harness's own tool path and codemux's verification, not a vendor endpoint's behavior. The Gemini experiment runs on Gemini CLI 0.60.0 only: codemux reads `gemini --version` before the launch and refuses any other release, because Gemini has no run version contract.

@@ -265,29 +265,30 @@ describe("CodexAdapter", () => {
   });
 
   test("buildTuiCommand basic", () => {
-    expect(adapter.buildTuiCommand()).toEqual(["codex"]);
+    expect(adapter.buildTuiCommand()).toEqual(["codex", "--no-daemon"]);
   });
 
   test("buildTuiCommand with model", () => {
-    expect(adapter.buildTuiCommand("gpt-5.1")).toEqual(["codex", "-m", "gpt-5.1"]);
+    expect(adapter.buildTuiCommand("gpt-5.1")).toEqual(["codex", "--no-daemon", "-m", "gpt-5.1"]);
   });
 
   test("buildTuiCommand with autonomy", () => {
     // Same mapping as exec runs: the TUI honors -s directly and reads the
     // approval policy from the config override (-a at 0.159.x accepts only
     // on-request|never and cannot express `untrusted` at all).
-    expect(adapter.buildTuiCommand(undefined, "high")).toEqual(["codex", "-s", "danger-full-access", "-c", 'approval_policy="never"']);
+    expect(adapter.buildTuiCommand(undefined, "high")).toEqual(["codex", "--no-daemon", "-s", "danger-full-access", "-c", 'approval_policy="never"']);
   });
 
   test("buildTuiCommand with effort", () => {
-    expect(adapter.buildTuiCommand(undefined, undefined, "low")).toEqual(["codex", "-c", 'model_reasoning_effort="low"']);
-    expect(adapter.buildTuiCommand("gpt-5.1", undefined, "high")).toEqual(["codex", "-m", "gpt-5.1", "-c", 'model_reasoning_effort="high"']);
+    expect(adapter.buildTuiCommand(undefined, undefined, "low")).toEqual(["codex", "--no-daemon", "-c", 'model_reasoning_effort="low"']);
+    expect(adapter.buildTuiCommand("gpt-5.1", undefined, "high")).toEqual(["codex", "--no-daemon", "-m", "gpt-5.1", "-c", 'model_reasoning_effort="high"']);
   });
 
   test("buildTuiCommand with external sandbox bypasses codex sandbox flags", () => {
     const cmd = adapter.buildTuiCommand("gpt-5.1", "high", "low", true);
     expect(cmd).toEqual([
       "codex",
+      "--no-daemon",
       "-m",
       "gpt-5.1",
       "--dangerously-bypass-approvals-and-sandbox",

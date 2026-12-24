@@ -4,6 +4,7 @@ import { badRequest, CompleteError, errorBody } from "./errors.js";
 import { forwardCompletion, type Exchange, type ResponseSink } from "./forward.js";
 import { clearProxyEnvironment } from "./provider.js";
 import { CompleteTransport } from "./transport.js";
+import { queryCredentials, secretRedactor, type SecretRedactor } from "../secret-redaction.js";
 
 export const LOOPBACK_HOST = "127.0.0.1";
 export const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
@@ -34,7 +35,16 @@ export class CompleteServer {
     this.resolveDone = resolve;
   });
 
-  constructor(private readonly options: ServerOptions) {}
+  /** Removes the upstream key from everything a client is sent: whole
+   * bodies, error bodies, stream events and refusals (review 24). The
+   * client holds only this server's token, never the upstream key. */
+  private readonly redact: SecretRedactor;
+
+  constructor(private readonly options: ServerOptions) {
+    let search = "";
+    try { search = new URL(options.upstream.baseUrl).search; } catch { /* A base URL that does not parse carries no query. */ }
+    this.redact = secretRedactor([options.upstream.apiKey, ...queryCredentials(search)]);
+  }
 
   async start(): Promise<string> {
     clearProxyEnvironment();
@@ -111,7 +121,7 @@ export class CompleteServer {
     this.inFlight++;
     return new Promise<Response>((resolve) => {
       const finished = new AbortController();
-      const sink = sinkFor(resolve, AbortSignal.any([request.signal, finished.signal]));
+      const sink = sinkFor(resolve, AbortSignal.any([request.signal, finished.signal]), this.redact);
       void this.forward(request, sink).finally(() => {
         // Release any upstream connection left open after a terminal event
         // or translation error, even if reader.cancel() only releases its reader.
@@ -149,6 +159,9 @@ function failure(status: number, code: Parameters<typeof errorBody>[0], message:
   return new Response(errorBody(code, message), { status, headers: { "content-type": "application/json", connection: "close" } });
 }
 
+/** How long the rest of an oversized upload is read before its refusal is sent. */
+export const OVERSIZE_DRAIN_MS = 500;
+
 async function readJson(request: Request, timeoutMs: number, shutdown: AbortSignal): Promise<unknown> {
   if (request.body === null) return null;
   const reader = request.body.getReader();
@@ -168,11 +181,22 @@ async function readJson(request: Request, timeoutMs: number, shutdown: AbortSign
       const { done, value } = await Promise.race([reader.read(), interrupted]);
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_REQUEST_BYTES) chunks.length = 0;
-      else chunks.push(value);
-    }
-    if (size > MAX_REQUEST_BYTES) {
-      throw new CompleteError(413, "payload_too_large", `the request body exceeds ${MAX_REQUEST_BYTES} bytes`);
+      // Refused at the byte that crosses the limit, not at the end of the
+      // upload: a client that then stalls must not hold the request open
+      // until the timeout and get a 400 for it (review 24).
+      if (size > MAX_REQUEST_BYTES) {
+        // The rest of the upload is read and dropped, for a bounded time, before the
+        // refusal is sent. A response sent while the client still uploads ends in a
+        // connection reset: the server closes a socket with unread bytes, and the
+        // client loses the 413 it has not read yet (seen as an intermittent
+        // ECONNRESET). A client that stalls gets its 413 after the bound.
+        let bound: ReturnType<typeof setTimeout>;
+        const rest = (async () => { for (;;) if ((await reader.read()).done) return; })().catch(() => undefined);
+        await Promise.race([rest, interrupted.catch(() => undefined), new Promise((resolve) => { bound = setTimeout(resolve, OVERSIZE_DRAIN_MS); })]);
+        clearTimeout(bound!);
+        throw new CompleteError(413, "payload_too_large", `the request body exceeds ${MAX_REQUEST_BYTES} bytes`);
+      }
+      chunks.push(value);
     }
     try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return null; }
   } finally {
@@ -183,7 +207,14 @@ async function readJson(request: Request, timeoutMs: number, shutdown: AbortSign
   }
 }
 
-function sinkFor(resolve: (response: Response) => void, closed: AbortSignal): ResponseSink {
+/** Bytes of stream events queued for a client before the next write waits. */
+export const STREAM_QUEUE_BYTES = 64 * 1024;
+
+function sinkFor(resolve: (response: Response) => void, closed: AbortSignal, redact: SecretRedactor): ResponseSink {
+  // The writer that waits for the client to read (review 24). One writer
+  // at a time: forward.ts awaits each write.
+  let demand: (() => void) | null = null;
+  const release = (): void => { demand?.(); demand = null; };
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   let begun = false;
   let ended = false;
@@ -193,20 +224,30 @@ function sinkFor(resolve: (response: Response) => void, closed: AbortSignal): Re
     send(status, contentType, body) {
       if (begun) return;
       begun = true;
-      resolve(new Response(body, { status, headers: { "content-type": contentType, connection: "close" } }));
+      resolve(new Response(redact.text(body), { status, headers: { "content-type": contentType, connection: "close" } }));
     },
     begin(status) {
       begun = true;
       const stream = new ReadableStream<Uint8Array>({
         start(value) { controller = value; },
-        cancel() { ended = true; },
-      });
+        pull() { release(); },
+        cancel() { ended = true; release(); },
+      }, new ByteLengthQueuingStrategy({ highWaterMark: STREAM_QUEUE_BYTES }));
+      closed.addEventListener("abort", release, { once: true });
       resolve(new Response(stream, { status, headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "close" } }));
     },
-    write(text) { if (!ended) controller?.enqueue(encoder.encode(text)); },
+    write(text) {
+      if (ended || controller === undefined) return Promise.resolve();
+      controller.enqueue(encoder.encode(redact.text(text)));
+      // The queue is full: the upstream is not read further until the
+      // client takes what is queued, or goes away.
+      if ((controller.desiredSize ?? 1) > 0 || closed.aborted) return Promise.resolve();
+      return new Promise<void>((resolveWrite) => { demand = resolveWrite; });
+    },
     end() {
       if (!ended) controller?.close();
       ended = true;
+      release();
     },
   };
 }

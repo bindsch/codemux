@@ -92,7 +92,7 @@ describe("--experiment-project-settings", () => {
   });
 
   test.each([
-    ["another agent", { agent: "aider" }, `${PROJECT_SETTINGS_AGENTS.join(", ")} agents only`],
+    ["a name no harness has", { agent: "synthetic-harness" }, `${PROJECT_SETTINGS_AGENTS.join(", ")} agents only`],
     ["a non-hermetic run", { hermetic: false }, "requires --hermetic"],
     ["no sandbox", { sandbox: false }, "requires the scode sandbox"],
     ["medium autonomy", { autonomy: "medium" }, "requires --auto low"],

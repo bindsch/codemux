@@ -143,14 +143,17 @@ describe("GooseAdapter run parity", () => {
       expect(cmd[2]!.startsWith(`XDG_CONFIG_HOME=${cmd[1]!.slice("GOOSE_PATH_ROOT=".length)}/`)).toBe(true);
       expect(cmd[2]!.startsWith(`XDG_CONFIG_HOME=${join(home, ".config", "goose", ".codemux-hermetic", "run-")}`))
         .toBe(true);
-      expect(cmd[5]).toBe("goose");
+      // No context file of the working directory is loaded (tests/goose-hermetic-context.test.ts).
+      expect(cmd[5]).toBe('CONTEXT_FILE_NAMES=[".codemux-no-context-file"]');
+      expect(cmd[6]).toBe("goose");
       adapter.cleanupRunSync(context);
       const preview = adapter.buildRunCommand({ agent: "goose", prompt: "t", hermetic: true, cwd: work });
-      expect(preview.slice(1, 5)).toEqual([
+      expect(preview.slice(1, 6)).toEqual([
         "GOOSE_PATH_ROOT=<unprepared>",
         "XDG_CONFIG_HOME=<unprepared>",
         "XDG_DATA_HOME=<unprepared>",
         "XDG_CACHE_HOME=<unprepared>",
+        'CONTEXT_FILE_NAMES=[".codemux-no-context-file"]',
       ]);
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -158,14 +161,16 @@ describe("GooseAdapter run parity", () => {
     }
   });
 
-  test("a hermetic run requires an explicit clean --cwd", () => {
+  test("a hermetic run needs a model, and no clean directory or --cwd", () => {
     const home = mkdtempSync(join(tmpdir(), "goose-parity-"));
     const work = mkdtempSync(join(tmpdir(), "goose-work-"));
     try {
       const adapter = new GooseAdapter({ ...OVERRIDE, HOME: home });
+      // The hermetic launch names another context file
+      // (tests/goose-hermetic-context.test.ts), so any directory will do.
       expect(() =>
         adapter.validateRunRequest({ agent: "goose", prompt: "t", hermetic: true })
-      ).toThrow(/requires an explicit --cwd/);
+      ).not.toThrow();
       // The model requirement surfaces before the hermetic walk.
       const { CODEMUX_GOOSE_PROVIDER_MODEL: _model, ...noModel } = OVERRIDE;
       const modelless = new GooseAdapter({ ...noModel, HOME: home });
@@ -173,17 +178,8 @@ describe("GooseAdapter run parity", () => {
         modelless.validateRunRequest({ agent: "goose", prompt: "t", hermetic: true, cwd: work })
       ).toThrow(/needs a model/);
       writeFileSync(join(work, ".goosehints"), "operator text");
-      expect(() =>
-        adapter.validateRunRequest({ agent: "goose", prompt: "t", hermetic: true, cwd: work })
-      ).toThrow(/clean working directory/);
-      rmSync(join(work, ".goosehints"));
-      // AGENTS.md is goose's second default hint name (load_hints.rs,
-      // 1.50.1): a project file would ride into the hermetic run.
+      // AGENTS.md is goose's second default hint name (load_hints.rs, 1.50.1).
       writeFileSync(join(work, "AGENTS.md"), "operator text");
-      expect(() =>
-        adapter.validateRunRequest({ agent: "goose", prompt: "t", hermetic: true, cwd: work })
-      ).toThrow(/clean working directory/);
-      rmSync(join(work, "AGENTS.md"));
       expect(() =>
         adapter.validateRunRequest({ agent: "goose", prompt: "t", hermetic: true, cwd: work })
       ).not.toThrow();

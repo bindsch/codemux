@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentId } from "../../src/types.js";
 import { RESULT_ANSWER_FIELD } from "../../src/result-envelope/index.js";
+import { COMMON_ANSWER_FIELD } from "../../src/result-envelope/common-answer.js";
 import type { StdinScript } from "./runner.js";
 import { EXPERIMENT_HARNESSES, type HarnessFacts } from "./facts.js";
 import { PARITY } from "../../src/parity/index.js";
@@ -100,7 +101,7 @@ export function probeApplies(letter: ProbeLetter, facts: HarnessFacts): boolean 
     case "E":
       // The plain `--tools none` probe runs wherever the adapter declares
       // the capability; the hermetic form (toolsNoneRequiresHermetic,
-      // opencode) is chosen inside the probe body (run.ts).
+      // which no adapter declares today) is chosen inside the probe body (run.ts).
       return facts.toolsNone;
     case "F":
       return facts.sessions;
@@ -113,10 +114,10 @@ export function probeApplies(letter: ProbeLetter, facts: HarnessFacts): boolean 
       return facts.experiment;
     case "H":
       // The override is asserted on the envelope's provider-reported
-      // `codemux.served_model`, so a harness without the result-JSON
-      // capability — or whose wire exposes no served-model field
-      // (opencode, kimi) — has nothing the gate can verify in-band.
-      return facts.providerOverride && facts.resultJson && facts.servedModelEvidence;
+      // `codemux.served_model`: the harness's own where its wire names
+      // one, else the reading of codemux's provider meter. A harness
+      // without the result-JSON capability has nothing to verify in-band.
+      return facts.providerOverride && facts.resultJson && (facts.servedModelEvidence || facts.meterServedModel === true);
     case "H2":
       // The loopback twin (audit D9): the proof is the fake provider's
       // request log, not the envelope, so every override-capable harness
@@ -295,6 +296,8 @@ export function verifyResultEnvelope(stdout: string, agent: AgentId): string | n
   if (typeof reply !== "string") {
     return `result JSON carries no '${answerField}' text: ${agent}'s envelope spells the answer '${answerField}'`;
   }
+  // Every envelope also carries the answer in the common field (src/result-envelope/common-answer.ts).
+  if (envelope[COMMON_ANSWER_FIELD] !== reply) return `result JSON's '${COMMON_ANSWER_FIELD}' is not the answer in '${answerField}'`;
   // The probe's prompt asks the harness to reply with exactly OK (run.ts);
   // an answer that says something else is a wrong answer even though the
   // envelope around it is well formed (round 18, edges 5). Whitespace is
@@ -332,13 +335,14 @@ export function verifyResultEnvelope(stdout: string, agent: AgentId): string | n
       return `result JSON's codemux.usage is missing the documented key '${key}'`;
     }
     const value = usage[key];
-    // Token counts are non-negative integers; cost is a non-negative
-    // number. Both may be null — never guessed (types.ts ResultUsageBlock).
+    // Token counts are non-negative safe integers (a larger count is not
+    // exact); cost is a non-negative number. Both may be null — never
+    // guessed (types.ts ResultUsageBlock).
     if (value === null) continue;
     const malformed = typeof value !== "number" || !Number.isFinite(value) || value < 0
-      || (key !== "cost_usd" && !Number.isInteger(value));
+      || (key !== "cost_usd" && !Number.isSafeInteger(value));
     if (malformed) {
-      return `result JSON's codemux.usage.${key} must be a non-negative ${key === "cost_usd" ? "number" : "integer"} or null, not ${JSON.stringify(value)}`;
+      return `result JSON's codemux.usage.${key} must be a non-negative ${key === "cost_usd" ? "number" : "safe integer"} or null, not ${JSON.stringify(value)}`;
     }
   }
   return null;

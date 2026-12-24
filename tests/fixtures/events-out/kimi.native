@@ -1,0 +1,5 @@
+{"role":"meta","type":"system.version","version":"2.10.0"}
+{"role":"assistant","tool_calls":[{"type":"function","id":"tool_thAiyUBSORrSegAe0CSxQkBa","function":{"name":"Write","arguments":"{\"path\":\"alpha.txt\",\"content\":\"alpha\\n\"}"}}]}
+{"role":"tool","tool_call_id":"tool_thAiyUBSORrSegAe0CSxQkBa","content":"Wrote 6 bytes to alpha.txt"}
+{"role":"assistant","content":"DONE"}
+{"role":"meta","type":"session.resume_hint","session_id":"session_0c687b89-2511-4912-9a33-e02a82b476a0","command":"kimi -r session_0c687b89-2511-4912-9a33-e02a82b476a0","content":"To resume this session: kimi -r session_0c687b89-2511-4912-9a33-e02a82b476a0"}

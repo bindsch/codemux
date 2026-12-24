@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { claudeEffortFlags, validateClaudeEffort } from "../../claude-effort.js";
+import { claudeEffortFlags, claudeSettingsFiles, validateClaudeEffort } from "../../claude-effort.js";
 import { claudeAutonomyFlags, claudeNativeAutonomyFlags, grantRule } from "../../claude-autonomy.js";
 import { PROJECT_SETTING_SOURCES } from "../../claude-project-settings.js";
 import { buildPlaywrightSandboxMcp } from "../../mcp.js";
@@ -20,6 +20,9 @@ export interface ClaudeSessionCommand {
   model?: string;
   autonomy: AutonomyLevel;
   effort?: ReasoningEffort;
+  /** What is left of the session's spend limit: Claude Code's own `--max-budget-usd`,
+   * which a session's `-p` process applies as a run's does (session-meter.ts). */
+  maxBudgetUsd?: number | undefined;
   passthroughEnv?: readonly string[];
   tools?: ToolSelection;
   cwd?: string;
@@ -127,7 +130,8 @@ export interface ClaudeSessionBuilt {
 export function buildClaudeSessionCommand(
   command: ClaudeSessionCommand
 ): ClaudeSessionBuilt {
-  validateClaudeEffort(command);
+  validateClaudeEffort({ ...command,
+    settingsFiles: command.effort === "none" ? claudeSettingsFiles(process.env, command.cwd ?? process.cwd()) : undefined });
   const sessionId = command.resumeId ?? command.sessionId ?? randomUUID();
   // The whole family spawns the same `claude` binary: the zai agent is
   // that binary pointed at the Z.AI endpoint through the adapter's env
@@ -184,7 +188,7 @@ export function buildClaudeSessionCommand(
   const playwright = buildPlaywrightSandboxMcp(command.sandboxed, {
     enabled: command.enablePlaywrightMcp,
     forbiddenRoot: launchDir,
-    pathEnv: command.pathEnv,
+    pathEnv: command.pathEnv, autonomy: command.autonomy,
     // A session is headless: no person sees a browser window.
     launch: { headless: true, socketDir: command.playwrightSocketDir },
   });
@@ -202,6 +206,7 @@ export function buildClaudeSessionCommand(
   if (command.effort !== undefined) {
     argv.push(...claudeEffortFlags(command.effort));
   }
+  if (command.maxBudgetUsd !== undefined) argv.push("--max-budget-usd", String(command.maxBudgetUsd));
   return { argv, sessionId, playwrightMcpCheck: playwright.check };
 }
 
@@ -216,11 +221,11 @@ export function buildClaudeSessionCommand(
  * mid-turn `user` line is rejected `busy`; the caller waits for
  * `turn_completed` or interrupts. `steer` is false for the same reason:
  * no carrier shapes the running turn on demand, so a `steer` line is
- * rejected `unsupported` by name. `usage_stream` is honestly false the
- * same way: the claude-family wire reports usage only on the turn's
- * `result` event, so per-turn usage arrives with `turn_completed` and
- * session usage with `session_ended`, never as standalone `usage`
- * events. */
+ * rejected `unsupported` by name. `usage_stream` is true: the partial
+ * message stream names each model request's usage (`message_start` and
+ * `message_delta`), and the driver emits one `usage` event per request.
+ * The turn's own usage still arrives with `turn_completed`, from the
+ * `result` event. */
 export function claudeSessionCapabilities(): SessionCapabilities {
   return {
     live_input: true,
@@ -230,7 +235,7 @@ export function claudeSessionCapabilities(): SessionCapabilities {
     permissions: true,
     deltas: true,
     file_changes: "derived",
-    usage_stream: false,
+    usage_stream: true,
     resume: true,
   };
 }

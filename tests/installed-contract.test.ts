@@ -27,7 +27,6 @@ async function help(binary: string, args: string[], required: readonly string[] 
   const cache = binary === "copilot" ? mkdtempSync(join(tmpdir(), "codemux-copilot-contract-")) : undefined;
   try {
     const result = await runOutputProbe([binary, ...args], {
-      cwd: process.cwd(),
       env: { ...process.env, ...(cache ? { COPILOT_PKG_CACHE_HOME: cache } : {}) } as Record<string, string>,
       timeoutMs: CONTRACT_TIMEOUT_MS,
     }, args[0] === "models" ? cursorModelsAnswer : helpAnswer(required));
@@ -266,7 +265,6 @@ describe("installed harness contracts", () => {
         const probe = await runOutputProbe(
           [cursorBinary, "models"],
           {
-            cwd: process.cwd(),
             env: process.env as Record<string, string>,
             timeoutMs: CONTRACT_TIMEOUT_MS,
           },

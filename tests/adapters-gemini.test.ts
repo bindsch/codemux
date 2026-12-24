@@ -1,4 +1,5 @@
 import { afterEach, describe, test, expect, spyOn } from "bun:test";
+import { GEMINI_WEB_GRANT_PATH } from "../src/gemini-policy.js";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,8 +85,9 @@ describe("GeminiAdapter", () => {
     expect(caps.supportsModel).toBe(true);
     expect(caps.supportsAutonomy).toBe(true);
     expect(caps.autonomyLevels).toEqual(["read-only", "low", "medium", "high"]);
-    expect(caps.supportsEffort).toBe(false);
-    expect(caps.effortLevels).toEqual([]);
+    // A run carries effort in its private settings file (tests/gemini-effort.test.ts).
+    expect(caps.supportsEffort).toBe(true);
+    expect(caps.effortLevels).toEqual(["none", "low", "medium", "high"]);
     // Hermetic since the parity round: a private GEMINI_CLI_HOME closes
     // the home channels, the clean-cwd rule the workspace ones, and
     // `--tools none` rides the same private home's settings.json
@@ -103,9 +105,9 @@ describe("GeminiAdapter", () => {
 
   test("buildRunCommand with autonomy levels", () => {
     expect(adapter.buildRunCommand({ agent: "gemini", prompt: "t", autonomy: "read-only" }))
-      .toEqual(["gemini", "--sandbox=false", "--approval-mode", "plan", "--output-format", "stream-json", "-p", ""]);
+      .toEqual(["gemini", "--sandbox=false", "--policy", GEMINI_WEB_GRANT_PATH, "--approval-mode", "plan", "--output-format", "stream-json", "-p", ""]);
     expect(adapter.buildRunCommand({ agent: "gemini", prompt: "t", autonomy: "low" }))
-      .toEqual(["gemini", "--sandbox=false", "--approval-mode", "default", "--output-format", "stream-json", "-p", ""]);
+      .toEqual(["gemini", "--sandbox=false", "--policy", GEMINI_WEB_GRANT_PATH, "--approval-mode", "default", "--output-format", "stream-json", "-p", ""]);
     expect(adapter.buildRunCommand({ agent: "gemini", prompt: "t", autonomy: "medium" }))
       .toEqual(["gemini", "--sandbox=false", "--approval-mode", "yolo", "--output-format", "stream-json", "-p", ""]);
     expect(adapter.buildRunCommand({ agent: "gemini", prompt: "t", autonomy: "high" }))
@@ -247,20 +249,33 @@ describe("GeminiAdapter run parity", () => {
       });
       const request: RunRequest = { agent: "gemini", prompt: "t" };
       expect(() => whole.validateRunRequest(request)).not.toThrow();
-      expect(whole.getRunEnv(request)).toEqual({
-        GOOGLE_GEMINI_BASE_URL: "https://gw.example",
-        GEMINI_API_KEY: "k",
-      });
-      expect(whole.buildRunCommand(request)).toEqual([
-        "gemini",
-        "--sandbox=false",
-        "-m",
-        "gemini-2.5-pro",
-        "--output-format",
-        "stream-json",
-        "-p",
-        "",
-      ]);
+      // Every override run carries a private settings file that selects
+      // API-key authentication: Gemini 0.60.0 derives the type "gateway"
+      // from the base URL variable and its headless validation rejects it
+      // ("Invalid auth method selected.", seen live on 2026-12-09).
+      expect(() => whole.getRunEnv(request)).toThrow(/was not prepared/);
+      const context = whole.prepareRun(request);
+      try {
+        expect(whole.getRunEnv(request, context)).toEqual({
+          GOOGLE_GEMINI_BASE_URL: "https://gw.example",
+          GEMINI_API_KEY: "k",
+        });
+        expect(whole.buildRunCommand(request, context)).toEqual([
+          "env", `GEMINI_CLI_HOME=${context.geminiHermeticHome!.home}`,
+          "gemini",
+          "--sandbox=false",
+          "-m",
+          "gemini-2.5-pro",
+          "--output-format",
+          "stream-json",
+          "-p",
+          "",
+        ]);
+        const settings = JSON.parse(readFileSync(join(context.geminiHermeticHome!.geminiDir, "settings.json"), "utf8"));
+        expect(settings.security.auth).toEqual({ selectedType: "gemini-api-key" });
+      } finally {
+        whole.cleanupRunSync(context);
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

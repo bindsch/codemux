@@ -71,6 +71,46 @@ export function qwenNoToolsArgs(): string[] {
   return ["--exclude-tools", QWEN_CORE_TOOLS.join(",")];
 }
 
+/** The prefix of the server name a deny turn allows; no server has it. */
+export const QWEN_DENY_MCP_SERVER_PREFIX = "codemux-deny-";
+
+/**
+ * The argv that removes every MCP server from a turn.
+ *
+ * Qwen 0.24.0 (read 2026-12-11): `--allowed-mcp-server-names` becomes
+ * `allowedMcpServers` whatever the mode (chunk-HWKWZSZY.js:48438), and
+ * `getMcpServers` keeps only the servers whose name matches one of its
+ * patterns (chunk-SNPYTKXI.js:168036, `*` and `?` wildcards), for the
+ * `--mcp-config`, settings, and extension servers alike (:169773). The
+ * one allowed name is random on every turn and holds no wildcard, so no
+ * configured server can carry it, not even one a project file names on
+ * purpose. The flag does not cover the server Qwen builds from the
+ * `mcp.serverCommand` setting or the tools of `tools.discoveryCommand`;
+ * both are off under safe mode, and a turn without safe mode turns them
+ * off through the system settings layer (src/qwen-effort.ts).
+ */
+export function qwenNoMcpServersArgs(nonce: string): string[] {
+  if (!/^[0-9a-f-]{16,}$/.test(nonce)) throw new Error("qwen deny needs a random server name");
+  return ["--allowed-mcp-server-names", `${QWEN_DENY_MCP_SERVER_PREFIX}${nonce}`];
+}
+
+/** The argv that lets the two web tools run without a confirmation.
+ *
+ * Qwen 0.24.0 (read 2026-12-24): in plan, default and auto mode a headless run
+ * answers a `web_fetch` call with "Qwen Code requires permission to use
+ * "web_fetch", but that permission was declined (non-interactive mode
+ * cannot prompt for confirmation)" (chunk-SNPYTKXI.js, isNonInteractiveDeny).
+ * `--allowed-tools` joins the allow list whatever the mode, safe mode
+ * included (chunk-HWKWZSZY.js, `for (const t2 of argv.allowedTools ?? [])`).
+ * Only the two web tools are named, so writes and shell keep the mode's
+ * own gate. `asksCaller` is a session turn that asks its caller before a
+ * tool call: the caller keeps that decision. */
+export function qwenWebAllowArgs(options: { autonomy?: string; tools?: string; web?: boolean; asksCaller?: boolean }): string[] {
+  if (options.autonomy !== "read-only" && options.autonomy !== "low" && options.autonomy !== "medium") return [];
+  if (options.tools === "none" || options.web === false || options.asksCaller === true) return [];
+  return ["--allowed-tools", QWEN_WEB_TOOLS.join(",")];
+}
+
 /** The argv that removes qwen's built-in web tools for a --no-web run. */
 export function qwenNoWebArgs(): string[] {
   return ["--exclude-tools", QWEN_WEB_TOOLS.join(",")];

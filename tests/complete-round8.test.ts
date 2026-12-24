@@ -241,7 +241,8 @@ describe("partial counts and charges", () => {
   test("charge-only whole errors count dollars without inventing token counts", async () => {
     const run = await serve(() => json({ error: {}, usage: { cost: 0.25 } }, 503), "openrouter");
     expect((await run.post()).status).toBe(503);
-    expect((await run.server.done).capReason).toBe("cost_unknown");
+    // A fully read body's charge is the whole cost: no unknown-cost stop.
+    expect(run.governor.capReached()).toBeNull();
     expect(run.governor.spentUsd).toBe(0.25);
     expect(run.records()[0]).toMatchObject({ usage: { input_tokens: null, output_tokens: null, total_tokens: null, cost_usd: 0.25 } });
   });

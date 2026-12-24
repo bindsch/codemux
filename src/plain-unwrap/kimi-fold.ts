@@ -2,6 +2,7 @@
  * event stream fed chunk by chunk under the capture bound.
  * src/plain-unwrap.ts owns the public surface and the module overview. */
 import { CANARY_MARKER_PATTERN } from "../hermetic-canary.js";
+import { MarkerEvidence } from "../stream-marker-scan.js";
 import { MAX_CAPTURE_BYTES, type StdoutSink } from "../process-runner.js";
 import { byteLength, utf8BytePrefix } from "./common.js";
 import { payloadOpening, toolPayloadLine, wireShapedLine } from "./kimi-fold-lines.js";
@@ -127,18 +128,10 @@ export class KimiPlainFold implements StdoutSink {
   /** The trailing characters of the discard stream, so a canary marker
    * split across chunks — and the context around it — still matches. */
   private discardCarry = "";
-  /** Evidence that a shed payload carried a planted canary marker: the
-   * match with a little context around it, one entry per shed text. The
-   * capture bound never applies to this list — it holds only matched
-   * fragments, each bounded below, however much payload was shed. */
-  private readonly canaryEvidence: string[] = [];
-  /** Bytes held in canaryEvidence, capped at CANARY_EVIDENCE_CAP_BYTES:
-   * one match already decides the leak verdict, so the rest is context. */
-  private canaryEvidenceBytes = 0;
-  /** The evidence list's bound: past it the fold stops recording (one
-   * match decides the verdict; the overflow already failed the run for a
-   * line the scan never saw). */
-  private static readonly CANARY_EVIDENCE_CAP_BYTES = 4096;
+  /** Evidence that a shed payload carried a planted canary marker: one
+   * entry per distinct marker, with a little context (MarkerEvidence,
+   * stream-marker-scan.ts). The capture bound never applies to it. */
+  private readonly canaryEvidence = new MarkerEvidence();
 
   push(chunk: string): void {
     if (this.closed || this.overflowed) return;
@@ -400,19 +393,14 @@ export class KimiPlainFold implements StdoutSink {
    * line can be megabytes, and the evidence must stay small whatever the
    * stream shed. */
   private recordCanaryEvidence(text: string, match: RegExpExecArray): void {
-    if (this.canaryEvidenceBytes >= KimiPlainFold.CANARY_EVIDENCE_CAP_BYTES) return;
-    const start = Math.max(0, match.index - 64);
-    const end = Math.min(text.length, match.index + match[0].length + 64);
-    const evidence = text.slice(start, end);
-    this.canaryEvidence.push(evidence);
-    this.canaryEvidenceBytes += byteLength(evidence);
+    this.canaryEvidence.record(text, match);
   }
 
   /** Every canary marker match found in shed payloads, joined as scan
    * text. The adapter appends this to its scanSurface so
    * evaluateCanary's full-output scan sees what the fold dropped. */
   droppedMarkerEvidence(): string {
-    return this.canaryEvidence.join("\n");
+    return this.canaryEvidence.text();
   }
 
   /** Commit the stream to its regime from the first non-empty line: a

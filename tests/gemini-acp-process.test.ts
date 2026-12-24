@@ -24,7 +24,7 @@ describe("Gemini ACP process fixture", () => {
         const argv = build({}); expect(argv[0]).toBe("gemini");
         return spawnSessionChild([process.execPath, join(import.meta.dir, "fixtures/live/fake-gemini-session.ts"), ...argv.slice(1)],
           { ...process.env, HOME: home, GEMINI_CLI_HOME: home, FAKE_STATE_DIR: state },
-          { cwd, sandboxed: false, autonomy: "high", graceMs: 50 },
+          { cwd, agentId: "gemini", sandboxed: false, autonomy: "high", graceMs: 50 },
           { onLine: (line) => driver.handleHarnessLine(line), onFatal: (fatal) => driver.handleFatal(fatal) });
       },
       sink: (line) => { events.push(JSON.parse(line)); },

@@ -1,5 +1,13 @@
+import { sandboxIsStrict } from "../sandbox.js";
+import { cwdProjectSettingsRequest, validateCwdProjectSettings } from "../cwd-project-settings.js";
+import { createQwenStrictHome, previewQwenStrictHome, qwenStrictEnvironment, qwenUsesApiKey } from "../qwen-strict-home.js";
 import { BaseAdapter, type RunContext } from "./base.js";
+import { childEnvironment } from "../own-route.js";
+import { assertQwenRecordBudget, qwenRecordBudgetTried, qwenSpendSink } from "./qwen-spend.js";
+import { streamSpendResult, StreamSpendSink } from "../stream-spend.js";
+import { qwenMeterProviders } from "../own-route-qwen.js";
 import { UsageRefusalError } from "../validation.js";
+import { heldKeyEnvOmissions } from "../project-command-keys.js";
 import {
   readProviderOverride,
   requireProviderOverride,
@@ -13,9 +21,10 @@ import {
   QWEN_EFFORT_LEVELS,
   QWEN_EFFORT_SETTINGS_ENV,
 } from "../qwen-effort.js";
-import { qwenNoToolsArgs, qwenNoWebArgs } from "../qwen-tools.js";
+import { qwenNoToolsArgs, qwenNoWebArgs, qwenWebAllowArgs } from "../qwen-tools.js";
 import { buildPlaywrightSandboxMcp } from "../mcp.js";
-import { qwenPlainResult, qwenResult } from "../result-envelope/qwen.js";
+import { deniesPlaywrightCodeTools } from "../playwright-code-tools.js";
+import { QWEN_ANSWER_FIELD, qwenPlainResult, qwenResult } from "../result-envelope/qwen.js";
 import { qwenStreamFold } from "../qwen-stream-answer.js";
 import { withStreamScanSurface } from "../stream-marker-scan.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
@@ -76,7 +85,7 @@ export class QwenAdapter extends BaseAdapter {
       supportsToolSelection: !this.isLegacyBinary,
       // The OpenAI-compatible provider rides the environment trio
       // OPENAI_API_KEY + OPENAI_BASE_URL + OPENAI_MODEL (below).
-      supportsProviderOverride: !this.isLegacyBinary,
+      supportsProviderOverride: !this.isLegacyBinary, budgetLimit: !this.isLegacyBinary, // the limit: codemux's provider meter on an override run
       // `--output-format json` prints the message array with the result
       // message last (src/result-envelope/qwen.ts).
       supportsResultJson: true,
@@ -148,6 +157,15 @@ export class QwenAdapter extends BaseAdapter {
     return env;
   }
 
+  /** Points Qwen's own login at the run's meter: `--openai-base-url` comes before the base URL
+   * variable and `security.auth.baseUrl` (src/own-route-qwen.ts). */
+  override defaultRouteFlags(_request: RunRequest): string[] {
+    const meter = this.validatedProvider() === null ? this.ownRouteLocal() : undefined;
+    return meter === undefined ? [] : ["--openai-base-url", meter];
+  }
+
+  override getEnvOmissions(): readonly string[] { return heldKeyEnvOmissions(this.meterRouteKey(), "qwen", ["OPENAI_API_KEY"]); }
+
   override mapAutonomy(level: AutonomyLevel): string[] {
     switch (level) {
       case "read-only":
@@ -169,7 +187,18 @@ export class QwenAdapter extends BaseAdapter {
     return this.isLegacyBinary || super.requiresSandboxForAutonomy(level);
   }
 
-  override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch?: LaunchIntent): RunContext {
+  /** The request whose route recordsBudget reads; validateRunRequest and prepareRun set it. */
+  private budgetRequest: RunRequest | undefined;
+  /** On a login without a route for a meter, a Qwen OAuth login first, a run or check keeps the limit from the usage of Qwen's stream (qwen-spend.ts). */
+  override recordsBudget(): boolean {
+    return this.meteredCommand && !this.isLegacyBinary && this.validatedProvider() === null && qwenRecordBudgetTried() &&
+      this.defaultRouteUpstream(this.budgetRequest) === null;
+  }
+
+  override prepareRun(request: RunRequest, trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch?: LaunchIntent): RunContext {
+    this.budgetRequest = request;
+    const limited = request.maxBudgetUsd !== undefined && this.recordsBudget() && this.ownRouteLocal() === undefined;
+    if (limited) assertQwenRecordBudget(request, this.providerPrice());
     if (request.experimentMcp) {
       if (launch?.printOnly) throw new UsageRefusalError("Qwen experiment MCP cannot be prepared for a print-only preview");
       if (this.isLegacyBinary) throw new UsageRefusalError("qwen-coder has no explicit MCP configuration carrier; install qwen 0.24.0 or newer");
@@ -195,24 +224,57 @@ export class QwenAdapter extends BaseAdapter {
     // cap (src/qwen-effort.ts) — either alone is enough to need a file.
     if (this.isLegacyBinary) return {};
     const override = this.validatedProvider();
-    // The fold sheds tool payloads from the stream-json capture.
-    if (request.effort === undefined && override?.maxContextTokens === undefined) {
-      return { stdoutSink: qwenStreamFold() };
+    const brandHome = qwenBrandHome(this.environment);
+    // A strict sandbox reaches nothing under the operator's Qwen home, so
+    // the launch runs from a private one (src/qwen-strict-home.ts). The
+    // run settings file then lives inside it, where the sandbox can read.
+    // --experiment-project-settings runs from the same kind of private
+    // home, without the operator's settings file: the run drops safe mode
+    // so the project's files load, and the empty home keeps the
+    // operator's user-level customization out.
+    const projectSettings = request.experimentProjectSettings === true;
+    // The untrusted preset implies strict and takes the same home.
+    const strict = sandbox !== undefined && sandboxIsStrict(sandbox, trust);
+    const strictHome = !strict && !projectSettings ? undefined
+      : launch?.printOnly ? previewQwenStrictHome(brandHome)
+        : createQwenStrictHome(brandHome, qwenUsesApiKey(this.buildExecutionEnv(this.providerEnv(request.model), request.passthroughEnv)), !projectSettings);
+    try {
+      if (strictHome !== undefined && sandbox !== undefined) {
+        const directories = [...(sandbox.harnessStateDirs ?? []), strictHome.home];
+        assertNoCallerBlockOverStateDirs(sandbox.blockPaths ?? [], directories);
+        sandbox.harnessStateDirs = directories;
+      }
+      const fold = qwenStreamFold();
+      const base: RunContext = { stdoutSink: limited ? qwenSpendSink({ ...request, maxBudgetUsd: request.maxBudgetUsd! }, this.providerPrice(), fold) : fold,
+        ...(strictHome === undefined ? {} : { qwenStrictHome: strictHome }) };
+      // The fold sheds tool payloads from the stream-json capture.
+      // The run's meter in front of the endpoint Qwen's own settings name (src/own-route-qwen.ts).
+      const meter = override === null ? this.ownRouteLocal() : undefined;
+      const modelProviders = meter === undefined ? undefined : qwenMeterProviders(request, childEnvironment("qwen", request, this.environment), meter);
+      if (request.effort === undefined && override?.maxContextTokens === undefined && modelProviders === undefined) return base;
+      const settingsHome = strictHome?.home ?? brandHome;
+      return {
+        ...base,
+        qwenEffortSettings: launch?.printOnly ? previewQwenRunSettings(settingsHome) : writeQwenRunSettings(settingsHome, {
+          ...(request.effort === undefined ? {} : { effort: request.effort }),
+          ...(override?.maxContextTokens === undefined
+            ? {}
+            : { contextWindowTokens: override.maxContextTokens }),
+          ...(modelProviders === undefined ? {} : { modelProviders }),
+        }),
+      };
+    } catch (error) {
+      strictHome?.finalize();
+      throw error;
     }
-    return {
-      stdoutSink: qwenStreamFold(),
-      qwenEffortSettings: launch?.printOnly ? previewQwenRunSettings(qwenBrandHome(this.environment)) : writeQwenRunSettings(qwenBrandHome(this.environment), {
-        ...(request.effort === undefined ? {} : { effort: request.effort }),
-        ...(override?.maxContextTokens === undefined
-          ? {}
-          : { contextWindowTokens: override.maxContextTokens }),
-      }),
-    };
   }
 
   override cleanupRunSync(context?: RunContext): void {
     try { context?.experimentQwen?.closeSync(); }
-    finally { context?.qwenEffortSettings?.finalize(); }
+    finally {
+      try { context?.qwenEffortSettings?.finalize(); }
+      finally { context?.qwenStrictHome?.finalize(); }
+    }
   }
 
   override cleanupRun(context?: RunContext): void | Promise<void> {
@@ -236,7 +298,9 @@ export class QwenAdapter extends BaseAdapter {
       return [binary, "--", request.prompt];
     }
 
-    const cmd = [binary, "--safe-mode"];
+    // Safe mode disables every customization, the project's included, so
+    // a project-settings run leaves it off and relies on its private home.
+    const cmd = request.experimentProjectSettings ? [binary] : [binary, "--safe-mode"];
     const experiment = context?.experimentQwen;
     if (request.experimentMcp && !experiment) throw new Error("Qwen experiment was not prepared before launch");
     if (experiment) cmd.push("--mcp-config", experiment.configPath, "--openai-logging",
@@ -250,7 +314,7 @@ export class QwenAdapter extends BaseAdapter {
     // file path). The trust check rides the context for the spawn's
     // re-stat, exactly as the claude adapter does (review round 110).
     const playwright = buildPlaywrightSandboxMcp(request.sandboxed, {
-      enabled: request.enablePlaywrightMcp,
+      enabled: request.enablePlaywrightMcp, autonomy: request.autonomy, excludeCodeTools: deniesPlaywrightCodeTools(request.autonomy),
       forbiddenRoot: request.cwd ?? process.cwd(),
       pathEnv: this.executionPathEnv(),
     });
@@ -268,6 +332,8 @@ export class QwenAdapter extends BaseAdapter {
     } else if (request.web === false) {
       cmd.push(...qwenNoWebArgs());
     }
+    // Web fetch and search below high (high needs no grant); an experiment run offers the experiment's tools only.
+    if (!experiment) cmd.push(...qwenWebAllowArgs(request));
     // Every run reads the stream-json wire: the result message carries
     // only the last assistant message, so the complete answer is rebuilt
     // from the assistant messages (src/qwen-stream-answer.ts, lane AN1).
@@ -275,6 +341,7 @@ export class QwenAdapter extends BaseAdapter {
     if (request.autonomy) {
       cmd.push(...this.mapAutonomy(request.autonomy));
     }
+    if (!experiment) cmd.push(...this.defaultRouteFlags(request));
     return experiment ? ["env", ...experiment.envAssignments, ...cmd] : cmd;
   }
 
@@ -298,6 +365,7 @@ export class QwenAdapter extends BaseAdapter {
     if (context?.qwenEffortSettings !== undefined) {
       env[QWEN_EFFORT_SETTINGS_ENV] = context.qwenEffortSettings.path;
     }
+    if (context?.qwenStrictHome !== undefined) Object.assign(env, qwenStrictEnvironment(context.qwenStrictHome.home));
     return env;
   }
 
@@ -309,8 +377,10 @@ export class QwenAdapter extends BaseAdapter {
     // re-emits the complete answer with the codemux block, and a plain run
     // prints it.
     // The fold shed tool payloads; the scan covers them (stream-marker-scan.ts).
-    return withStreamScanSurface(request.resultJson ? qwenResult(result, request) : qwenPlainResult(result),
+    const processed = (): RunResult => withStreamScanSurface(request.resultJson ? qwenResult(result, request) : qwenPlainResult(result),
       result.stdout, context?.stdoutSink);
+    const sink = context?.stdoutSink;
+    return sink instanceof StreamSpendSink ? streamSpendResult(result, request, sink.watch, QWEN_ANSWER_FIELD, processed) : processed();
   }
 
   override prepareTuiEnvironment(model?: string, _autonomy?: AutonomyLevel, effort?: ReasoningEffort,
@@ -342,8 +412,14 @@ export class QwenAdapter extends BaseAdapter {
   }
 
   override validateRunRequest(request: RunRequest): void {
+    this.budgetRequest = request;
     this.validateLegacyRestrictions(request);
     super.validateRunRequest(request);
+    if (request.experimentProjectSettings) {
+      if (this.isLegacyBinary) throw new UsageRefusalError("qwen-coder has no project settings mode; install the current qwen CLI");
+      validateCwdProjectSettings(cwdProjectSettingsRequest(request));
+      // Project commands: the shared validation above (project-command-keys.ts).
+    }
     if (request.experimentMcp && this.isLegacyBinary) {
       throw new UsageRefusalError("qwen-coder has no explicit MCP configuration carrier; install qwen 0.24.0 or newer");
     }

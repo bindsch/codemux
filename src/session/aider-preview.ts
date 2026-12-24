@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { aiderSessionAnalyticsPath } from "./aider-analytics.js";
 import { aiderSessionModelSettingsPath } from "./aider-model-settings.js";
+import { aiderSessionPromptPath } from "./aider-prompt-file.js";
 import {
   AIDER_SESSION_ID_PATTERN,
   aiderSessionHermeticAssignments,
@@ -12,7 +13,7 @@ import { sessionKeyedHomePath } from "./private-home-key.js";
 import { assertResumableHome } from "./private-home.js";
 
 export interface AiderSessionPreviewOptions extends Pick<AiderSessionCommand,
-  "autonomy" | "model" | "weakModel" | "effort" | "permissionPolicy" | "tools" | "callerHome"> {
+  "autonomy" | "model" | "weakModel" | "effort" | "permissionPolicy" | "tools" | "callerHome" | "start"> {
   /** The operator's aider brand home, before any session redirect. */
   harnessHome: string;
   /** A known resume ID or a caller-minted preview ID. Nothing is recorded. */
@@ -24,8 +25,8 @@ export interface AiderSessionPreviewOptions extends Pick<AiderSessionCommand,
 }
 
 /** Build a representative first turn without creating or opening session state.
- * Session input has not arrived, so the prompt is the request validator's
- * explicit placeholder. The real driver replaces it with each turn's text. */
+ * Session input has not arrived, so the command names the prompt file's
+ * path only. The real driver writes each turn's text there before the spawn. */
 export function buildAiderSessionPreview(options: AiderSessionPreviewOptions) {
   if (!AIDER_SESSION_ID_PATTERN.test(options.sessionId)) {
     throw new Error("aider session preview requires a lowercase UUID session ID");
@@ -52,7 +53,8 @@ export function buildAiderSessionPreview(options: AiderSessionPreviewOptions) {
     historyPath,
     analyticsPath,
     modelSettingsPath,
-    prompt: "codemux session",
+    promptPath: aiderSessionPromptPath(historyPath),
+    start: options.start,
     callerHome: options.callerHome,
     hermeticEnvAssignments: privateHome === null
       ? undefined : aiderSessionHermeticAssignments(privateHome),

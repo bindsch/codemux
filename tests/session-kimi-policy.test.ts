@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KimiAdapter } from "../src/adapters/kimi.js";
@@ -54,7 +55,11 @@ describe("Kimi private session and interactive MCP", () => {
       checks++;
       const current = kimiPrivateBrandHome(home.dir);
       const config = JSON.parse(readFileSync(join(current, "mcp.json"), "utf8"));
-      expect(config.mcpServers.playwright).toEqual({ command: join(f.bin, "playwright-mcp"), args: [] });
+      // Review 22: the turn passes the session's level. Below medium codemux's tool filter is in
+      // front of the server and the entry turns the code-execution tools off; at medium and high neither.
+      const below = session.options.autonomy !== "medium" && session.options.autonomy !== "high";
+      expect(ownServerEntry(config.mcpServers.playwright)).toEqual({ command: join(f.bin, "playwright-mcp"), args: [], filtered: below,
+        ...(below ? { disabledTools: ["browser_run_code_unsafe", "browser_run_code"] } : {}) });
       expect(config.mcpServers.existing.command).toBe("operator");
       expect(argv).toContain(`KIMI_CODE_HOME=${current}`);
       expect(argv.some((arg) => arg.startsWith("HOME="))).toBe(false);

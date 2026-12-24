@@ -72,11 +72,20 @@ export function createGooseHermeticHome(sourceGooseConfigDir: string, printOnly 
   return { home, envAssignments: gooseHomeEnv(home), finalize };
 }
 
+/** A context file name no project holds. Goose reads its hint file names
+ * from the CONTEXT_FILE_NAMES setting, a JSON list whose default is
+ * [".goosehints", "AGENTS.md"] (hints/load_hints.rs, 1.50.1); with this
+ * one name it loads no context file from the working directory or its
+ * ancestors. Proven live on 2026-12-09 with a code word planted in both
+ * files. */
+export const GOOSE_NO_CONTEXT_FILES = 'CONTEXT_FILE_NAMES=[".codemux-no-context-file"]';
+
 function gooseHomeEnv(home: string): string[] {
   return [
     `GOOSE_PATH_ROOT=${home}`,
     `XDG_CONFIG_HOME=${join(home, "config")}`,
     `XDG_DATA_HOME=${join(home, "share")}`,
     `XDG_CACHE_HOME=${join(home, "cache")}`,
+    GOOSE_NO_CONTEXT_FILES,
   ];
 }

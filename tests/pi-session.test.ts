@@ -45,17 +45,18 @@ describe("pi session wiring", () => {
     expect(PI_SESSION_ID_PATTERN.test("")).toBe(false);
   });
 
-  test("capabilities: live input, resume, and interrupt; nothing else", () => {
+  test("capabilities: live input, resume, interrupt, deltas, and the usage stream", () => {
     expect(piSessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
       // Interrupt is declared in SESSION_AGENTS (cli-agents.ts) and carried natively.
       interrupt: true,
-      permissions: false,
-      deltas: false,
+      permissions: true, // the ask extension's questions go to the caller (tests/session-pi-ask.test.ts)
+      // The RPC stream's text deltas and per-request usage (tests/session-stream-events.test.ts).
+      deltas: true,
       file_changes: false,
-      usage_stream: false,
+      usage_stream: true,
       resume: true,
     });
   });

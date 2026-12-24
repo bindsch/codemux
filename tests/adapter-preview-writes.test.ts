@@ -39,7 +39,9 @@ for (const agent of AGENT_IDS) {
     if (mode === "provider" && !capabilities.supportsProviderOverride) continue;
     if (mode === "hermetic" && !capabilities.supportsHermetic) continue;
     test(`${agent} ${mode} preparation, environment, argv, and cleanup leave the directory tree unchanged`, () => {
-      const f = fixture(agent, mode, mode === "provider" || (mode === "hermetic" && capabilities.hermeticRequiresProviderOverride === true));
+      // A plain openhands run without tools starts from stored settings or an override.
+      const f = fixture(agent, mode, mode === "provider" || (mode === "tools" && agent === "openhands") ||
+        (mode === "hermetic" && capabilities.hermeticRequiresProviderOverride === true));
       const request: RunRequest = { agent, prompt: "unused", cwd: f.cwd, sandboxed: true, autonomy: "read-only",
         ...(mode === "hermetic" || (mode === "tools" && agent === "opencode") ? { hermetic: true } : {}),
         ...(mode === "tools" ? { tools: "none" } : {}) };

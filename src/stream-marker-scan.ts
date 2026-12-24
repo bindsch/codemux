@@ -13,19 +13,42 @@
  * shed a line the scan did not read. `withStreamScanSurface` joins the
  * capture, the printed answer, and that evidence into the run's
  * scanSurface. */
-import { CANARY_MARKER_PATTERN } from "./hermetic-canary.js";
+import { CANARY_MARKER_PATTERN, CANARY_SCAN_OVERFLOW } from "./hermetic-canary.js";
 import type { StdoutSink } from "./process-runner.js";
 import type { RunResult } from "./types.js";
 
 /** Context kept on each side of a match, and the tail carried between
  * chunks (longer than a marker, so a marker split across chunks is seen). */
 const CONTEXT_CHARS = 64;
-/** Distinct markers kept; one is enough for a leak verdict. */
+/** Distinct markers kept. A stream with more is reported as such. */
 const MAX_DISTINCT = 1024;
+
+/** The marker matches of one run, one entry per distinct marker, each
+ * with bounded context. Every scan keeps its matches here (this scan, the
+ * line fold of answer-stream-fold.ts, the kimi fold), so repeats of one
+ * marker cannot use up the room a different marker needs. Past
+ * MAX_DISTINCT distinct markers the evidence says so
+ * (CANARY_SCAN_OVERFLOW), and the check does not certify the run. */
+export class MarkerEvidence {
+  private readonly found = new Map<string, string>();
+  private overflow = false;
+
+  /** Records `match`, found in `text`. */
+  record(text: string, match: RegExpExecArray): void {
+    if (this.found.has(match[0])) return;
+    if (this.found.size >= MAX_DISTINCT) { this.overflow = true; return; }
+    this.found.set(match[0], text.slice(Math.max(0, match.index - CONTEXT_CHARS), match.index + match[0].length + CONTEXT_CHARS));
+  }
+
+  /** Every distinct match with its context, one per line. */
+  text(): string {
+    return [...this.found.values(), ...(this.overflow ? [CANARY_SCAN_OVERFLOW] : [])].join("\n");
+  }
+}
 
 export class StreamMarkerScan {
   private carry = "";
-  private readonly found = new Map<string, string>();
+  private readonly found = new MarkerEvidence();
 
   /** Scans one stdout chunk, in arrival order. */
   push(chunk: string): void {
@@ -34,16 +57,14 @@ export class StreamMarkerScan {
     for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
       // A match that ends inside the carry was recorded on the last push.
       if (match.index + match[0].length <= this.carry.length) continue;
-      if (this.found.has(match[0]) || this.found.size >= MAX_DISTINCT) continue;
-      this.found.set(match[0],
-        text.slice(Math.max(0, match.index - CONTEXT_CHARS), match.index + match[0].length + CONTEXT_CHARS));
+      this.found.record(text, match);
     }
     this.carry = text.length <= CONTEXT_CHARS ? text : text.slice(-CONTEXT_CHARS);
   }
 
   /** Every distinct match with its context, one per line. */
   evidence(): string {
-    return [...this.found.values()].join("\n");
+    return this.found.text();
   }
 }
 

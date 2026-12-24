@@ -10,6 +10,7 @@ import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, re
 import { join } from "node:path";
 import { claudeOauthObject } from "./credentials.js";
 import { writePrivateFile } from "./private-write.js";
+import { registerRunSecret } from "./run-secrets.js";
 
 /** The credential mirror's read bound: the mirror is a file the sandboxed
  * child can write, and this module's threat model treats ~/.claude as
@@ -162,5 +163,6 @@ export function copyClaudeCredentialMirror(
   // entries with their own refresh tokens) never reaches the private
   // directory, whatever the file holds.
   const { refreshToken: _refresh, refreshTokenExpiresAt: _expiry, ...accessOnly } = oauth;
+  registerRunSecret((accessOnly as { accessToken?: unknown }).accessToken); // the copy below is readable by the child
   writePrivateFile(configDir, ".credentials.json", `${JSON.stringify({ claudeAiOauth: { ...accessOnly, refreshToken: "" } })}\n`);
 }

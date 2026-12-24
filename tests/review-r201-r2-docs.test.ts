@@ -65,7 +65,8 @@ test("ordinary result IDs and failure codes do not imply resumable sessions or e
   const block = JSON.parse(native.stdout).codemux;
   expect(block.session_id).toBe("native-session");
   expect(block.failure_code).toBe("harness-error");
-  expect(flat("docs/results-and-usage.md")).toContain("Run `codemux.session_id` is adapter-specific");
+  expect(flat("docs/results-and-usage.md")).toContain("Run `codemux.session_id` is the harness's native session, thread or conversation id of the run");
+  expect(flat("docs/results-and-usage.md")).toContain("a non-null identity does not make it resumable through `codemux session`");
   for (const path of ["docs/results-and-usage.md", "docs/experiment-mcp.md"]) {
     expect(flat(path)).toContain("`harness-error`");
     expect(flat(path)).not.toMatch(/success and non-experiment runs report null|null for success and non-experiment/);
@@ -112,7 +113,7 @@ test("configuration precedence documents relative HOME before USERPROFILE", () =
 test("OpenCode persistence and Qwen's disposable-canary limitation stay distinct", () => {
   const isolation = flat("docs/isolation.md");
   expect(isolation).toContain("Agy, and OpenCode homes included; Qwen keeps no session-keyed home");
-  expect(isolation).toContain("including `--session`, refuses with exit 64");
+  expect(isolation).toContain("With `--session` the Qwen check refuses with exit 64");
   expect(flat("CHANGELOG.md")).not.toMatch(/opencode rides.*?keeps no session-keyed home/);
   expect(isolation).not.toContain("OpenCode keeps no session-keyed home");
   expect(flat("docs/architecture.md")).toContain("Qwen uses safe mode and keeps no session-keyed home");

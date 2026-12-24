@@ -21,7 +21,12 @@ test.each(strictCells)("%s %s strict cell is supported only with a live OK resul
     expect(passed.command).toContain(`${mode} -s --sandbox-strict`);
     expect(state.state).toBe("supported");
     if (state.state !== "supported") throw new Error("missing strict support");
-    for (const part of [passed.date, `scode ${passed.scode}`, passed.harness, "answered OK"]) expect(state.note).toContain(part);
+    for (const part of [passed.date, passed.platform, `scode ${passed.scode}`, passed.harness, "answered OK"]) expect(state.note).toContain(part);
+    // The note says how the harness reached a model, so an override or a
+    // stand-in probe is never read as a login launch.
+    if (passed.launch === "provider override") expect(state.note).toContain("through the provider override on a GLM 5.3 endpoint");
+    if (passed.launch === "stand-in provider") expect(state.note).toContain("loopback stand-in provider");
+    if (passed.launch === "login") expect(state.note).not.toContain("provider override");
     // The cited test proves the grants by fixture and names the harness.
     expect(state.test).toBe("tests/sandbox-strict-grants.test.ts");
     return;
@@ -31,30 +36,54 @@ test.each(strictCells)("%s %s strict cell is supported only with a live OK resul
   if (state.state !== "harness-limitation") throw new Error("missing strict limitation");
   expect(failure!.stdout + failure!.stderr).toContain(state.refusal);
   expect(state.evidence).toContain(failure!.date);
-  if (failure!.code === null) expect(state.reason).toContain("The remaining gap is the missing live TUI probe.");
+  if (failure!.code === null) expect(state.reason).toContain("The remaining gap is a live TUI answer under strict on macOS.");
 });
 
-test("the live OK table holds exactly the 2026-12-08 plain probes that answered", () => {
+/** The harnesses whose TUI probe answered under strict. */
+const TUI_ANSWERED: (typeof AGENT_IDS)[number][] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
+
+test("the live OK table holds exactly the probes that answered", () => {
   const cells = Object.entries(STRICT_LIVE_OK).flatMap(([agent, modes]) => Object.keys(modes).map((mode) => `${agent} ${mode}`));
-  expect(cells.sort()).toEqual(["cursor check", "cursor run", "opencode check", "opencode run", "opencode session"]);
-  expect(agentsSupporting("tui.sandbox-strict")).toEqual([]);
+  const headless = ["agy", "aider", "claude", "cline", "codex", "copilot", "droid", "gemini", "goose", "kimi", "openhands", "opencode", "pi", "qwen", "zai"];
+  expect(cells.sort()).toEqual(["cursor check", "cursor run", "cursor session",
+    ...headless.flatMap((agent) => ["check", "run", "session"].map((mode) => `${agent} ${mode}`)),
+    ...TUI_ANSWERED.map((agent) => `${agent} tui`)].sort());
+  expect([...agentsSupporting("tui.sandbox-strict")].sort()).toEqual(TUI_ANSWERED);
+  // Only Gemini was probed against a stand-in provider, and only Aider prints a transcript.
+  const entries = Object.entries(STRICT_LIVE_OK).flatMap(([agent, modes]) => Object.values(modes).map((entry) => [agent, entry] as const));
+  expect([...new Set(entries.filter(([, entry]) => entry.launch === "stand-in provider").map(([agent]) => agent))]).toEqual(["gemini"]);
+  expect(entries.filter(([, entry]) => entry.transcript === true).map(([agent, entry]) => `${agent} ${entry.command}`)).toEqual(["aider run -s --sandbox-strict"]);
+  // The Cursor session cell names the cause of the earlier abort.
   const session = PARITY.cursor["session.sandbox-strict"];
-  if (session.state !== "harness-limitation") throw new Error("cursor strict session must stay a limitation");
-  expect(session.reason).toContain("exits 134");
-  expect(session.reason).toContain("The cause has not been found.");
+  if (session.state !== "supported") throw new Error("cursor strict session answered OK on 2026-12-09");
+  expect(session.note).toContain("inheriting a stderr file outside the sandbox");
 });
 
-test("a granted harness without a live probe says that the probe is the remaining gap", () => {
-  for (const agent of ["gemini", "pi", "qwen", "goose", "aider", "openhands", "kimi"] as const) {
-    for (const mode of STRICT_MODES) {
-      const state = PARITY[agent][`${mode}.sandbox-strict`];
-      if (state.state !== "harness-limitation") throw new Error(`${agent} ${mode} has no live OK probe`);
-      expect(state.reason).toMatch(/strict now grants/i);
-      expect(state.reason).toContain("The remaining gap is the missing live probe");
-      expect(state.reason).not.toMatch(/No broad ancestor grant is added; other|not automatically granted|No additional state grant|deliberately not reopened/);
-      expect(state.evidence).toContain("2026-12-08: tests/sandbox-strict-grants.test.ts");
-    }
+test("a TUI cell without a live answer stays a limitation that names what the probe showed", () => {
+  const open = AGENT_IDS.filter((agent) => !TUI_ANSWERED.includes(agent));
+  expect([...open].sort()).toEqual(["droid"]);
+  for (const agent of open) {
+    const state = PARITY[agent]["tui.sandbox-strict"];
+    if (state.state !== "harness-limitation") throw new Error(`${agent} has no live TUI answer`);
+    expect(state.reason).toContain("The remaining gap is a live TUI answer under strict");
+    expect(state.evidence).toContain("2026-12-13");
+    expect(state.evidence).toContain("codemux check --tui");
+    // The macOS terminal-control refusal is no longer the cause: scode 0.7.1 lifted it.
+    expect(state.reason).not.toContain("refuses terminal control requests");
   }
+});
+
+test("every answered TUI cell names the macOS scode floor, and a TUI answer is the probe word", () => {
+  for (const agent of TUI_ANSWERED) {
+    const state = PARITY[agent]["tui.sandbox-strict"];
+    if (state.state !== "supported") throw new Error(`${agent} TUI answered under strict`);
+    expect(state.note).toContain("the TUI probe (codemux check --tui)");
+    expect(state.note).toContain("On macOS a strict TUI requires scode 0.7.1 or newer");
+  }
+  expect(strictOkProbePassed({ code: 0, stdout: "OKWCEYNEEB\n", tui: true })).toBe(true);
+  expect(strictOkProbePassed({ code: 0, stdout: "OK\n", tui: true })).toBe(false);
+  expect(strictOkProbePassed({ code: 0, stdout: "okwceyneeb\n", tui: true })).toBe(false);
+  expect(strictOkProbePassed({ code: 1, stdout: "OKWCEYNEEB\n", tui: true })).toBe(false);
 });
 
 test("OK requires the answer, not exit zero or the prompt echoed in a hook failure", () => {
@@ -62,6 +91,11 @@ test("OK requires the answer, not exit zero or the prompt echoed in a hook failu
   expect(strictOkProbePassed({ code: 1, stdout: "OK" })).toBe(false);
   expect(strictOkProbePassed({ code: 0, stdout: "" })).toBe(false);
   expect(strictOkProbePassed({ code: 0, stdout: "UserPromptSubmit operation blocked by hook. Original prompt: Reply with the single word OK." })).toBe(false);
+  // A transcript passes only with the answer on a line of its own.
+  expect(strictOkProbePassed({ code: 0, stdout: "Aider v0.86.2\n\nOK\n\nTokens: 586 sent\n", transcript: true })).toBe(true);
+  expect(strictOkProbePassed({ code: 0, stdout: "Aider v0.86.2\nReply with the single word OK.\n", transcript: true })).toBe(false);
+  expect(strictOkProbePassed({ code: 1, stdout: "OK\n", transcript: true })).toBe(false);
+  expect(strictOkProbePassed({ code: 0, stdout: "blocked by hook\nOK\n", transcript: true })).toBe(false);
 });
 
 test("the actual Codex zero-token wire remains a failed empty answer", () => {
@@ -87,13 +121,16 @@ test("strict support prose states the live outcome per harness and mode", () => 
   const doc = readFileSync(join(import.meta.dir, "../docs/harnesses.md"), "utf8");
   const summary = doc.split("## Harness limitations\n")[1]!.split("Every row is a declared limitation.")[0]!;
   expect(summary).toContain("installed Antigravity wrapped launch is refused before spawn with exit 64");
+  expect(summary).toContain("On 2026-12-09, with scode 0.7.0, run, check, and one session turn answered OK under strict for thirteen more harnesses.");
+  expect(summary).toContain("loopback stand-in provider, which is a sandbox probe with no model");
+  expect(summary).toContain("On 2026-12-11, on macOS, Kimi 2.7.2 answered OK under strict in run, check, and one session turn from its own login");
   expect(summary).toContain("Before scode 0.6.7");
   expect(summary).toContain("exact-file `--allow-ro` grants");
   expect(summary).toContain("On 2026-12-08, on macOS with scode 0.7.0, plain OpenCode 1.19.5 answered OK under strict in run, check, and one session turn");
   expect(summary).toContain("Plain Cursor 2026.12.04 answered OK in run and check");
-  expect(summary).toContain("strict Cursor session turn aborted (exit 134");
-  expect(summary).toContain("No TUI was run live for any harness");
-  expect(summary).toContain("Copilot was refused because of ancestor executable configuration");
+  expect(summary).toContain("A strict Cursor session turn answered OK on 2026-12-09");
+  expect(summary).toContain("On macOS a strict TUI needs scode 0.7.1 or newer");
+  expect(summary).not.toContain("On macOS no TUI starts under strict");
   expect(summary).not.toContain("Ordinary OpenCode at `~/.opencode/bin/opencode` is also refused");
   expect(summary).not.toContain("Cursor was held by the quota reserve");
   expect(summary).not.toContain("could not launch the permitted model alias");
@@ -102,7 +139,7 @@ test("strict support prose states the live outcome per harness and mode", () => 
     .toThrow("env-wrapped executable");
   // An scode without read-only grants still refuses the ordinary OpenCode launch.
   expect(() => buildScodeCommand([`${home}/.opencode/bin/opencode`], undefined, "low", { agentId: "opencode", strict: true }, "scode", { HOME: home }))
-    .toThrow("writable executable grant");
+    .toThrow("requires scode 0.6.7 or newer");
   for (const mode of ["run", "check", "session"] as const) {
     const state = PARITY.opencode[`${mode}.sandbox-strict`];
     expect(state.state).toBe("supported");

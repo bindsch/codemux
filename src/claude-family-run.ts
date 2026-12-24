@@ -7,9 +7,15 @@ import { answerBlockFields, completeAnswer, withTruncationNotice } from "./answe
 import { claudeStreamAnswer, ClaudeStreamFold } from "./claude-stream-answer.js";
 import { claudeFamilyPlainResult } from "./plain-unwrap.js";
 import { appendDiagnostic, claudeFamilyResult } from "./result-envelope.js";
+import { malformedFrameText } from "./stream-frame-lines.js";
 import { withStreamScanSurface } from "./stream-marker-scan.js";
 import type { AgentId, RunRequest, RunResult } from "./types.js";
 import { claudeErrorText, claudeLoginAdvice } from "./claude-login-advice.js";
+
+/** The stderr note of a stream that ends with an assistant message after
+ * its last result frame. */
+export const UNCLOSED_MESSAGE_NOTE = "an assistant message follows the last result frame and no result closes it; " +
+  "the message is in the answer and the run's result is the one before it";
 
 /** The stdout fold of an ordinary (non-experiment) run: every run reads
  * the stream-json wire, because the `json` format's `result` is the final
@@ -25,7 +31,9 @@ export function claudeFamilyStdoutSink(): ClaudeStreamFold {
  * unwrap or `--result-json` envelope runs, so their failure rules apply to
  * the answer unchanged. An error result keeps its own text. The envelope's
  * codemux block carries the final message alone and the length flag; a
- * length-stopped run prints one stderr line.
+ * length-stopped run prints one stderr line. A stream with a line that is
+ * not a frame fails the run: the answer may lack a message. An assistant
+ * message after a result does not fail it (src/claude-stream-answer.ts).
  */
 export function claudeFamilyRunResult(
   result: RunResult,
@@ -34,6 +42,21 @@ export function claudeFamilyRunResult(
   context: RunContext | undefined,
   model: string | undefined
 ): RunResult {
+  const { finished, malformedLine: defect } = finishClaudeFamilyRun(result, request, agent, context, model);
+  // No result frame: the stdout is not a stream, and the unwrap has ruled on it.
+  if (defect === null) return finished;
+  return { ...finished, success: false, exitCode: finished.exitCode === 0 ? 1 : finished.exitCode,
+    stderr: appendDiagnostic(finished.stderr, `codemux: ${agent}: ${defect}, ` +
+      `so this run fails even though the harness exited ${result.exitCode}`) };
+}
+
+function finishClaudeFamilyRun(
+  result: RunResult,
+  request: RunRequest,
+  agent: AgentId,
+  context: RunContext | undefined,
+  model: string | undefined
+): { finished: RunResult; malformedLine: string | null } {
   const bridge = context?.experimentBridge;
   // The fold shed every user (tool result) and system frame and the tool
   // inputs of assistant frames; the hermetic check scans its marker
@@ -48,6 +71,13 @@ export function claudeFamilyRunResult(
   // holds the stream the messages ride.
   const stream = claudeStreamAnswer(bridge ? bridge.scanSurface() : result.stdout);
   const frame = stream.resultFrame;
+  // The stream's defect, as text: a line that is not a frame.
+  const malformedLine = frame !== null && stream.malformedLine !== null ? malformedFrameText(stream.malformedLine) : null;
+  // A message after the last result is in the answer, and the harness's
+  // own verdict (that result and the exit code) stands (review a34).
+  if (frame !== null && stream.unclosedMessage) {
+    result = { ...result, stderr: appendDiagnostic(result.stderr, `codemux: ${agent}: ${UNCLOSED_MESSAGE_NOTE}`) };
+  }
   if (agent === "claude") {
     const failed = result.exitCode !== 0 || frame?.is_error === true ||
       (typeof frame?.subtype === "string" && frame.subtype.startsWith("error"));
@@ -65,15 +95,15 @@ export function claudeFamilyRunResult(
   }
   const notice = fields?.truncated === true ? stream.transcript : null;
   if (request.resultJson) {
-    return withStreamScanSurface(withTruncationNotice(
+    return { malformedLine, finished: withStreamScanSurface(withTruncationNotice(
       claudeFamilyResult(result, { ...request, model }, agent, context?.experimentRecording ?? null, fields),
-      agent, notice), captured, context?.stdoutSink);
+      agent, notice), captured, context?.stdoutSink) };
   }
   const plain = withStreamScanSurface(
     withTruncationNotice(claudeFamilyPlainResult(result, agent), agent, notice), captured, context?.stdoutSink);
   // A plain run has no codemux block to carry the recording path, so the
   // run's stderr summary names it instead.
-  return bridge
+  return { malformedLine, finished: bridge
     ? { ...plain, stderr: appendDiagnostic(plain.stderr, `codemux: experiment MCP recording: ${bridge.recordingPath}`) }
-    : plain;
+    : plain };
 }

@@ -120,9 +120,10 @@ export function createRunFakeBinaryEnv(
 
 export function createFakeBinaryEnv(
   binaries: Record<string, string>,
-  // The macOS launch floor (scode 0.6.11 denies the keychain services), so the
-  // default fake passes the version gate on every platform.
-  scodeVersion = "0.6.11"
+  // At or above every macOS floor (0.6.11 denies the keychain services, and
+  // a strict TUI needs 0.7.1), so the default fake passes the version gates
+  // on every platform.
+  scodeVersion = "0.7.1"
 ): { env: Record<string, string>; cleanup: () => void } {
   const binDir = mkdtempSync(join(tmpdir(), "codemux-cli-bin-"));
   const apiKeyLogin = Boolean(binaries.agy);

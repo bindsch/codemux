@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { nativeSessionCapabilities, ownLoginSessionCapabilities, sessionCapabilities } from "../src/session/capabilities.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeSessionCapabilities, CLAUDE_SESSION_FLOOR } from "../src/session/claude-session.js";
@@ -50,12 +51,14 @@ describe("published session contract", () => {
     expect(agents.map(([agent]): string => agent).sort()).toEqual(Object.keys(SESSION_AGENTS).sort());
   });
   test.each(agents)("%s capability row agrees with the driver", (agent, floor, capabilities) => {
-    const caps = capabilities();
+    expect(nativeSessionCapabilities(agent)).toEqual(capabilities());
+    const caps = sessionCapabilities(agent), own = ownLoginSessionCapabilities(agent);
     const yesNo = (value: boolean): string => value ? "yes" : "no";
+    const routed = (name: "deltas" | "usage_stream"): string => caps[name] && !own[name] ? "override" : yesNo(caps[name]);
     const expected = [
       agent, floor, caps.user_during_turn === "queue" ? "queued" : "rejected",
-      yesNo(caps.steer), yesNo(caps.interrupt), yesNo(caps.permissions),
-      yesNo(caps.deltas), caps.file_changes || "no", yesNo(caps.usage_stream),
+      caps.steer === "interrupt" ? "by interrupt" : yesNo(caps.steer), yesNo(caps.interrupt), yesNo(caps.permissions),
+      routed("deltas"), caps.file_changes || "no", routed("usage_stream"),
     ];
     const row = guide.split("\n").find((line) => line.startsWith("| `" + agent + "` |"));
     expect(row).toBeDefined();

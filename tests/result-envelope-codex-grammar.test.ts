@@ -116,7 +116,7 @@ describe("parseCodexEventStream grammar and model attribution", () => {
     );
     expect(out.success).toBe(false);
     expect(out.exitCode).toBe(1);
-    expect(JSON.parse(out.stdout).codemux.session_id).toBeNull();
+    expect(JSON.parse(out.stdout).codemux.session_id).toBe("0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e");
     expect(out.stderr).toContain("Usage limit reached");
   });
 

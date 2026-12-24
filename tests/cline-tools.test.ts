@@ -1,3 +1,4 @@
+import { runCapturedCommand } from "../src/process-runner.js";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -41,13 +42,11 @@ for (const autonomy of ["read-only", "low", "medium", "high"] as const) {
       expect(settings.rulesEnabled).toBe(hermetic ? undefined : true);
       if (!hermetic) { expect(env.HOME).toBeUndefined(); expect(existsSync(rules)).toBe(true); }
       const command = adapter.resolveExecutionCommand(adapter.buildRunCommand(request, context), request.cwd);
-      const child = Bun.spawn(command, { cwd: request.cwd, env: adapter.buildExecutionEnv({ ...env, FIXTURE_TOOLS_NONE: "1" }),
-        stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-      child.stdin.write(request.prompt); child.stdin.end();
-      const stdout = await new Response(child.stdout).text();
-      const stderr = await new Response(child.stderr).text();
-      expect(await child.exited).toBe(0);
-      expect(adapter.processRunResult({ stdout, stderr, exitCode: 0, success: true }, request).success).toBe(true);
+      const raw = await runCapturedCommand(command, { cwd: request.cwd,
+        env: adapter.buildExecutionEnv({ ...env, FIXTURE_TOOLS_NONE: "1" }) as Record<string, string>,
+        stdinInput: adapter.getStdinInput(request), stdinFifo: adapter.stdinNeedsPipe(request), timeoutMs: 30_000 });
+      expect(raw.exitCode).toBe(0);
+      expect(adapter.processRunResult(raw, request).success).toBe(true);
     } finally { adapter.cleanupRunSync(context); }
   });
 }

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,13 +80,13 @@ describe("qwen session wiring", () => {
     expect(QWEN_SESSION_ID_PATTERN.test("1a2b3c4d-5e6f-7a7b-8c9d-0e1f2a3b4c5d")).toBe(false);
   });
 
-  test("capabilities: live input and resume; nothing else", () => {
+  test("capabilities: live input, resume and the permission channel; nothing else", () => {
     expect(qwenSessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
-      interrupt: false,
-      permissions: false,
+      interrupt: true,
+      permissions: true, // can_use_tool at --auto low (tests/session-qwen-ask.test.ts)
       deltas: false,
       file_changes: false,
       usage_stream: false,
@@ -112,6 +113,9 @@ describe("qwen session wiring", () => {
       "--safe-mode",
       "--output-format",
       "json",
+      // Web fetch and search at read-only (tests/qwen-web-access.test.ts).
+      "--allowed-tools",
+      "web_search,web_fetch",
       "--approval-mode",
       "plan",
       "--session-id",
@@ -138,7 +142,7 @@ describe("qwen session wiring", () => {
     ]);
   });
 
-  test("every turn carries --safe-mode and the json wire, never both session flags", () => {
+  test("every turn carries --safe-mode and a json wire, never both session flags", () => {
     for (const autonomy of ["read-only", "low", "medium", "high"] as const) {
       for (const firstTurn of [true, false]) {
         for (const model of [undefined, "qwen3-coder-plus"]) {
@@ -152,7 +156,8 @@ describe("qwen session wiring", () => {
           expect(argv[0]).toBe("qwen");
           expect(argv).toContain("--safe-mode");
           expect(argv).toContain("--output-format");
-          expect(argv[argv.indexOf("--output-format") + 1]).toBe("json");
+          // A low turn runs on the stream-json wire, where qwen asks before a tool call (src/session/qwen-ask-driver.ts).
+          expect(argv[argv.indexOf("--output-format") + 1]).toBe(autonomy === "low" ? "stream-json" : "json");
           expect(argv).toContain("--approval-mode");
           // The binary's own rule (chunk-HWKWZSZY.js byte 2063646): the
           // two carriers never combine on one command.
@@ -208,8 +213,9 @@ describe("qwen session wiring", () => {
         // 2095089), so the carrier rides beside it on every spawn.
         expect(argv).toContain("--safe-mode");
         const config = argv[argv.indexOf("--mcp-config") + 1] ?? "";
-        expect(JSON.parse(config).mcpServers.playwright.command)
-          .toBe(realpathSync(binary));
+        // The turn runs at low: codemux's tool filter is in front of the binary.
+        expect(ownServerEntry(JSON.parse(config).mcpServers.playwright))
+          .toMatchObject({ command: realpathSync(binary), filtered: true });
       }
       // Without the flag nothing attaches.
       expect(buildQwenSessionCommand({ sessionId: ID, firstTurn: true, autonomy: "low" }))
@@ -244,6 +250,27 @@ describe("qwen session wiring", () => {
       }, getDefaultConfig())).toThrow(boundary.message);
       expect(request).toMatchObject({ agent: "qwen", sandboxed: true, enablePlaywrightMcp: true });
     } finally { validate.mockRestore(); construct.mockRestore(); }
+  });
+
+  test("the session CLI accepts --tools and carries it to the run-shaped request and the turn command", () => {
+    const adapter = new QwenAdapter(() => null, {});
+    const boundary = new Error("synthetic validation boundary");
+    let request: RunRequest | undefined;
+    const construct = spyOn(adapters, "getAdapter").mockReturnValue(adapter);
+    const validate = spyOn(BaseAdapter.prototype, "validateRunRequest").mockImplementation((value) => {
+      request = value;
+      throw boundary;
+    });
+    try {
+      expect(() => resolveSessionRequest({ agent: "qwen", tools: "none", sandbox: true }, getDefaultConfig())).toThrow(boundary.message);
+      expect(request).toMatchObject({ agent: "qwen", tools: "none", sandboxed: true });
+    } finally { validate.mockRestore(); construct.mockRestore(); }
+    for (const firstTurn of [true, false]) {
+      const argv = QWEN_DRIVER_PROFILE.buildTurnCommand({
+        sessionId: ID, firstTurn, text: "p", hermeticHome: null, autonomy: "read-only", tools: "none",
+      });
+      expect(argv).toContain("--exclude-tools");
+    }
   });
 
   test("Playwright refuses missing captured identity or sandbox", () => {

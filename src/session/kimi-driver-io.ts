@@ -29,12 +29,16 @@ import { writeKimiNoToolsFile } from "../kimi-no-tools.js";
 import { assertKimiResumeTools } from "./kimi-tools.js";
 import { buildKimiSessionCommand } from "./kimi-session.js";
 import { currentPrivateHomeDir } from "./private-home-key.js";
-import { enforceKimiSessionDenyPolicy, kimiPrivateBrandHome, writeKimiSessionHermeticConfig } from "../kimi-hermetic.js";
+import { enforceKimiSessionDenyPolicy, enforceKimiSessionAskRules, kimiPrivateBrandHome, writeKimiSessionHermeticConfig } from "../kimi-hermetic.js";
 import { kimiSessionIds } from "./kimi-session-index.js";
+import { moveKimiSession } from "./kimi-rebind.js";
+import { NATIVE_SESSION } from "./rebind-state.js";
 import { prepareKimiPlaywright } from "../kimi-run-policy.js";
 import { kimiHermeticTurnContext } from "./kimi-turn-context.js";
 import type { ExecutableCheck } from "../executable-security.js";
 import { isCallerHarnessHome } from "./harness-home.js";
+import { KIMI_ASK_TOOLS } from "./asking-rule.js";
+import { assertOwnDirectory } from "../own-directory.js";
 
 export interface KimiDriverOptions {
   /** Remove the owned private home before releasing the session record. */
@@ -50,6 +54,8 @@ export interface KimiDriverOptions {
   playwrightMcp?: boolean;
   playwrightPathEnv?: string;
   preserveCustomization?: boolean;
+  /** The session's turns ask the caller (kimi-ask-driver.ts): its private home gets the ask rules. */
+  askRules?: boolean;
   /** The model reported on session_started and recorded in the registry
    * (the CLI's resolved model, override included). */
   model?: string;
@@ -127,6 +133,15 @@ export abstract class KimiDriverIo {
   protected resumeToolsChecked = false;
   protected sessionIdsBeforeTurn: ReadonlySet<string> = new Set();
   protected playwrightChecks: ExecutableCheck[] = [];
+  /** Kimi's own id once a --rebind-cwd move copied the session under a new
+   * one (kimi-rebind.ts). The machine, the events and the registry keep
+   * the codemux id: only the command and the store reads use this one. */
+  protected movedNativeId: string | null = NATIVE_SESSION.id;
+  private movePending = NATIVE_SESSION.movePending;
+
+  protected nativeId(id: string): string {
+    return this.movedNativeId ?? id;
+  }
 
   protected cleanupNoToolsProfile(): void {
     try { this.noToolsProfile?.finalize(); this.noToolsProfile = undefined; }
@@ -142,15 +157,24 @@ export abstract class KimiDriverIo {
     const callerHome = isCallerHarnessHome(home) ? home : undefined;
     callerHome?.verify();
     const brandHome = this.currentBrandHome();
+    // An earlier turn's sandboxed child could write the session home. The
+    // writes below (config.toml, mcp.json, the no-tools profile) go by
+    // path, so `.kimi-code` must still be the home's own directory.
+    if (home != null && !callerHome) assertOwnDirectory(brandHome, "the session's private Kimi home");
+    if (this.movePending && this.state.sessionId !== null) {
+      this.movedNativeId = moveKimiSession({ brandHome, nativeId: this.nativeId(this.state.sessionId), sessionId: this.state.sessionId,
+        cwd: this.options.cwd, registryPath: this.options.registryPath });
+      this.movePending = false;
+    }
     if (home != null && this.state.sessionId === null) this.sessionIdsBeforeTurn = kimiSessionIds(brandHome, this.options.cwd);
     const argv = buildKimiSessionCommand({ model: this.options.wireModel,
-      resumeSessionId: this.state.sessionId ?? undefined, prompt,
+      resumeSessionId: this.state.sessionId === null ? undefined : this.nativeId(this.state.sessionId), prompt,
       callerHome,
       hermeticHome: home == null || callerHome || this.options.preserveCustomization ? undefined : currentPrivateHomeDir(home, this.state.sessionId ?? ""),
       brandHome: home != null && this.options.preserveCustomization ? brandHome : undefined,
       projectSettings: this.options.experimentProjectSettings === true });
     if (this.options.resumeSessionId !== null && !this.resumeToolsChecked) {
-      assertKimiResumeTools(brandHome, this.options.resumeSessionId, this.options.tools);
+      assertKimiResumeTools(brandHome, this.nativeId(this.options.resumeSessionId), this.options.tools);
       this.resumeToolsChecked = true;
     } else if (this.state.sessionId === null && this.options.tools === "none") {
       this.noToolsProfile = writeKimiNoToolsFile(brandHome);
@@ -164,10 +188,12 @@ export abstract class KimiDriverIo {
       this.hermeticConfigWritten = true;
     }
     if (this.options.permissionPolicy === "deny") enforceKimiSessionDenyPolicy(brandHome);
+    // The ask rules of the asking rule (asking-rule.ts) go into a home the session owns; a session in the operator's home has none.
+    if (home != null && !callerHome) enforceKimiSessionAskRules(brandHome, this.options.askRules === true ? KIMI_ASK_TOOLS : []);
     if (this.options.playwrightMcp) {
       if (home == null || this.options.playwrightPathEnv === undefined) throw new Error("Kimi session Playwright needs a private home and execution PATH");
       const context = kimiHermeticTurnContext(home);
-      prepareKimiPlaywright({ agent: "kimi", prompt, sandboxed: this.options.sandboxed, enablePlaywrightMcp: true }, context,
+      prepareKimiPlaywright({ agent: "kimi", prompt, sandboxed: this.options.sandboxed, enablePlaywrightMcp: true, autonomy: this.options.autonomy }, context,
         { pathEnv: this.options.playwrightPathEnv, forbiddenRoot: this.options.cwd });
       this.playwrightChecks = context.playwrightMcpCheck ? [context.playwrightMcpCheck] : [];
     }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentsSupporting } from "../src/parity/index.js";
 
 const read = (path: string) => readFileSync(join(import.meta.dir, "..", path), "utf8").replace(/\s+/g, " ");
 
@@ -35,7 +36,7 @@ test("session sandbox preview references include the newer per-turn drivers", ()
 });
 
 test("budget capability reference includes Pi", () => {
-  expect(read("docs/cli.md")).toContain("`run --max-budget-usd`; claude, zai, and pi");
+  expect(read("docs/cli.md")).toContain("`run --max-budget-usd`; Claude, Z.AI, and Pi natively");
 });
 
 test("unknown-version refusal reference includes Cline", () => {
@@ -49,7 +50,12 @@ test("source comments reflect the current hermetic and TUI capabilities", () => 
 });
 
 test("session coverage claims include Cline and OpenHands", () => {
-  expect(read("tests/session-cli-refusals.test.ts")).toContain("copilot, goose, cline, and openhands accept");
+  // The claim was a comment beside the one refusing harness. Cursor took
+  // --hermetic sessions on 2026-12-13, so no harness refuses and the claim
+  // is the declaration table itself.
+  const hermetic = agentsSupporting("session.hermetic");
+  for (const agent of ["cline", "openhands", "cursor"] as const) expect(hermetic, agent).toContain(agent);
+  expect(read("tests/session-cli-refusals.test.ts")).not.toContain("has no verified hermetic mode for sessions");
 });
 
 test("function comments stay attached to the functions they describe", () => {

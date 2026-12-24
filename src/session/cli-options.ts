@@ -75,7 +75,7 @@ export function registerSessionOptions(command: Command, defaultAgent: string, s
     )
     .option(
       "--max-budget-usd <amount>",
-      "Refused for sessions: Claude Code applies the spend limit to headless runs only; use run"
+      "Spend limit in USD for the whole session, kept across resumes (which harnesses and routes: docs/sessions.md)"
     )
     .option(
       "--quota-ceiling <percent>",

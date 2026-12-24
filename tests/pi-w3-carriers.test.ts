@@ -46,14 +46,14 @@ describe("pi native run/check limitations", () => {
   });
   test("project-policy requests refuse instead of disappearing; Playwright passes the gate", () => {
     expect(() => adapter.validateRunRequest({ agent: "pi", prompt: "p", experimentProjectSettings: true }))
-      .toThrow("pi has no project setting source mapping");
+      .toThrow("--experiment-project-settings requires --hermetic");
     // Playwright is supported now: the shared member table admits pi, and
     // tests/pi-mcp-stdio.test.ts proves the delivered extension at the
     // run boundary. The gate must not silently drop the request either.
     expect(() => adapter.validateRunRequest({ agent: "pi", prompt: "p", enablePlaywrightMcp: true, sandboxed: true }))
       .not.toThrow();
   });
-  test("session tools pass the shared gate; permission-policy deny stays refused", async () => {
+  test("session tools and permission-policy deny pass the shared gate", async () => {
     const tools = refusingCall(() => resolveSessionRequest({ agent: "pi", tools: "none", auto: "high" }, getDefaultConfig()));
     expect(tools.code).not.toBe(64);
     expect(tools.message).not.toContain("--tools none is refused for sessions");
@@ -61,9 +61,10 @@ describe("pi native run/check limitations", () => {
     expect(cli.exitCode).toBe(1);
     expect(cli.stderr).toContain("is not installed");
     expect(cli.stderr).not.toContain("--tools");
-    const deny = refusingCall(() => resolveSessionRequest({ agent: "pi", permissionPolicy: "deny" }, getDefaultConfig()));
-    expect(deny.code).toBe(64);
-    expect(deny.message).toContain("--permission-policy deny is unavailable for 'pi'");
+    const deny = refusingCall(() => resolveSessionRequest({ agent: "pi", permissionPolicy: "deny", auto: "high" }, getDefaultConfig()));
+    // Since 2026-12-09 an extension that blocks every tool call carries the policy (src/session/pi-deny.ts).
+    expect(deny.code).not.toBe(64);
+    expect(deny.message ?? "").not.toContain("--permission-policy deny");
   });
 });
 

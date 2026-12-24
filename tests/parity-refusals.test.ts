@@ -17,11 +17,12 @@ import { assertExperimentMcpUnavailable, EXPERIMENT_MCP_HARNESSES } from "../src
 import * as fileIo from "../src/file-io.js";
 import { assertProjectSettingsAgent, PROJECT_SETTINGS_AGENTS } from "../src/claude-project-settings.js";
 import { supportsPlaywrightMcpAgent } from "../src/mcp.js";
-import { PARITY, agentsSupporting, PARITY_FEATURES, type ParityFeature } from "../src/parity/index.js";
+import { PARITY, agentsSupporting, BASE_FEATURES, type ParityFeature } from "../src/parity/index.js";
 import { refusalSites, type RefusalSite } from "./helpers/refusal-scan.js";
 import { REFUSAL_FEATURE } from "../src/parity/probe-features.js";
 import { providerOverrideEnvNames } from "../src/provider-override.js";
 import { SERVED_MODEL_EVIDENCE_HARNESSES } from "../src/result-envelope/index.js";
+import { METER_SERVED_AGENTS, meterCellOutcome, meterServedOutcome, runProviderOverrideIssue } from "./helpers/parity-meter.js";
 import { parseClaudeResultEnvelope } from "../src/result-envelope.js";
 import { answerCompleteOutcome } from "./helpers/parity-answer-complete.js";
 import { codexReporting } from "./helpers/parity-codex-reporting.js";
@@ -53,12 +54,11 @@ import { resolveSessionRequest, type SessionCommandOptions } from "../src/sessio
 import { UsageRefusalError } from "../src/validation.js";
 import type { AgentId, RunRequest } from "../src/types.js";
 import { refusingCall } from "./helpers/session-cli-hermetic.js";
-import { assertStrictRuntimeLimitation, strictSandboxOutcome, noLoginStoreOutcome, loginStoreOutcome } from "./helpers/parity-strict.js";
+import { aiderInstallEnvironment, assertStrictRuntimeLimitation, strictSandboxOutcome, noLoginStoreOutcome, loginStoreOutcome } from "./helpers/parity-strict.js";
 const root = resolve(import.meta.dir, "..");
 let cleanCwd: string;
 beforeAll(() => { cleanCwd = fs.mkdtempSync(join(root, "scratch/fix/parity-refusals-")); });
 afterAll(() => { fs.rmdirSync(cleanCwd); });
-
 // These modes are universal rather than per-agent features. Pin them so
 // making one conditional cannot escape the declaration gate.
 const universalRefusals = ["does not support non-interactive execution", "does not support interactive execution", "does not support autonomy in TUI mode"];
@@ -67,16 +67,12 @@ function capabilityGate(site: RefusalSite): boolean {
     || /(?:agentId|request\.agent)\s*[!=]==\s*"/.test(site.conditions)
     || /provider override supports headless|reasoning effort supports headless|has no verified experiment MCP|has no project setting source mapping|cannot be honored:|requires an explicit --cwd owned|cannot remove its apply_patch|opencode --tools none requires|gemini --tools none is delivered/.test(site.message);
 }
-
 // These compare agent ids for an operational precondition rather than a
 // missing capability. They are explicitly excluded, never swallowed by a
 // catch-all regex. The command's existing tests cover these combinations.
 const combinationRefusals = [
   "Unknown agent '",
-  "--print-sandbox cannot be combined with --tools none for agy",
-  "--agy-isolation-probe requires -a agy", "agy canary checks require default read-only scode",
-  "--enable-playwright-mcp requires --auto low for sessions",
-  "--enable-playwright-mcp for copilot sessions requires --auto medium or high",
+  "--agy-isolation-probe requires -a agy",
   "experiment MCP prompt exceeds the", "--session cannot carry --pass-env",
 ];
 
@@ -85,7 +81,7 @@ describe("capability refusal inventory", () => {
     const files = new Set(REFUSAL_FEATURE.map((entry) => entry.file));
     const missing: string[] = [];
     for (const file of files) for (const site of refusalSites(file)) {
-      if (!capabilityGate(site) || [...universalRefusals, ...combinationRefusals].some((part) => site.message.includes(part))) continue;
+      if (site.kind !== "refusal" || !capabilityGate(site) || [...universalRefusals, ...combinationRefusals].some((part) => site.message.includes(part))) continue;
       if (!REFUSAL_FEATURE.some((entry) => entry.file === file && site.message.includes(entry.message))) {
         missing.push(`${file}:${site.line}: ${site.message}`);
       }
@@ -120,7 +116,7 @@ type Outcome = { message: string | null; code: number | null; observedAbsence?: 
 const accepted: Outcome = { message: null, code: null };
 const usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 0 };
 const resultFrame = { type: "result", subtype: "success", result: "parity", usage, total_cost_usd: 0.25, modelUsage: { "parity-served": {} } };
-const agyFrame = { status: "SUCCESS", response: "parity", usage: { input_tokens: 13, output_tokens: 2, cache_read_tokens: 3, total_tokens: 15 } };
+const agyFrame = { status: "SUCCESS", response: "parity", usage: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 3, total_tokens: 12 } };
 const opencodePart = { cost: 0.25, tokens: { input: 10, output: 2, total: 15, cache: { read: 3, write: 0 } } };
 const sessionId = "11111111-1111-4111-8111-111111111111";
 // Cursor runs parse a stream-json wire: model_call usage events (inputTokens
@@ -168,10 +164,8 @@ function reportingOutcome(agent: AgentId, feature: ParityFeature): Outcome | und
     expect(JSON.parse(result.stdout).codemux.served_model).toBeNull();
     return { message: null, code: null, observedAbsence: true };
   }
-  // Aider, codex, cursor, droid, kimi, and cline keep their served-model
-  // cells as documented limitations: the pin names the upstream source
-  // each declaration cites (aider's run cell alone; the others' check
-  // cells share theirs), and the synthetic parse reports no model.
+  // A served-model cell kept as a limitation: the pin names the upstream
+  // source its declaration cites, and the synthetic parse reports no model.
   const evidencePin: Partial<Record<AgentId, string>> = {
     aider: "aider-chat 0.86.2", codex: "codex 0.166.0", cursor: "1706.index.js", droid: "0.221.0",
     kimi: "kimi-code 2.5.2", cline: "cli-v3.0.74", qwen: "@qwen-code/qwen-code 0.24.0",
@@ -195,7 +189,7 @@ function reportingOutcome(agent: AgentId, feature: ParityFeature): Outcome | und
   const report = reporting(agent);
   expect(report, `${agent}: synthetic reporting parser`).toBeDefined();
   if (feature.endsWith("served-model-evidence")) expect(report!.servedModel, agent).toBe("parity-served");
-  else if (feature === "run.cost") expect(report!.usage.cost_usd, agent).toBe(0.25);
+  else if (feature === "run.cost") expect(report!.usage.cost_usd, agent).toBe(0.25); // harness-reported; the meter's labeled estimate is checked by meterCellOutcome
   else if (agent === "aider") expect(report!.usage).toMatchObject({ input_tokens: null, output_tokens: 2, cached_input_tokens: null, total_tokens: null });
   else expect(report!.usage, agent).toMatchObject({ input_tokens: 10, output_tokens: 2, cached_input_tokens: 3, total_tokens: 15 });
   return accepted;
@@ -287,7 +281,7 @@ function providerOutcome(agent: AgentId, feature: ParityFeature): Outcome {
   if (feature.endsWith("max-context-tokens")) environment[names.maxContextTokens] = "4096";
   const adapter = getAdapter(agent, environment);
   if (feature === "tui.provider-override") return capture(() => adapter.validateTuiRequest(undefined, cleanCwd, "high"));
-  const issue = adapter.providerOverrideIssue();
+  const issue = feature.startsWith("run.") ? runProviderOverrideIssue(adapter) : adapter.providerOverrideIssue();
   return { message: issue, code: issue === null ? null : 64 };
 }
 
@@ -303,7 +297,8 @@ async function commandOutcome(agent: AgentId, command: "run" | "check" | "tui", 
     spyOn(process, "exit").mockImplementation(((value?: number) => { code = value ?? 0; throw exit; }) as typeof process.exit),
     spyOn(BaseAdapter.prototype, "validateRunRequest").mockImplementation(() => { throw validationPassed; }),
     spyOn(BaseAdapter.prototype, "isAvailable").mockImplementation(() => { throw validationPassed; }),
-    spyOn(QwenAdapter.prototype, "isAvailable").mockImplementation(() => { throw validationPassed; }),
+    spyOn(QwenAdapter.prototype, "isAvailable").mockImplementation(() => { throw validationPassed; }), // Cursor overrides it too:
+    spyOn(Object.getPrototypeOf(getAdapter("cursor", { PATH: "" })) as BaseAdapter, "isAvailable").mockImplementation(() => { throw validationPassed; }),
     spyOn(BaseAdapter.prototype, "providerOverride").mockReturnValue(null),
   ];
   try {
@@ -318,7 +313,7 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
   if (feature.endsWith(".sandbox-no-login-store")) return noLoginStoreOutcome(agent);
   if (feature.endsWith(".sandbox-login-store")) return loginStoreOutcome(agent);
   const names = providerOverrideEnvNames(agent);
-  const adapter = getAdapter(agent, agent === "cline" || (["goose", "openhands"].includes(agent) && feature === "run.hermetic.any-cwd")
+  const adapter = getAdapter(agent, agent === "aider" ? aiderInstallEnvironment() : agent === "cline" || (["goose", "openhands"].includes(agent) && feature === "run.hermetic.any-cwd") || (agent === "openhands" && feature.startsWith("run.tools-none"))
     ? { HOME: cleanCwd, [names.baseUrl]: "https://parity.invalid/v1", [names.apiKey]: "synthetic-key", [names.model]: "parity-model" } : {});
   const request: RunRequest = { agent, prompt: "parity", autonomy: "read-only", sandboxed: true, cwd: cleanCwd };
   if (feature === "run.empty-answer-fails") {
@@ -330,6 +325,7 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
     return accepted;
   }
   if (feature === "run.answer-complete") return answerCompleteOutcome(agent);
+  if (feature === "run.events-out") return capture(() => { (require("../src/events-out-gate.js") as typeof import("../src/events-out-gate.js")).eventsOutProofNotice(agent, {}); });
   if (feature === "session.empty-answer-fails") {
     const events: Record<string, unknown>[] = [];
     const queue = new SessionOutputQueue((line) => { events.push(JSON.parse(line)); },
@@ -341,8 +337,9 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
     expect(events.at(-1)).toMatchObject({ finish: "failed", reason: "empty answer" });
     return accepted;
   }
+  const metered = meterCellOutcome(agent, feature); if (metered) return metered;
   const input = basicOptions[feature];
-  if (input) return capture(() => validateRunRequestFor(adapter, { ...request, ...input }));
+  if (input) return capture(() => validateRunRequestFor(adapter, { ...request, ...input, ...(agent === "kimi" && input.prompt ? { experimentProjectSettings: true, hermetic: true, tools: "none" as const } : {}) })); // kimi acp carries a large prompt except in an experiment run
   if (["run.served-model-evidence", "run.usage", "run.cost"].includes(feature)) return reportingOutcome(agent, feature);
   if (feature === "session.usage" && agent === "openhands") return sessionUsageOutcome(agent);
   if (feature.startsWith("session.") && !SESSION_AGENTS[agent]) return sessionOutcome(agent, {});
@@ -358,12 +355,10 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
   if (feature in sessionOptions) {
     const options = { ...sessionOptions[feature] };
     if ((agent === "agy" || agent === "qwen") && feature === "session.tools" && !SESSION_AGENTS[agent]?.tools) options.tools = "default";
-    if (agent === "opencode" && feature === "session.tools") options.hermetic = true;
-    if (agent === "aider" && (feature === "session.permission-policy-deny" || feature === "session.experiment-project-settings")) options.hermetic = false;
-    // Cursor sessions have no hermetic mode; with hermetic left on, the
-    // hermetic refusal would fire before the feature's own gate.
-    if (agent === "cursor" && (feature === "session.permission-policy-deny" || feature === "session.experiment-project-settings")) options.hermetic = false;
-    if ((agent === "copilot" || agent === "cline") && feature === "session.playwright-mcp") options.auto = "medium";
+    if (agent === "aider" && feature === "session.permission-policy-deny") options.hermetic = false;
+    if (agent === "cursor" && feature === "session.permission-policy-deny") options.hermetic = false;
+    if ((agent === "copilot" || agent === "cline" || agent === "droid") && feature === "session.playwright-mcp") options.auto = "medium"; else if (agent === "cursor" && feature === "session.playwright-mcp") { options.auto = "high"; options.hermetic = false; }
+    if (((agent === "opencode" || agent === "agy") && feature === "session.tools") || ((agent === "openhands" || agent === "droid") && feature === "session.playwright-mcp") || (agent === "openhands" && feature === "session.tools")) options.hermetic = true;
     return sessionOutcome(agent, options);
   }
   if (feature === "run.no-web") return commandOutcome(agent, "run", ["-p", "parity", "--no-web"]);
@@ -373,7 +368,8 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
   }
   if (feature === "check.provider-override.served-model") {
     if (PARITY[agent]["run.provider-override"].state !== "supported") return providerOutcome(agent, feature);
-    if (agent === "qwen" || agent === "cline" || agent === "opencode" || agent === "codex" || agent === "copilot" || agent === "cursor" || agent === "droid" || agent === "kimi" || agent === "openhands") return reportingOutcome(agent, feature);
+    if (PARITY[agent][feature].state === "supported" && METER_SERVED_AGENTS.has(agent)) return meterServedOutcome(agent);
+    if (agent === "agy" || agent === "qwen" || agent === "cline" || agent === "opencode" || agent === "codex" || agent === "copilot" || agent === "cursor" || agent === "droid" || agent === "kimi" || agent === "openhands") return reportingOutcome(agent, feature);
     const provider = providerOutcome(agent, "run.provider-override");
     if (provider.message !== null) return provider;
     const envelope = capture(() => validateRunRequestFor(adapter, { ...request, resultJson: true }));
@@ -395,7 +391,7 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
   }
   if (feature === "tui.model") return capture(() => validateTuiRequestFor(adapter, { model: "parity-model", autonomy: "high" }));
   if (feature === "tui.effort") return commandOutcome(agent, "tui", ["--effort", "low", "--auto", "high", "--cwd", cleanCwd,
-    ...(agent === "opencode" ? ["--model", "synthetic/model"] : [])]);
+    ...(agent === "opencode" ? ["--model", "synthetic/model"] : agent === "cursor" ? ["--model", "grok-4.7"] : [])]);
   if (feature === "run.tools-none.plain" || feature === "run.tools-none.writable-autonomy") return capture(() => adapter.validateRunRequest({
     ...request, tools: "none", autonomy: feature.endsWith("writable-autonomy") ? "medium" : "read-only",
     ...(agent === "codex" ? { model: "parity-model" } : {}),
@@ -432,7 +428,7 @@ describe("declared capabilities at synthetic validation boundaries", () => {
     const statMock = spyOn(fs, "statSync").mockImplementation(((path, options) => stat(String(path) === gitPath ? cleanCwd : path, options)) as typeof fs.statSync);
     const which = spyOn(Bun, "which").mockReturnValue(null);
     const construct = adapters.getAdapter;
-    const adapterEnv = spyOn(adapters, "getAdapter").mockImplementation((agent, env) => construct(agent, env ?? {}));
+    const adapterEnv = spyOn(adapters, "getAdapter").mockImplementation((agent, env) => construct(agent, env ?? (agent === "aider" ? aiderInstallEnvironment() : {})));
     restores.push(() => existsMock.mockRestore(), () => statMock.mockRestore(), () => which.mockRestore(), () => adapterEnv.mockRestore());
     // A memory-backed specification exercises the real parser and prefix
     // opt-in gate without creating a server or an on-disk fixture.
@@ -440,7 +436,7 @@ describe("declared capabilities at synthetic validation boundaries", () => {
     const spec = spyOn(fileIo, "readUtf8FileBounded").mockImplementation((path, options) => {
       if (String(path).endsWith("/models_cache.json")) return JSON.stringify({ client_version: "0.166.0", models: [{ slug: "parity-model", apply_patch_tool_type: "freeform" }] });
       if (path === "synthetic-usage.jsonl") return JSON.stringify({ type: "usage.record", usage: { inputOther: 10, output: 2, inputCacheRead: 3, inputCacheCreation: 0 } });
-      if (path === "synthetic-spec.json") return JSON.stringify({ name: "parity", command: "/synthetic/unused", args: [], env: [], accept_harness_prefix: ["codex-wall-time", "kimi-wall-time", "gemini-untrusted-context", "agy-error-header"], accept_harness_schema: ["gemini-wait-for-previous", "agy-tool-summary"] });
+      if (path === "synthetic-spec.json") return JSON.stringify({ name: "parity", command: "/synthetic/unused", args: [], env: [], accept_harness_prefix: ["codex-wall-time", "kimi-wall-time", "gemini-untrusted-context", "agy-error-header", "openhands-tool-header"], accept_harness_schema: ["gemini-wait-for-previous", "agy-tool-summary", "droid-tool-search", "openhands-action-schema"] });
       return read(path, options);
     });
     restores.push(() => spec.mockRestore());
@@ -453,7 +449,8 @@ describe("declared capabilities at synthetic validation boundaries", () => {
   });
   afterEach(() => { for (const restore of restores.splice(0).reverse()) restore(); });
 
-  for (const feature of PARITY_FEATURES) test(feature, async () => {
+  // The narrow cells have their own executable checks (tests/parity-narrow.test.ts).
+  for (const feature of BASE_FEATURES) test(feature, async () => {
     const untested: string[] = [];
     const problems: string[] = [];
     for (const agent of AGENT_IDS) {

@@ -1,13 +1,15 @@
 import type { KimiAdapter } from "./adapters/kimi.js";
+import type { SandboxOptions } from "./sandbox.js";
 import type { AutonomyLevel, ReasoningEffort } from "./types.js";
 
 /** Own the private MCP configuration for the complete interactive child. */
 export function prepareKimiTuiLaunch(adapter: KimiAdapter, options: {
   model?: string; cwd: string; autonomy?: AutonomyLevel; effort?: ReasoningEffort;
   passthroughEnv?: readonly string[]; enablePlaywrightMcp: boolean; sandboxed: boolean; printOnly?: boolean;
-}) {
+}, sandbox?: SandboxOptions) {
   const request = { ...options, agent: "kimi" as const, prompt: "codemux tui" };
-  const context = adapter.prepareRun(request, undefined, undefined, { printOnly: options.printOnly });
+  // The sandbox options carry a strict launch's private-home grant.
+  const context = adapter.prepareRun(request, sandbox?.trust, sandbox, { printOnly: options.printOnly });
   try {
     adapter.buildRunCommand(request, context);
     const home = context.kimiHermeticHome;

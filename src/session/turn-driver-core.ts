@@ -76,6 +76,8 @@ export abstract class TurnDriverCore {
   protected signals!: SessionSignalGate;
   protected turnProc: SessionProcess | null = null;
   protected turnSpawn: Promise<SessionProcess> | null = null;
+  /** The spawn or process above is a move's command (turn-driver-move.ts), not the turn's. */
+  protected moveStepActive = false;
   protected turnPrompt: string | null = null;
   /** The open turn's buffered stdout lines (the whole-stdout wires):
    * parsed once at the turn's exit, never emitted as they arrive — the
@@ -102,6 +104,8 @@ export abstract class TurnDriverCore {
    * did — the turn ledger line's model_effective. */
   protected turnModelEffective: string | null = null;
   protected turnError: string | null = null;
+  /** The open turn's stream carried its terminal `result` event. */
+  protected turnResultSeen = false;
   protected registryRecorded = false;
   protected recordPending = false;
   protected resumeClaimed = false;
@@ -114,6 +118,11 @@ export abstract class TurnDriverCore {
   protected abandonedSpawnHold: Promise<void> | null = null;
   protected readonly stopEscalation = new SessionStopEscalation();
   protected sawHarnessFailure = false;
+  /** The caller, or --turn-timeout, stopped the open turn's process. */
+  protected turnInterrupted = false;
+  /** The turn's own process has exited; its descendants may still hold the output open. */
+  protected turnLeaderExited = false;
+  protected stopTimer: ReturnType<typeof setTimeout> | null = null;
   protected settled = false;
   protected firstFatal: string | null = null;
   /** True once the end path ran the --final removal sequence: the CLI's
@@ -187,19 +196,25 @@ export abstract class TurnDriverCore {
    * the caller its record release and session_ended. */
   private async removeFinalHomeSettled(): Promise<boolean> {
     this.finalRemovalRan = true;
-    const home = this.options.privateHome;
-    if (home === null) return true;
+    // The private home, and session state kept beside it (a strict qwen
+    // session's own home): --final settles removed only when both went.
+    const homes = [this.options.privateHome, this.options.finalStateHome ?? null]
+      .filter((home): home is { readonly dir: string; remove(): boolean } => home !== null);
     const attempt = (): boolean => {
-      try {
-        return home.remove();
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        console.error(
-          `codemux: could not remove the session's private home ${home.dir} ` +
-            `(${reason}); the directory was kept`
-        );
-        return false;
+      let removed = true;
+      for (const home of homes) {
+        try {
+          if (!home.remove()) removed = false;
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          console.error(
+            `codemux: could not remove the session's private home ${home.dir} ` +
+              `(${reason}); the directory was kept`
+          );
+          removed = false;
+        }
       }
+      return removed;
     };
     if (attempt()) return true;
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -251,6 +266,8 @@ export abstract class TurnDriverCore {
     const agent = this.options.profile.agent;
     const proc = this.turnProc;
     const spawn = this.turnSpawn;
+    // A move's command is stopped, never given the prompt or judged as the turn.
+    const moving = this.moveStepActive;
     let drainOutcome: SessionChildOutcome | null = null;
     let drain: SessionProcess | null = proc;
     if (drain === null && spawn !== null) {
@@ -270,7 +287,8 @@ export abstract class TurnDriverCore {
             "could not spawn the " + agent + " turn process " +
               `(${wait.error instanceof Error ? wait.error.message : String(wait.error)})`
           );
-          void this.finish("crash", strictLaunchFailureExitCode(wait.error));
+          // The end's own reason: a re-entered finish() only raised the exit code (review 30).
+          reason = "crash"; this.endExitCode = Math.max(this.endExitCode, strictLaunchFailureExitCode(wait.error));
         }
       } else {
         this.turnSpawnAbandoned = true;
@@ -285,7 +303,7 @@ export abstract class TurnDriverCore {
       if (late !== null) {
         const escalated = this.stopEscalation.escalateIfRequested(late);
         if (
-          !escalated &&
+          !escalated && !moving &&
           (reason === "stdin-close" || reason === "shutdown") &&
           this.fsm.state === "turn_active"
         ) {
@@ -307,23 +325,21 @@ export abstract class TurnDriverCore {
               `could not deliver the prompt to the ${agent} process ` +
                 `(${written.reason ?? "unknown"})`
             );
-            void this.finish("crash", 1);
+            reason = "crash"; this.endExitCode = Math.max(this.endExitCode, 1);
           }
         }
         if (drain === null) {
           if (!escalated) late.requestStop();
           await late.settled;
-          this.lastChildOutcome = await late.exited;
-          drainOutcome = this.lastChildOutcome;
+          if (!moving) drainOutcome = this.lastChildOutcome = await late.exited;
         }
       }
     }
     if (drain !== null) {
-      await drain.awaitEndAnswer(() => this.firstFatal !== null || this.endExitCode !== 0);
+      if (!moving) await drain.awaitEndAnswer(() => this.firstFatal !== null || this.endExitCode !== 0);
       if (!this.stopEscalation.escalateIfRequested(drain)) drain.requestStop();
       await drain.settled;
-      this.lastChildOutcome = await drain.exited;
-      drainOutcome = this.lastChildOutcome;
+      if (!moving) drainOutcome = this.lastChildOutcome = await drain.exited;
       this.turnProc = null;
     }
     if (this.sawHarnessFailure) {
@@ -433,7 +449,7 @@ export abstract class TurnDriverCore {
         this.options.registryPath,
         this.sessionId,
         this.options.final && finalRemoved,
-        { attempts: 1 }
+        this.options.registryEndBudget // unset outside tests: the full budget, as on every other driver
       );
       if (!stamped && finalRemoved) this.endExitCode = Math.max(this.endExitCode, 1);
     }

@@ -58,7 +58,7 @@ describe("agy session e2e - lifecycle", () => {
       live_input: true,
       user_during_turn: false,
       steer: false,
-      interrupt: false,
+      interrupt: true,
       permissions: false,
       deltas: false,
       file_changes: false,
@@ -81,10 +81,10 @@ describe("agy session e2e - lifecycle", () => {
     expect(completed.model_alias).toBeNull();
     expect(completed.turn_id).toBe("t1");
     expect(completed.usage).toEqual({
-      input_tokens: 60,
+      input_tokens: 100,
       output_tokens: 20,
       cached_input_tokens: 40,
-      total_tokens: 120,
+      total_tokens: 160,
       cost_usd: null,
     });
     // Identity ordering: the echo and turn_started precede
@@ -114,10 +114,10 @@ describe("agy session e2e - lifecycle", () => {
     // Two identical turns, summed field-wise; cost stays null — agy
     // never reports one, and a null component stays null through sums.
     expect(ended.usage).toEqual({
-      input_tokens: 120,
+      input_tokens: 200,
       output_tokens: 40,
       cached_input_tokens: 80,
-      total_tokens: 240,
+      total_tokens: 320,
       cost_usd: null,
     });
 
@@ -227,10 +227,11 @@ describe("agy session e2e - lifecycle", () => {
     expect(completed.finish).toBe("end");
     // Exact values from the stdin-close result envelope (successResult):
     // raw is the envelope's JSON text (input_tokens 100); the mapped
-    // usage nets the 40 cache-read tokens out of input, like the basic
-    // scenario's 60/20.
+    // usage keeps that input and reports the 40 cache-read tokens beside
+    // it, like the basic scenario.
     expect(String(completed.raw)).toContain('"input_tokens":100');
-    expect(completed.usage.input_tokens).toBe(60);
+    expect(completed.usage.input_tokens).toBe(100);
+    expect(completed.usage.cached_input_tokens).toBe(40);
     expect(completed.usage.output_tokens).toBe(20);
     expect(await session.code).toBe(0);
     const ended = session.events[session.events.length - 1] as Event;

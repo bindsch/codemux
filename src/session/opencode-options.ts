@@ -64,6 +64,8 @@ export interface OpenCodeDriverOptions {
   final?: boolean;
   tools?: "default" | "none";
   playwrightMcp?: boolean;
+  /** The config layer of the session's default-route meter, read at each turn (session-meter.ts). */
+  routeConfig?: () => Record<string, unknown> | undefined;
   pathEnv?: string;
   /** Null disables registry writes (unit tests); the CLI always passes one. */
   registryPath: string | null;

@@ -22,11 +22,13 @@
  * is unreported. When the harness names no served model, the requested
  * model prices the call.
  */
+import { withCommonAnswerField } from "./result-envelope/common-answer.js";
 import { baseModelId, estimateCost, isSnapshotOf, priceFor, type ModelPrice } from "./complete/prices.js";
 import { emptyUsage, envelopePastCaptureBound } from "./result-envelope/common.js";
 import type { AgentId, ResultUsageBlock, RunRequest, RunResult } from "./types.js";
 import { markOverflowed, overflowedFields } from "./usage-overflow.js";
 import { sanitizeReportedString } from "./call-log.js";
+import { cursorListPriceModel } from "./cursor-effort.js";
 
 /** The day the estimate-only prices below were read from the providers'
  * pages:
@@ -137,8 +139,14 @@ function estimatePrice(model: string, ts: string): ModelPrice | null {
  * the served one is a dated snapshot of the requested alias (`gpt-4o`
  * served as `gpt-4o-2024-08-06`), which the provider bills as the alias. */
 function callPrice(call: EstimableCall): ModelPrice | null {
-  const served = call.model_effective === "" ? null : call.model_effective;
-  const requested = call.model === "" ? null : call.model;
+  let served = call.model_effective === "" ? null : call.model_effective;
+  let requested = call.model === "" ? null : call.model;
+  if (call.agent === "cursor") {
+    // Cursor's ids carry its own prefix, a tier and a thinking marker
+    // (src/cursor-effort.ts). A fast id has no list price here.
+    if (served !== null && (served = cursorListPriceModel(served)) === null) return null;
+    if (requested !== null) requested = cursorListPriceModel(requested);
+  }
   if (served !== null) {
     const price = estimatePrice(served, call.ts);
     if (price !== null) return price;
@@ -257,6 +265,17 @@ export function withEnvelopeCostEstimate(
   request: RunRequest,
   startedAt: number
 ): RunResult {
+  // The last envelope step of every launch path: the common answer field
+  // goes on after the usage is settled (result-envelope/common-answer.ts).
+  return withCommonAnswerField(settledEnvelope(result, provider, request, startedAt), request);
+}
+
+function settledEnvelope(
+  result: RunResult,
+  provider: string,
+  request: RunRequest,
+  startedAt: number
+): RunResult {
   const usage = result.usage;
   if (usage === undefined || usage === null) return result;
   const settled = settleUnmeasuredUsage(result.exitCode !== 0, usage);
@@ -276,7 +295,16 @@ export function withEnvelopeCostEstimate(
   });
   if (estimate === null) return result;
   return rewriteEnvelopeUsage(result, request, (block) => {
-    if (block.cost_usd === null) block.cost_estimate_usd = estimate;
+    if (block.cost_usd !== null) return;
+    // The provider meter's estimate (provider-meter/estimate.ts) is kept:
+    // it priced the provider's own per-response usage. Where the meter
+    // could not price the run, this list-price estimate replaces its null.
+    if (block.cost_source === "provider-meter") {
+      if (typeof block.cost_estimate_usd === "number") return;
+      delete block.cost_source;
+      delete block.cost_estimate_reason;
+    }
+    block.cost_estimate_usd = estimate;
   });
 }
 

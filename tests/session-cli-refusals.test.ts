@@ -9,7 +9,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { minimalPath, runCli } from "./helpers/cli.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST } from "../src/mcp.js";
 import { sessionRegistryPath } from "../src/session/registry.js";
 import { fakeClaudeEnv, fakeCodexEnv } from "./helpers/session-cli.js";
 import { SESSION_AGENTS } from "../src/session/cli-agents.js";
@@ -24,20 +23,6 @@ describe("CLI - session refusals", () => {
     for (const agent of AGENT_IDS) expect(SESSION_AGENTS[agent], agent).toBeDefined();
   });
 
-  test("--hermetic for an agent with no verified session mode is refused with 64", async () => {
-    // The session table's own gate (cli-agents.ts), ahead of the
-    // run-like validation below it (cli-request.ts): cursor has no
-    // state relocation to build a session-lifetime home on, so the
-    // session refuses --hermetic on the table's field. claude, zai,
-    // codex, kimi, opencode, agy, aider, droid, pi, qwen, gemini,
-    // copilot, goose, cline, and openhands accept the flag.
-    const { stderr, exitCode } = await runCli(
-      ["session", "-a", "cursor", "--hermetic"],
-      { PATH: minimalPath() }
-    );
-    expect(exitCode).toBe(64);
-    expect(stderr).toContain("cursor has no verified hermetic mode for sessions");
-  });
 
   test("--sandbox-trust untrusted is refused for sessions with 64", async () => {
     const { stderr, exitCode } = await runCli(
@@ -248,18 +233,18 @@ describe("CLI - session refusals", () => {
     }
   });
 
-  test("--tools is refused for an agent with no verified carrier with 64", async () => {
+  test("agy --tools none outside a hermetic session is refused with 64", async () => {
     const fake = fakeClaudeEnv();
     try {
       const { stderr, exitCode } = await runCli(
         [
           "session", "-a", "agy", "--no-sandbox", "--auto", "high",
-          "--tools", "default",
+          "--tools", "none",
         ],
         fake.env
       );
       expect(exitCode).toBe(64);
-      expect(stderr).toContain("--tools is not implemented for 'agy' sessions");
+      expect(stderr).toContain("agy --tools none requires --hermetic for sessions");
     } finally {
       fake.cleanup();
     }
@@ -304,13 +289,13 @@ describe("CLI - session refusals", () => {
     expect(stderr).toContain("--enable-playwright-mcp requires --sandbox");
   });
 
-  test("a provider override an agent cannot carry is refused with run's own message (agy)", async () => {
+  test("a provider override an agent cannot carry is refused with run's own message (cursor)", async () => {
     // Overrides reach session spawns through the same adapters `run`
     // uses, so the refusal is the adapter's own (base.ts), surfaced by
     // the uniform validateRunRequest gate — verbatim, exit 64 exactly as
     // `codemux run` exits for it, with no key material echoed.
     const cases: Array<{ agent: string; env: Record<string, string> }> = [
-      { agent: "agy", env: { CODEMUX_AGY_PROVIDER_BASE_URL: "https://gateway.example" } },
+      { agent: "cursor", env: { CODEMUX_CURSOR_PROVIDER_BASE_URL: "https://gateway.example" } },
     ];
     for (const { agent, env } of cases) {
       const { stderr, exitCode } = await runCli(
@@ -318,9 +303,7 @@ describe("CLI - session refusals", () => {
         { PATH: minimalPath(), ...env }
       );
       expect(exitCode).toBe(64);
-      expect(stderr).toContain(
-        `${agent} does not support a provider override; unset CODEMUX_${agent.toUpperCase()}_PROVIDER_* to run it, or route through an agent that does (codemux list marks them "provider")`
-      );
+      expect(stderr).toContain(`${agent} provider override is unsupported`);
     }
     const partialZai = await runCli(
       ["session", "-a", "zai", "--no-sandbox", "--auto", "high"],
@@ -423,10 +406,10 @@ describe("CLI - session refusals", () => {
     }
   });
 
-  test("--enable-playwright-mcp is refused for droid with 64", async () => {
+  test("--enable-playwright-mcp on a droid session requires --hermetic (64)", async () => {
     // The agent check fires before any scode resolution, so no scode
-    // stub is needed on PATH. Codex sessions carry the server now
-    // (tests/session-codex-playwright-pin.test.ts).
+    // stub is needed on PATH. Droid carries the server only in a private
+    // brand home (src/droid-mcp.ts).
     const { stderr, exitCode } = await runCli(
       [
         "session", "-a", "droid", "--sandbox", "--auto", "high",
@@ -435,7 +418,7 @@ describe("CLI - session refusals", () => {
       { PATH: minimalPath() }
     );
     expect(exitCode).toBe(64);
-    expect(stderr).toContain(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
+    expect(stderr).toContain("droid --enable-playwright-mcp requires --hermetic");
   });
 
   test("a codex workdir with .codex/config.toml is refused before spawn", async () => {

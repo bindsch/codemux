@@ -126,17 +126,19 @@ describe("CLI - result envelope failures", () => {
     }
   });
 
-  test("a harness that cannot report usage still refuses the flag", async () => {
-    // aider has no result envelope (droid gained one in the 2.0.0
-    // parity pass).
+  test("an Aider run whose history holds no reply fails instead of returning an envelope", async () => {
+    // Every adapter carries --result-json now. Aider's envelope is built by
+    // codemux from the run's chat history; a fake that writes none must fail.
     const fake = createFakeBinaryEnv({ aider: "exit 0" });
     try {
-      const { stderr, exitCode } = await runCli(
+      const { stdout, stderr, exitCode } = await runCli(
         ["run", "-a", "aider", "--no-sandbox", "--auto", "high", "--result-json", "-p", "test"],
         fake.env
       );
       expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("--result-json is unsupported");
+      // The envelope it prints is the failure one: an empty reply, never a made-up answer.
+      expect(stdout).toContain('"reply":""');
+      expect(stderr).not.toContain("--result-json is unsupported");
     } finally {
       fake.cleanup();
     }
@@ -187,11 +189,12 @@ describe("CLI - result envelope failures", () => {
       );
       expect(exitCode).toBe(1);
       const envelope = JSON.parse(stdout);
-      // The partial message never poses as the result, and no session is
-      // promised (the run launched with --ephemeral). An exit-0 process
+      // The partial message never poses as the result. The session id is
+      // the thread the stream named (the run launched with --ephemeral, so
+      // it names the run and cannot be continued). An exit-0 process
       // with no answer also carries the empty-answer marks (src/result-empty.ts).
       expect(envelope.result).toBe("");
-      expect(envelope.codemux).toMatchObject({ session_id: null, empty_answer: true, finish: "empty-answer" });
+      expect(envelope.codemux).toMatchObject({ session_id: "0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e", empty_answer: true, finish: "empty-answer" });
       expect(stderr).toContain("Usage limit reached");
     } finally {
       fake.cleanup();
@@ -244,7 +247,7 @@ describe("CLI - result envelope failures", () => {
       // The harness's record stays; the verdict rides on stderr and the
       // codemux block promises no session.
       expect(envelope.is_error).toBe(true);
-      expect(envelope.codemux.session_id).toBeNull();
+      expect(envelope.codemux.session_id).toBe("8f14e45f-ea75-4c8f-9d0b-4bba9c9b1b1b");
       expect(stderr).toContain("error result");
     } finally {
       fake.cleanup();
@@ -273,7 +276,7 @@ describe("CLI - result envelope failures", () => {
       expect(exitCode).toBe(1);
       const envelope = JSON.parse(stdout);
       expect(envelope.result).toBe("");
-      expect(envelope.codemux).toMatchObject({ session_id: null, empty_answer: true });
+      expect(envelope.codemux).toMatchObject({ session_id: "0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e", empty_answer: true });
       expect(stderr).toContain("turn.completed");
     } finally {
       fake.cleanup();

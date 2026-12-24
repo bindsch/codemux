@@ -22,8 +22,8 @@ import {
   tempWorkdir,
   removeDir,
 } from "./helpers/session-command.js";
+import { SESSION_AGENTS } from "../src/session/cli-agents.js";
 import { result, window } from "./helpers/quota-gate.js";
-import { PROJECT_SETTINGS_AGENTS } from "../src/claude-project-settings.js";
 
 // --version answers the contract's floor; any other invocation exits 7.
 const FAKE_CLAUDE = `if [ "$1" = "--version" ]; then printf '2.1.280\\n'; exit 0; fi
@@ -40,17 +40,11 @@ describe("the session command's option validation in process", () => {
     expect(outcome.stderr).toContain("Available agents:");
   });
 
-  test("--tools none is refused for sessions without a carrier", async () => {
-    // agy has no tool-selection carrier on its session wire.
+  test("agy --tools none needs the private settings of a hermetic session", async () => {
+    // The deny rules ride --settings, which extends the private home's file.
     const outcome = await runSessionCommand(["-a", "agy", "--tools", "none"]);
     expect(outcome.exitCode).toBe(64);
-    expect(outcome.stderr).toContain("--tools none is refused for sessions");
-  });
-
-  test("--tools default names no selection a session carries", async () => {
-    const outcome = await runSessionCommand(["-a", "agy", "--tools", "default"]);
-    expect(outcome.exitCode).toBe(64);
-    expect(outcome.stderr).toContain("--tools is not implemented for 'agy' sessions");
+    expect(outcome.stderr).toContain("agy --tools none requires --hermetic for sessions");
   });
 
   test("--enable-playwright-mcp without --sandbox is refused", async () => {
@@ -65,21 +59,18 @@ describe("the session command's option validation in process", () => {
     expect(outcome.stderr).toContain("--enable-playwright-mcp requires --auto low for sessions");
   });
 
-  test("--hermetic with an agent that has no verified session mode is refused with the session's reason", async () => {
-    // The session table's own gate (cli-agents.ts), ahead of the
-    // run-like validation: cursor has no state relocation a
-    // session-lifetime private home could build on, so the session
-    // refuses the flag itself, exit 64. Every other session agent —
-    // aider included since its session-lifetime home landed — accepts
-    // the flag.
-    const outcome = await runSessionCommand(["-a", "cursor", "--hermetic"]);
-    expect(outcome.exitCode).toBe(64);
-    expect(outcome.stderr).toContain("cursor has no verified hermetic mode for sessions");
+  test("every session agent accepts --hermetic and --turn-timeout on its table row", () => {
+    // Cursor was the last to refuse both (src/session/cli-agents.ts): its
+    // hermetic session keeps a private HOME, and an interrupt stops the
+    // turn's process.
+    for (const [agent, support] of Object.entries(SESSION_AGENTS)) expect(support!.hermetic, agent).toBe(true);
+    expect(SESSION_AGENTS.cursor!.interrupt).toBe(true);
   });
 
   test.each([
-    // An agent outside the run-path list keeps the list's refusal.
-    ["droid", `--experiment-project-settings applies to the ${PROJECT_SETTINGS_AGENTS.join(", ")} agents only in this release`],
+    // Aider carries the mode through codemux's entry point, which needs
+    // the installed console script.
+    ["aider", "aider --experiment-project-settings cannot start aider"],
     // Codex sessions carry the mode at low and high only: the default
     // medium level grants every shell command, so it is refused.
     ["codex", "--experiment-project-settings requires --auto low or high for codex sessions"],
@@ -122,12 +113,6 @@ describe("the session command's option validation in process", () => {
     const outcome = await runSessionCommand(["-a", "claude", "--sandbox-trust", "untrusted"]);
     expect(outcome.exitCode).toBe(64);
     expect(outcome.stderr).toContain("--sandbox-trust untrusted is refused for sessions");
-  });
-
-  test("--turn-timeout on an agent without an interrupt channel is refused", async () => {
-    const outcome = await runSessionCommand(["-a", "agy", "--turn-timeout", "30"]);
-    expect(outcome.exitCode).toBe(64);
-    expect(outcome.stderr).toContain("--turn-timeout requires an agent whose sessions support interrupt");
   });
 
   test("an out-of-range --timeout is refused with its bound", async () => {

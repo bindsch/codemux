@@ -1,6 +1,7 @@
 import type { CodemuxResultBlock, ResultUsageBlock, RunRequest, RunResult } from "../types.js";
 import { appendDiagnostic, boundResultEnvelope, emptyUsage } from "./common.js";
-import { AnswerCollector, answerBlockFields, completeAnswer, type AnswerTranscript } from "../answer-complete.js";
+import { AnswerCollector, answerBlockFields, completeAnswer, withTruncationNotice, type AnswerTranscript } from "../answer-complete.js";
+import { malformedFrameLine, malformedFrameText } from "../stream-frame-lines.js";
 
 /**
  * Parses the JSONL stream copilot prints for a run launched with
@@ -20,8 +21,11 @@ import { AnswerCollector, answerBlockFields, completeAnswer, type AnswerTranscri
  *   `user.message`, a blank line between two (lane AN1,
  *   src/answer-complete.ts); the last message alone is `final_message`.
  *   The event names no stop or finish reason (a recorded 1.0.85 session,
- *   ~/.copilot/session-state/<id>/events.jsonl, read 2026-11-10), so
- *   `truncated` stays false. The last message's data.model is preserved
+ *   ~/.copilot/session-state/<id>/events.jsonl, read 2026-11-10). The
+ *   call's `assistant.usage` event does (`data.finishReason`), and the
+ *   observed `--result-json` run receives it: a `length` reason on the
+ *   last message sets `truncated`. The plain JSONL writer suppresses that
+ *   event, so there `truncated` stays false. The last message's data.model is preserved
  *   as native metadata. The generated schema
  *   calls it produced-model data, but installed JS delegates normal event
  *   creation to runtime.node; its response-versus-request assignment is
@@ -49,9 +53,25 @@ export interface CopilotEnvelopeInfo {
   /** The final result line's exitCode, when the line arrived. */
   reportedExitCode: number | null;
   errorText: string | null;
+  /** What makes the stream no complete answer, else null: the turn has no
+   * result line, or a frame follows it. The result line ends a turn, and
+   * no recorded stream or fixture carries a frame after it, so a later
+   * frame is output the result line's verdict does not cover. Only a main
+   * `user.message` may follow: it starts the next turn. */
+  streamDefect: string | null;
+}
+
+/** The failure a parsed stream reports: the harness's own error, its exit
+ * code, then the stream's shape. */
+export function copilotStreamFailure(parsed: CopilotEnvelopeInfo): string | null {
+  return parsed.errorText !== null ? `session error (${parsed.errorText})`
+    : parsed.reportedExitCode !== null && parsed.reportedExitCode !== 0 ? `result exitCode ${parsed.reportedExitCode}`
+    : parsed.streamDefect;
 }
 
 export function parseCopilotResultEnvelope(stdout: string): CopilotEnvelopeInfo | null {
+  let resultSeen = false;
+  let trailing: string | null = null;
   let sawWire = false;
   let answer: string | null = null;
   let sessionId: string | null = null;
@@ -59,19 +79,29 @@ export function parseCopilotResultEnvelope(stdout: string): CopilotEnvelopeInfo 
   let errorText: string | null = null;
   let nativeModel: string | null = null;
   const collector = new AnswerCollector();
+  /** The finish reason of the model call in progress, from assistant.usage. */
+  let finishReason: unknown;
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
+    // Not a frame: malformedFrameLine below decides whether it fails the answer.
+    try { parsed = JSON.parse(trimmed); } catch { continue; }
     if (typeof parsed !== "object" || parsed === null) continue;
     const event = parsed as Record<string, unknown>;
     sawWire = true;
-    if (event.type === "assistant.message") {
+    const nextTurn = event.type === "user.message" && (event.agentId === undefined || event.agentId === "main");
+    if (resultSeen && !nextTurn) {
+      // Not read: nothing after the terminal result joins the answer.
+      trailing ??= typeof event.type === "string" ? event.type : "untyped";
+      continue;
+    }
+    if (event.type === "assistant.usage") {
+      // One per model call, before the call's assistant.message: its
+      // finishReason is the provider's (1.0.85, read live 2026-12-23).
+      const usage = typeof event.data === "object" && event.data !== null ? event.data as Record<string, unknown> : {};
+      if (event.agentId === undefined || event.agentId === "main") finishReason = usage.finishReason;
+    } else if (event.type === "assistant.message") {
       const data =
         typeof event.data === "object" && event.data !== null
           ? (event.data as Record<string, unknown>)
@@ -79,7 +109,8 @@ export function parseCopilotResultEnvelope(stdout: string): CopilotEnvelopeInfo 
       if (event.agentId !== undefined && event.agentId !== "main") continue;
       if (typeof data.content === "string") {
         answer = data.content;
-        collector.message(data.content);
+        collector.message(data.content, finishReason);
+        finishReason = undefined;
         nativeModel = typeof data.model === "string" && data.model.trim() !== ""
           ? data.model : null;
       }
@@ -88,8 +119,10 @@ export function parseCopilotResultEnvelope(stdout: string): CopilotEnvelopeInfo 
         collector.userTurn();
         answer = nativeModel = null;
         reportedExitCode = null;
+        resultSeen = false;
       }
     } else if (event.type === "result") {
+      resultSeen = true;
       if (typeof event.sessionId === "string") sessionId = event.sessionId;
       if (typeof event.exitCode === "number" && Number.isSafeInteger(event.exitCode)) {
         reportedExitCode = event.exitCode;
@@ -104,8 +137,17 @@ export function parseCopilotResultEnvelope(stdout: string): CopilotEnvelopeInfo 
   }
   if (!sawWire) return null;
   const transcript = collector.transcript();
+  // A line that is not a frame fails the answer by the shared rule
+  // (src/stream-frame-lines.ts): a lost frame can be an assistant message
+  // or the session error.
+  const malformedLine = malformedFrameLine(stdout);
   return { answer: answer === null ? null : completeAnswer(transcript, answer), finalMessage: answer, transcript,
-    usage: emptyUsage(), nativeModel, sessionId, reportedExitCode, errorText };
+    usage: emptyUsage(), nativeModel, sessionId, reportedExitCode, errorText,
+    streamDefect: trailing !== null ? `a ${trailing} frame after its result line`
+      : !resultSeen ? "no result line"
+      // The result line's exitCode is its verdict: one without an integer exitCode states none (review 24).
+      : reportedExitCode === null ? "a result line without an integer exitCode"
+      : malformedLine !== null ? `a malformed stream (${malformedFrameText(malformedLine)})` : null };
 }
 
 /**
@@ -139,15 +181,10 @@ export function copilotResult(
     };
   }
   if (metrics !== undefined && "usage" in metrics) parsed.usage = metrics.usage;
-  const failure =
-    parsed.errorText !== null
-      ? `session error (${parsed.errorText})`
-      : parsed.reportedExitCode !== null && parsed.reportedExitCode !== 0
-        ? `result exitCode ${parsed.reportedExitCode}`
-        : metrics !== undefined && "error" in metrics ? metrics.error
-        : parsed.answer === null || parsed.answer.trim() === ""
-          ? "no assistant message"
-          : null;
+  // A missing result line, or a frame after it, fails like an error does.
+  const failure = copilotStreamFailure(parsed) ??
+    (metrics !== undefined && "error" in metrics ? metrics.error
+      : parsed.answer === null || parsed.answer.trim() === "" ? "no assistant message" : null);
   // Only the RPC observer supplies provider-response provenance.
   const servedModel = metrics && "usage" in metrics ? metrics.servedModel ?? null : null;
   const block: CodemuxResultBlock = {
@@ -187,12 +224,12 @@ export function copilotResult(
   }
   return boundResultEnvelope(
     agent,
-    {
+    withTruncationNotice({
       ...result,
       stdout: envelope,
       usage: parsed.usage,
       servedModel,
-    },
+    }, agent, parsed.transcript),
     parsed.usage,
     servedModel
   );
@@ -205,8 +242,7 @@ export function copilotResult(
 export function copilotPlainResult(result: RunResult): RunResult {
   const parsed = parseCopilotResultEnvelope(result.stdout);
   if (parsed === null) return { ...result, reply: "" };
-  const failure = parsed.errorText !== null ? `session error (${parsed.errorText})`
-    : parsed.reportedExitCode !== null && parsed.reportedExitCode !== 0 ? `result exitCode ${parsed.reportedExitCode}` : null;
+  const failure = copilotStreamFailure(parsed); // includes a missing or nonterminal result line
   if (failure !== null) {
     return { ...result, stdout: "", exitCode: result.exitCode === 0 ? 1 : result.exitCode, success: false,
       stderr: appendDiagnostic(result.stderr, `codemux: copilot reported ${failure}, so this run fails even though the harness exited ${result.exitCode}`) };

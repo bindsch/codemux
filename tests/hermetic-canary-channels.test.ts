@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CANARY_MARKER_PATTERN, plantCanary } from "../src/hermetic-canary.js";
 import { HERMETIC_CHECK_CHANNELS } from "../src/hermetic-check-channels.js";
+import { assertHermeticCheckSupported } from "../src/check-hermetic-plan.js";
 
 function scratch(): string {
   const parent = join(import.meta.dir, "../scratch");
@@ -44,8 +45,10 @@ for (const [agent, channel] of Object.entries(HERMETIC_CHECK_CHANNELS)) {
           if (plant.home) expect(existsSync(join(plant.cwd, name))).toBe(false);
         }
         expect(readdirSync(plant.cwd).sort()).toEqual(
-          channel.location === "home" ? [".git", "operator"] : [".git", ...Object.keys(channel.files)].sort()
+          channel.location === "home" ? [".git"] : [".git", ...Object.keys(channel.files)].sort()
         );
+        // The scratch home is beside the cwd: a read-only sandbox cannot make a directory inside the cwd writable.
+        if (plant.home) expect(dirname(plant.home)).toBe(dirname(plant.cwd));
       } finally { plant.cleanup(); }
       expect(readdirSync(root)).toEqual([]);
     } finally { rmSync(root, { recursive: true, force: true }); }
@@ -55,7 +58,7 @@ for (const [agent, channel] of Object.entries(HERMETIC_CHECK_CHANNELS)) {
 test("a failed file plant removes its partially created directory", () => {
   const root = scratch();
   try {
-    expect(() => plantCanary({ ...HERMETIC_CHECK_CHANNELS.claude,
+    expect(() => plantCanary({ ...assertHermeticCheckSupported("claude"),
       files: { blocked: "file", "blocked/child": "{{MARKER}}" },
     }, root)).toThrow();
     expect(readdirSync(root)).toEqual([]);

@@ -1,0 +1,23 @@
+OpenHands CLI terminal UI may not work correctly in this environment: Rich detected a non-interactive or unsupported terminal; interactive UI may not render correctly
+To override Rich's detection, you can set TTY_INTERACTIVE=1 (and optionally TTY_COMPATIBLE=1).
+[37mInitializing agent[0m[33m...[0m
+[32m✓ Agent initialized with model: openai/gemma-[0m[1;36m4[0m[32m-31b[0m
+{"id": "4fd6d71c-fb5c-4aca-b02a-3f383bb41b1d", "timestamp": "2026-12-23T16:03:13.380416", "source": "user", "llm_message": {"role": "user", "content": [{"cache_prompt": false, "type": "text", "text": "Starting this session with file context.\n\nFile path: /home/user/.openhands/.codemux/task-1908779-8e47961debef.txt\n\nFile contents:\n--------------------\nReply with the single word OK\n--------------------\n"}], "tool_calls": null, "tool_call_id": null, "name": null, "reasoning_content": null, "thinking_blocks": [], "responses_reasoning_item": null}, "llm_response_id": null, "activated_skills": [], "extended_content": [], "sender": null, "critic_result": null, "kind": "MessageEvent"}
+Agent is working
+{"id": "6195804b-8db8-4d70-9508-047c443dec36", "timestamp": "2026-12-23T16:03:15.758229", "source": "agent", "llm_message": {"role": "assistant", "content": [{"cache_prompt": false, "type": "text", "text": "thought\nThe user has provided a file context containing the instruction \"Reply with the single word OK\".\nI should follow this instruction.OK"}], "tool_calls": null, "tool_call_id": null, "name": null, "reasoning_content": null, "thinking_blocks": [], "responses_reasoning_item": null}, "llm_response_id": "chatcmpl-974e756c1e7eacfb", "activated_skills": [], "extended_content": [], "sender": null, "critic_result": null, "kind": "MessageEvent"}
+Agent finished
+
+[92m───────────────────────────── [0mCONVERSATION SUMMARY[92m ─────────────────────────────[0m
+[1mNumber of agent messages:[0m [1;36m2[0m
+[1mLast message sent by the agent:[0m
+[36m╭─[0m[36m Agent [0m[36m─────────────────────────────────────────────────────────────────────[0m[36m─╮[0m
+[36m│[0m thought                                                                      [36m│[0m
+[36m│[0m The user has provided a file context containing the instruction "Reply with  [36m│[0m
+[36m│[0m the single word OK".                                                         [36m│[0m
+[36m│[0m I should follow this instruction.OK                                          [36m│[0m
+[36m╰──────────────────────────────────────────────────────────────────────────────╯[0m
+[92m────────────────────────────────────────────────────────────────────────────────[0m
+Goodbye! 👋
+Conversation ID: 55f9ca3824b046fe9a49f0c5a2973daa
+Hint: run openhands --resume 55f9ca38-24b0-46fe-9a49-f0c5a2973daa to resume this
+conversation.

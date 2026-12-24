@@ -50,12 +50,14 @@ import {
   openSync,
   readdirSync,
   readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
+import { ensureDirectoriesNoFollow } from "./nofollow-tree.js";
 import { pidProbeAlive } from "./process-table.js";
 import {
   recordTrustedParent,
@@ -118,9 +120,15 @@ function sweepStaleFiles(parent: string): void {
  */
 export function createAiderHistoryFile(home: string): AiderHistoryFile {
   const parent = join(home, ".aider", PARENT_DIR_NAME);
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
-  // A run with write access to the home could have replaced the parent with
-  // a symlink, pointing the sweep's rm elsewhere.
+  // A run with write access to the home could have replaced `.aider` or the
+  // parent with a symlink, pointing the new file and the sweep's rm
+  // elsewhere. Each component is created without following a link
+  // (src/nofollow-tree.ts): a recursive mkdir created the parent behind a
+  // linked `.aider`, and the lstat below then saw a real directory there
+  // (review 18). The home itself is the caller's own path.
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  try { ensureDirectoriesNoFollow(realpathSync(home), [".aider", PARENT_DIR_NAME]); }
+  catch (error) { throw new Error(`${parent} must be a directory owned by the current user, with no link on the way to it (${error instanceof Error ? error.message : String(error)})`); }
   const parentStat = lstatSync(parent);
   if (
     !parentStat.isDirectory() ||

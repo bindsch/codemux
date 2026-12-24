@@ -12,13 +12,13 @@ import {
   parseVersion,
   SCODE_MINIMUM_VERSION,
 } from "./cli-runtime.js";
-import { extractScodeVersion, SCODE_DARWIN_FLOOR_REASON, SCODE_VERSION_TIMEOUT_MS, scodeLaunchFloor } from "./cli-runtime/scode.js";
+import { extractScodeVersion, SCODE_DARWIN_FLOOR_REASON, scodeLaunchFloor } from "./cli-runtime/scode.js";
+import { runScodeVersionProbe, SCODE_VERSION_TIMEOUTS_MS, scodeVersionTimeoutText } from "./cli-runtime/scode-version-probe.js";
 import { compareVersions } from "./harness-compatibility.js";
 import { remedyFor } from "./doctor-remedies.js";
 import type { EnvironmentRow, HarnessRow, RowSeverity } from "./doctor-model.js";
 import { resolveTrustedExecutable } from "./executable-security.js";
 import { runCapturedCommand } from "./process-runner.js";
-import { runOutputProbe } from "./output-probe.js";
 import { withoutAmbientScodeEnv } from "./sandbox.js";
 import { isNamespaceCapabilityFailure } from "./scode-namespace.js";
 import { readUsagemuxVersion, USAGEMUX_MINIMUM_VERSION } from "./usage.js";
@@ -81,15 +81,13 @@ export const readScodeFacts = async (
     };
   }
   try {
-    const result = await runOutputProbe([trusted, "--version"], {
-      cwd: workdir,
-      env: process.env as unknown as Record<string, string>,
-      // The launch gate's own limit: doctor must not call broken a scode a launch accepts.
-      timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true, // a version probe prepares no HOME
-    }, (output) => extractScodeVersion(output) !== null);
-    const output = `${result.stdout}\n${result.stderr}`.trim();
+    // The launch gate's own probe, waits and retry: doctor must not call
+    // broken a scode a launch accepts. A version probe prepares no HOME.
+    const { result, output } = await runScodeVersionProbe(trusted, workdir, process.env as unknown as Record<string, string>,
+      (text) => extractScodeVersion(text) !== null);
     if (!result.success) {
-      return { present: true, path: trusted, version: null, label: "unreadable", issue: `scode --version exited ${result.exitCode}` };
+      const issue = result.timedOut === true ? scodeVersionTimeoutText(SCODE_VERSION_TIMEOUTS_MS) : `scode --version exited ${result.exitCode}`;
+      return { present: true, path: trusted, version: null, label: "unreadable", issue };
     }
     const version = parseVersion(output);
     const semver = extractScodeVersion(output);

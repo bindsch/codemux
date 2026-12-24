@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { CLINE_PROVIDER, clineProvider, populateClineConfig, type ClineRunContext } from "../cline-config.js";
+import { playwrightServerCommand } from "../playwright-code-filter.js";
 import type { RunContext } from "../run-context.js";
 import type { RunRequest } from "../types.js";
 import { UsageRefusalError } from "../validation.js";
@@ -36,7 +37,8 @@ export function prepareClineSessionSettings(input: {
       ...(callerSettings === null ? {} : { sourceGlobalPath: join(callerSettings, "global-settings.json"),
         sourceMcpPath: join(callerSettings, "cline_mcp_settings.json") }),
       ...(request.enablePlaywrightMcp ? { mcpServers: { playwright: {
-        transport: { type: "stdio", command: check!.path, args: [], cwd: request.cwd, env: {} },
+        // Below medium the command is codemux's tool filter (playwright-code-filter.ts).
+        transport: { type: "stdio", ...playwrightServerCommand(check!.path, [], request.autonomy), cwd: request.cwd, env: {} },
       } } } : {}),
     });
     clineConfig = { ...configured, finalize: () => {} };

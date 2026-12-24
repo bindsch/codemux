@@ -12,3 +12,6 @@ export function turnCleanup() {
     },
   };
 }
+
+/** The reason on a turn the caller or --turn-timeout stopped. */
+export const INTERRUPTED_REASON = "the turn was interrupted: its process was stopped and the session stays open";

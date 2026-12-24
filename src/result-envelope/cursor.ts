@@ -6,7 +6,10 @@ import {
   emptyUsage,
   reportedTokenCount,
   safeTokenSum,
+  verdictFieldsDefect,
 } from "./common.js";
+import { markOverflowed, overflowedFields, TOKEN_FIELDS } from "../usage-overflow.js";
+import { malformedFrameLine, malformedFrameText } from "../stream-frame-lines.js";
 
 /**
  * Parses the stream-json wire every cursor run launches with
@@ -46,8 +49,21 @@ import {
  *   prompt echo, `{type:"user",message:{role:"user",...}}`) restarts the
  *   transcript. The wire names no stop reason, so `truncated` stays
  *   false.
- * - No event carries a model name (the model_call usage event and the
- *   result line both omit it), so served_model stays null.
+ * - Usage covers the same turn as the answer: a `user` event restarts
+ *   the model_call sum with the transcript, so a capture that holds an
+ *   earlier turn reports the last turn's answer with the last turn's
+ *   usage.
+ * - A line that is not a JSON frame fails the answer by the shared rule
+ *   (src/stream-frame-lines.ts): a lost frame can be an assistant
+ *   segment or a model_call usage event.
+ * - No event carries a model id (the model_call usage event and the
+ *   result line both omit it; the init frame carries a display name), so
+ *   this parser reports none. The adapter reads the served model from the
+ *   run's chat record afterwards (src/cursor-chat-record.ts).
+ * - Live on 2026-12-13 (2026.12.10) no run printed a model_call event,
+ *   and the result line's usage was the whole turn's: a run of four model
+ *   requests reported 99919 tokens, the sum of the four counts its chat
+ *   record holds (24891, 24958, 25025, 25045).
  */
 /** The field cursor's --result-json envelope spells its answer text with;
  * the harness's own result object names it `result`. */
@@ -65,6 +81,14 @@ export interface CursorEnvelopeInfo {
   /** The result line's subtype, when a line arrived. */
   subtype: string | null;
   isError: boolean;
+  /** What is wrong with the result's verdict fields, else null (common.ts). */
+  verdictDefect: string | null;
+  /** The type of the first frame after the result line that is not a
+   * `user` frame (which starts the next turn), else null. Such a frame
+   * fails the answer: the result line must be the turn's last frame. */
+  trailingFrame: string | null;
+  /** The 1-based number of the first line that is not a frame, else null. */
+  malformedLine: number | null;
 }
 
 /** One model_call usage event's wire object: the mapper `$`'s output —
@@ -85,6 +109,9 @@ export function normalizeCursorUsage(wire: Record<string, unknown>): ResultUsage
   usage.input_tokens = input;
   usage.output_tokens = output;
   usage.cached_input_tokens = read === null || write === null ? null : safeTokenSum(read, write);
+  // An overflowed cache sum is not an unreported field: marked, so a
+  // session fold never revives it with a later turn's count.
+  if (read !== null && write !== null && usage.cached_input_tokens === null) markOverflowed(usage, ["cached_input_tokens"]);
   if (input !== null && output !== null && usage.cached_input_tokens !== null) {
     usage.total_tokens = safeTokenSum(input, output, usage.cached_input_tokens);
   }
@@ -99,33 +126,42 @@ function sumUsages(events: ResultUsageBlock[]): ResultUsageBlock {
     const counts = events.map(pick);
     return counts.every((count): count is number => count !== null) ? safeTokenSum(...counts) : null;
   };
-  usage.input_tokens = field((block) => block.input_tokens);
-  usage.output_tokens = field((block) => block.output_tokens);
-  usage.cached_input_tokens = field((block) => block.cached_input_tokens);
+  for (const name of TOKEN_FIELDS) {
+    usage[name] = field((block) => block[name]);
+    // Lost to overflow, in one event or in this sum: marked, never read as unreported.
+    const lost = events.some((block) => overflowedFields(block).includes(name)) ||
+      (usage[name] === null && events.length > 0 && events.every((block) => block[name] !== null));
+    if (lost) { usage[name] = null; markOverflowed(usage, [name]); }
+  }
   usage.total_tokens = field((block) => block.total_tokens);
   return usage;
 }
 
 export function parseCursorResultEnvelope(stdout: string): CursorEnvelopeInfo | null {
   let last: Record<string, unknown> | null = null;
+  let trailingFrame: string | null = null;
   let sessionId: string | null = null;
-  const usageEvents: ResultUsageBlock[] = [];
+  let usageEvents: ResultUsageBlock[] = [];
   const collector = new AnswerCollector();
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
+    // Not a frame: malformedFrameLine below decides whether it fails the answer.
+    try { parsed = JSON.parse(trimmed); } catch { continue; }
     if (typeof parsed !== "object" || parsed === null) continue;
     const event = parsed as Record<string, unknown>;
     if (sessionId === null && typeof event.session_id === "string") {
       sessionId = event.session_id;
     }
-    if (event.type === "user") { collector.userTurn(); last = null; }
+    if (last !== null && event.type !== "user") {
+      // The result line ends a turn (the writer prints it last, and no
+      // fixture carries a frame after it). A later frame is not read: its
+      // text and usage are outside the result line's verdict.
+      trailingFrame ??= typeof event.type === "string" ? event.type : "untyped";
+      continue;
+    }
+    if (event.type === "user") { collector.userTurn(); last = null; usageEvents = []; }
     // A tool call ends the open message; the text after it (none, when the
     // run ended on the call) is the next message.
     else if (event.type === "tool_call") { collector.close(); collector.text(""); }
@@ -164,7 +200,19 @@ export function parseCursorResultEnvelope(stdout: string): CursorEnvelopeInfo | 
     sessionId,
     subtype: typeof last.subtype === "string" ? last.subtype : null,
     isError: last.is_error === true,
+    verdictDefect: verdictFieldsDefect(last),
+    trailingFrame,
+    malformedLine: malformedFrameLine(stdout),
   };
+}
+
+/** The failure a parsed result line or the frames after it report, else null. */
+export function cursorStreamFailure(parsed: CursorEnvelopeInfo): string | null {
+  return parsed.isError ? "an error result (is_error)"
+    : parsed.verdictDefect !== null ? parsed.verdictDefect
+    : parsed.subtype !== null && parsed.subtype !== "success" ? `a ${parsed.subtype} result`
+    : parsed.trailingFrame !== null ? `a ${parsed.trailingFrame} frame after its result line`
+    : parsed.malformedLine !== null ? `a malformed stream (${malformedFrameText(parsed.malformedLine)})` : null;
 }
 
 /**
@@ -193,14 +241,8 @@ export function cursorResult(result: RunResult, request: RunRequest): RunResult 
       success: false,
     };
   }
-  const failure =
-    parsed.isError
-      ? `an error result (is_error)`
-      : parsed.subtype !== null && parsed.subtype !== "success"
-        ? `a ${parsed.subtype} result`
-        : parsed.answer === null || parsed.answer.trim() === ""
-          ? "no result text"
-          : null;
+  const failure = cursorStreamFailure(parsed) ??
+    (parsed.answer === null || parsed.answer.trim() === "" ? "no result text" : null);
   const block: CodemuxResultBlock = {
     agent,
     labels: request.labels ?? null,

@@ -11,6 +11,7 @@
  */
 
 import type { TurnAgentProfile } from "./turn-driver-core.js";
+import { QWEN_COPY_MOVE } from "./qwen-rebind.js";
 import {
   buildQwenSessionCommand,
   parseQwenSessionTurn,
@@ -19,6 +20,7 @@ import {
 
 export const QWEN_DRIVER_PROFILE: TurnAgentProfile = {
   agent: "qwen",
+  copyMove: QWEN_COPY_MOVE,
   capabilities: qwenSessionCapabilities(),
   identity: "minted",
   promptCarrier: "stdin",
@@ -31,10 +33,12 @@ export const QWEN_DRIVER_PROFILE: TurnAgentProfile = {
       firstTurn: input.firstTurn,
       autonomy: input.autonomy,
       model: input.model,
-      tools: input.tools,
+      tools: input.denyPolicy === true ? "none" : input.tools,
+      denyPolicy: input.denyPolicy === true,
       playwrightMcp: input.playwrightMcp,
       playwrightMcpPath: input.qwenPlaywrightPath,
       callerOwnedHome: input.callerHome !== undefined,
+      projectSettings: input.projectSettings === true,
     });
   },
   parseTurnOutput: (stdout, knownSessionId) => {

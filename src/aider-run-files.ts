@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAiderHermeticHome, type AiderHermeticHome } from "./aider-hermetic.js";
-import type { RunContext } from "./run-context.js";
+import type { AiderToolsContext } from "./aider-tools.js";
 
 export interface AiderRunFiles extends AiderHermeticHome {
   promptPath: string;
@@ -9,8 +9,10 @@ export interface AiderRunFiles extends AiderHermeticHome {
   modelSettingsPath?: string;
 }
 
-export interface AiderRunContext extends RunContext {
+export interface AiderRunContext extends AiderToolsContext {
   aiderRunFiles?: AiderRunFiles;
+  /** A print-only launch: nothing starts, so the command is a preview. */
+  aiderPrintOnly?: boolean;
 }
 
 /** Aider 0.86.2 args.py accepts --message-file, --analytics-log, and
@@ -23,7 +25,8 @@ export function createAiderRunFiles(
   prompt: string,
   model?: string,
   maxOutputTokens?: number,
-  printOnly = false
+  printOnly = false,
+  apiBase?: string
 ): AiderRunFiles {
   const privateHome = createAiderHermeticHome(sourceAiderDir, printOnly);
   try {
@@ -34,12 +37,13 @@ export function createAiderRunFiles(
       writeFileSync(analyticsPath, "", { mode: 0o600, flag: "wx" });
     }
     let modelSettingsPath: string | undefined;
-    if (maxOutputTokens !== undefined) {
-      if (!model) throw new Error("aider output cap requires a resolved model");
+    if (maxOutputTokens !== undefined && !model) throw new Error("aider output cap requires a resolved model");
+    // `api_base` points every model of the run at the default-route meter (src/own-route.ts).
+    if (maxOutputTokens !== undefined || apiBase !== undefined) {
       modelSettingsPath = join(privateHome.home, "model-settings.yml");
       if (!printOnly) writeFileSync(modelSettingsPath, JSON.stringify([{
         name: "aider/extra_params",
-        extra_params: { max_tokens: maxOutputTokens },
+        extra_params: { ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }), ...(apiBase === undefined ? {} : { api_base: apiBase }) },
       }]), { mode: 0o600, flag: "wx" });
     }
     return { ...privateHome, promptPath, analyticsPath, modelSettingsPath };

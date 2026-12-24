@@ -29,14 +29,14 @@ describe("gemini session wiring", () => {
     expect(GEMINI_SESSION_ID_PATTERN.test(ID.toUpperCase())).toBe(false);
   });
 
-  test("capabilities: deltas join live input, interrupt, and resume; nothing else", () => {
+  test("capabilities: deltas and permissions join live input, interrupt, and resume; nothing else", () => {
     expect(geminiSessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
       // session.interrupt is supported for gemini (src/parity/declarations-session.ts).
       interrupt: true,
-      permissions: false,
+      permissions: true, // ACP session/request_permission goes to the caller (tests/gemini-acp-driver.test.ts)
       deltas: true,
       file_changes: false,
       usage_stream: false,

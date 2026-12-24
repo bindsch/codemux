@@ -22,7 +22,7 @@ afterEach(async () => {
   }
 });
 function setup(resultJson = true, model = "gpt-5.5", clientVersion = "0.165.0") {
-  const parent = resolve("scratch/session-14c66a93/exp/synthetic");
+  const parent = resolve("scratch/session-14c66a93/exp/codex-fixture"); // not the fixture key's text: a known secret is removed from the envelope
   mkdirSync(parent, { recursive: true });
   const cwd = mkdtempSync(join(parent, "codex-"));
   const home = join(cwd, "operator");

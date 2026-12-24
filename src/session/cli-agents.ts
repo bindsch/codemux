@@ -77,6 +77,8 @@ export interface SessionAgentSupport {
   approvalsNote: string | null;
   /** Native deny rules require an isolated config when there is no ask channel. */
   denyRules?: "hermetic" | "native";
+  /** How an agent with an ask channel also carries native deny rules. */
+  denyNote?: string;
   /** Whether a verified hermetic SESSION mode exists: a session-lifetime
    * private home that carries the harness's own state across turns and
    * `--resume` (docs/sessions.md, "Hermetic sessions"). The run path's
@@ -93,19 +95,21 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
   cline: {
     floor: CLINE_SESSION_FLOOR, interrupt: true, resumePattern: scopedResumePattern("cline", CLINE_SESSION_ID_PATTERN),
     resumeLabel: "Cline timestamp_nanoid_cli identity", tools: true, hermetic: true,
-    approvals: "none", denyRules: "native",
-    approvalsNote: "no permission channel: ACP permission requests are rejected (Cline 3.0.74); default medium/high enables native automatic approval, while --permission-policy deny disables it",
+    approvals: "ask", denyRules: "native", approvalsNote: null,
+    denyNote: "ACP permission requests go to the caller where --auto-approve is off (--auto low and read-only); medium and high enable native automatic approval, and --permission-policy deny disables it and answers every request",
   },
   openhands: {
     // OpenHands 1.16.0 entrypoint.py: "Conversation ID:" and --resume.
     // Caller-owned roots use the in-tree headless conversation driver.
-    floor: openhandsSessionFloor(), interrupt: false,
+    floor: openhandsSessionFloor(), interrupt: true,
     resumePattern: OPENHANDS_CONVERSATION_ID_PATTERN,
-    resumeLabel: "OpenHands conversation UUID", tools: false,
-    // Headless confirms nothing; deny plants a PreToolUse hook in the
+    resumeLabel: "OpenHands conversation UUID", tools: true,
+    // Headless confirms nothing, so a turn at --auto low runs over ACP
+    // (src/session/openhands-acp.ts); deny plants a PreToolUse hook in the
     // hermetic home (src/session/openhands-home.ts).
-    approvals: "none", denyRules: "hermetic",
-    approvalsNote: "no permission channel: headless mode uses NeverConfirm (OpenHands 1.16.0 textual_app.py); the native deny rule is a PreToolUse hook in the hermetic session home",
+    approvals: "ask", denyRules: "hermetic", approvalsNote: null,
+    denyNote: "at --auto low a turn runs over `openhands acp`, whose always-ask mode sends a permission request before the agent's actions (1.16.0); " +
+      "headless mode uses NeverConfirm, so the native deny rule is a PreToolUse hook in the hermetic session home",
     // A session-lifetime private HOME under ~/.openhands/.codemux-hermetic.
     hermetic: true,
   },
@@ -153,25 +157,27 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
       "stream-json carries no request (agy 1.5.3)",
     denyRules: "hermetic",
     floor: AGY_SESSION_FLOOR,
-    // No verified interrupt channel exists on agy (§3.4): --turn-timeout
-    // is refused rather than pretending a turn can be ended mid-flight.
-    interrupt: false,
+    // The stream input loop has no cancel frame: an interrupt stops the
+    // process and the conversation continues in a new one (agy-interrupt.ts).
+    interrupt: true,
     // No live conversation id was ever recorded (the fixture's frame
     // carries an empty one), so the pattern accepts the registry's own
     // id class — see agy-session.ts.
     resumePattern: AGY_CONVERSATION_ID_PATTERN,
     resumeLabel: "agy conversation id",
-    // No tool-removal flag exists on agy, and none is needed: there is
-    // no session-carried tool selection to restore.
-    tools: false,
+    // `--tools none` denies every action family through --settings on
+    // the session's process, fresh or resumed (agy-session.ts); it needs
+    // the hermetic session's private settings (cli-request.ts).
+    tools: true,
     hermetic: true,
   },
   opencode: {
     // opencode 1.19.5, bin/opencode run handler: permission.asked replies "once" with
     // --auto, otherwise "reject" and "auto-rejecting"; neither reaches JSON output.
-    approvals: "none",
-    approvalsNote: "no permission channel: opencode run answers permission.asked itself, " +
-      "once under --auto and reject otherwise; the JSON stream carries no request (1.19.5)",
+    // A turn at --auto low runs over ACP instead (src/session/opencode-ask-driver.ts).
+    approvals: "ask", approvalsNote: null,
+    denyNote: "at --auto low a turn runs over `opencode acp`, which sends each permission.asked question to the caller (1.19.5); " +
+      "opencode run answers them itself, once under --auto and reject otherwise, so the deny policy is a native rule in the hermetic per-turn config",
     denyRules: "hermetic",
     floor: OPENCODE_SESSION_FLOOR,
     // Interruption stops the current child. The next turn resumes its
@@ -185,10 +191,8 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
   aider: {
     // aider 0.86.2, aider/io.py:807-870 confirm_ask: "(Y)es/(N)o";
     // self.yes True selects "y", False selects "n". No machine request frame.
-    approvals: "none",
-    approvalsNote: "no permission channel: confirmations are stdin yes/no prompts; " +
-      "codemux answers no at read-only and low and passes --yes-always at medium and high " +
-      "(aider 0.86.2)",
+    // At --auto low the driver reads each question from stdout and forwards it to the caller (aider-ask.ts).
+    approvals: "ask", approvalsNote: null,
     floor: AIDER_SESSION_FLOOR,
     // Interruption stops the child and rolls back only its current history delta.
     interrupt: true,
@@ -207,9 +211,10 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
   kimi: {
     // kimi 2.5.2, bin/kimi runV2Print: nonInteractive: true, setMode("auto");
     // user-configured-deny precedes auto-mode-approve in AgentPermissionPolicyService.
-    approvals: "none",
-    approvalsNote: "no permission channel: headless kimi (--prompt) forces permission mode auto " +
-      "and approves every tool except configured deny rules; nothing asks (2.5.2)",
+    // A turn at --auto low runs over ACP instead (src/session/kimi-ask-driver.ts).
+    approvals: "ask", approvalsNote: null,
+    denyNote: "at --auto low a turn runs over `kimi acp`, whose default mode asks before a call that needs approval (2.10.0); " +
+      "headless kimi (--prompt) forces permission mode auto and approves every tool except configured deny rules, so the deny policy is a native rule in the hermetic session home",
     denyRules: "hermetic",
     floor: KIMI_SESSION_FLOOR,
     // The supervisor stops one turn child and resumes the native session.
@@ -226,29 +231,34 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
       "\"Switch mode requires approval\", 1706.index.js offset 766086); the autonomy " +
       "boundary is set at spawn via --mode/--auto-review/--force (2026.11.05)",
     floor: CURSOR_SESSION_FLOOR,
-    // One --print process per turn, prompt on stdin: no verified channel
-    // reaches into it (§3.4).
-    interrupt: false,
+    // One --print process per turn, prompt on stdin: an interrupt stops
+    // that process and its tool commands, and the next turn resumes the chat.
+    interrupt: true,
     resumePattern: CURSOR_SESSION_ID_PATTERN,
     resumeLabel: "UUIDv4",
+    // --permission-policy deny removes the tools on every turn, with the
+    // --allowed-tools carrier of --tools none (src/session/cursor-driver.ts).
+    denyRules: "native",
     // The run path's --allowed-tools allowlist reapplies on every turn
     // (src/session/cursor-session.ts), so a resumed session keeps the
     // tool set the first turn promised.
     tools: true,
-    // The run path has no verified hermetic mode for cursor (no state
-    // relocation exists to build a session-lifetime home on), so the
-    // session refuses --hermetic on this field and runs plain.
-    hermetic: false,
+    // The run path's private HOME (src/cursor-hermetic.ts), held for the
+    // session's lifetime.
+    hermetic: true,
   },
   droid: {
-    approvals: "none",
-    approvalsNote: "no permission channel: autonomy is fixed at spawn via --auto and the " +
-      "one json result object carries no request (droid 0.221.0)",
+    // At --auto low a turn runs on the JSON-RPC wire, where Droid sends droid.request_permission (src/session/droid-ask-driver.ts).
+    approvals: "ask", approvalsNote: null,
     floor: DROID_SESSION_FLOOR,
-    // One exec process per turn, prompt on stdin (§3.4).
-    interrupt: false,
+    // One exec process per turn, prompt on stdin (§3.4): an interrupt
+    // stops the process and the next turn resumes the session.
+    interrupt: true,
     resumePattern: DROID_SESSION_ID_PATTERN,
     resumeLabel: "droid session id",
+    // --permission-policy deny removes the tools on every turn, with the
+    // --only-tools carrier of --tools none (src/session/droid-driver.ts).
+    denyRules: "native",
     // The run path's --only-tools carrier reapplies on every turn
     // (src/session/droid-session.ts), so a resumed session keeps the
     // tool set the first turn promised.
@@ -258,10 +268,11 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
     hermetic: true,
   },
   pi: {
-    approvals: "none",
-    approvalsNote: "no permission channel: headless runs pass --no-approve and the json " +
-      "wire's event vocabulary (message_start/update/end, agent_start/end/settled) has " +
-      "no permission request frame (0.85.1)",
+    approvals: "ask", approvalsNote: null,
+    // An extension that blocks every tool call, plain or hermetic (pi-deny.ts).
+    denyRules: "native",
+    denyNote: "at --auto low a codemux extension asks the caller before a tool call the level does not allow (pi-ask.ts); " +
+      "--permission-policy deny loads an extension that blocks every tool call",
     floor: PI_SESSION_FLOOR,
     // The native RPC abort command preserves the session after interruption.
     interrupt: true,
@@ -273,18 +284,20 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
     hermetic: true,
   },
   qwen: {
-    approvals: "none",
-    approvalsNote: "no permission channel: the headless json wire prints the message array " +
-      "once at exit and only reports permission_denials (buildResultMessage, " +
-      "chunk-6XRR4RYH.js byte 29697); the can_use_tool control_request frame lives on the " +
-      "interactive stream-json wire, and --approval-mode bounds the turn at spawn (0.24.0)",
+    approvals: "ask", approvalsNote: null,
+    // A deny session excludes every built-in tool on each turn (--exclude-tools)
+    // and every MCP server (--allowed-mcp-server-names, no --mcp-config).
+    denyRules: "native",
+    denyNote: "at --auto low a turn runs on the stream-json input wire, where qwen sends a can_use_tool control request " +
+      "for each call its approval mode leaves open (0.24.0); --permission-policy deny removes the tools instead",
     floor: QWEN_SESSION_FLOOR,
-    // One-shot process per turn; the prompt is the whole stdin stream
-    // (§3.4).
-    interrupt: false,
+    // One-shot process per turn: an interrupt stops that process and the
+    // next turn resumes the native session (turn-driver.ts stopTurnChild).
+    interrupt: true,
     resumePattern: QWEN_SESSION_ID_PATTERN,
     resumeLabel: "UUID",
-    tools: false,
+    // The run path's --exclude-tools carrier reapplies on every turn.
+    tools: true,
     // Safe mode is always on and is the whole hermetic claim
     // (adapters/qwen.ts): no session-keyed state exists to relocate, so
     // the session runs hermetic with no private home — the opencode
@@ -292,8 +305,8 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
     hermetic: true,
   },
   gemini: {
-    approvals: "none",
-    approvalsNote: "no permission channel: ACP confirmations are denied (Gemini 0.60.0); native policy prevents automatic approvals in hermetic deny sessions",
+    approvals: "ask", approvalsNote: null,
+    denyNote: "ACP confirmations go to the caller where the approval mode asks (--auto low); a native policy file prevents automatic approvals in hermetic deny sessions",
     denyRules: "hermetic",
     floor: GEMINI_SESSION_FLOOR,
     // Gemini 0.60.0 ACP session/cancel interrupts the active native prompt.
@@ -306,8 +319,8 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
     hermetic: true,
   },
   copilot: {
-    approvals: "none",
-    approvalsNote: "no permission channel: native permission requests are denied by policy (Copilot 1.0.85); caller approval responses are not exposed",
+    approvals: "ask", approvalsNote: null,
+    denyNote: "native permission requests go to the caller where the session's own grants leave them open (--auto low: everything but reads); --permission-policy deny answers every request",
     denyRules: "native",
     floor: COPILOT_SESSION_FLOOR,
     interrupt: true,
@@ -319,13 +332,16 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
     hermetic: true,
   },
   goose: {
-    approvals: "none",
-    approvalsNote: "no permission channel: GOOSE_MODE bounds the whole turn at spawn and " +
-      "the run JSON output carries no request frame (1.50.1)",
+    // A turn at --auto low runs over ACP (src/session/goose-acp.ts).
+    approvals: "ask", approvalsNote: null,
+    // Chat mode, where Goose executes no tool, on every turn of a deny session.
+    denyRules: "native",
+    denyNote: "at --auto low a turn runs over `goose acp`, where the approve mode asks the caller before every tool call (1.50.1); " +
+      "--permission-policy deny runs every turn in chat mode instead, where Goose executes no tool",
     floor: GOOSE_SESSION_FLOOR,
-    // One `goose run` process per turn, prompt on argv: no verified
-    // channel reaches into it (§3.4).
-    interrupt: false,
+    // One `goose run` process per turn: an interrupt stops that process
+    // and the next turn resumes the native session.
+    interrupt: true,
     // Goose mints its date_time id; the driver adopts it from the first
     // turn's output object (the opencode model).
     resumePattern: scopedResumePattern("goose", GOOSE_SESSION_ID_PATTERN),

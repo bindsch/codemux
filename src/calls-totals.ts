@@ -326,6 +326,9 @@ class GroupTotals {
         ? `${label}=$${sum.toFixed(4)}`
         : `${label}=${sum.toLocaleString("en-US")}`;
     });
+    // No billed cost, while records did report one into an estimate bucket: "all N" would be false (review 29).
+    const costOnlyEstimated = sums.cost_usd === null && !costOverflowed &&
+      (costEstimated !== null || costEstimatedOverflowed || this.costPriced !== null || this.costPricedOverflowed);
     const unknownNotes = USAGE_FIELDS.filter(({ field }) => unknowns[field] > 0).map(({ label, field }) => {
       if (sums[field] !== null) return `${label}: ${unknowns[field]}`;
       // A null sum means every record left the field unreported only when
@@ -336,7 +339,7 @@ class GroupTotals {
       const overflowedSum = field === "cost_usd" ? costOverflowed : overflowed.has(field as TokenField);
       return overflowedSum
         ? `${label}: ${unknowns[field]} unreported and the total overflowed the ${field === "cost_usd" ? "finite" : "safe-integer"} range`
-        : `${label}: all ${unknowns[field]}`;
+        : field === "cost_usd" && costOnlyEstimated ? `${label}: ${unknowns[field]}` : `${label}: all ${unknowns[field]}`;
     });
     const notes: string[] = [];
     if (foldedSummaries > 0) {
@@ -364,6 +367,7 @@ class GroupTotals {
     if (unknownNotes.length > 0) {
       notes.push(`unreported — ${unknownNotes.join(", ")} of ${counted}`);
     }
+    if (costOnlyEstimated) notes.push("no billed cost: every cost reported is an estimate, shown below");
     let line = `${heading} over ${counted} record(s): ${parts.join(" ")}`;
     if (notes.length > 0) {
       line += ` (${notes.join("; ")})`;

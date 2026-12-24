@@ -31,9 +31,15 @@ export interface AiderDriverOptions {
   weakModel?: string;
   /** Provider output limit, applied through owned native model settings. */
   maxOutputTokens?: number;
+  /** The loopback URL of the session's default-route meter, when it has one (src/session/session-meter.ts). */
+  ownRouteLocal?: () => string | undefined;
   effort?: ReasoningEffort;
   /** Native confirmations always answer no when explicitly denied. */
   permissionPolicy?: "default" | "deny";
+  /** `--permission-timeout`, for the questions a session at --auto low forwards to the caller (aider-ask.ts). */
+  permissionTimeoutMs?: number;
+  /** How long a question must stay the end of the output before it is answered; tests shorten it. */
+  askSettleMs?: number;
   tools?: ToolSelection;
   /** The per-session chat history file (aiderSessionHistoryPath). */
   historyPath: string;
@@ -75,6 +81,8 @@ export interface AiderDriverOptions {
   /** Spawns one process per turn; a throw is reported as a codemux
    * failure, never an unhandled rejection. */
   spawnTurn: (argv: string[], abandoned?: () => boolean) => Promise<SessionProcess>;
+  /** How each turn starts aider (aiderRunStart); plain `aider` when absent. */
+  runStart?: () => { entry: string[]; flags: string[] };
   /** The bound the end path gives an in-flight spawn before giving up
    * on it (review round 110): the CLI's --shutdown-grace. Default
    * DEFAULT_SHUTDOWN_GRACE_MS. */

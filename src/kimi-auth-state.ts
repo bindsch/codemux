@@ -5,11 +5,13 @@ import { commandProgramIndex } from "./executable-security.js";
 import { tryExclusiveFlock } from "./flock.js";
 import { writeOwnedSync } from "./fs-durable.js";
 import { readBoundedKimiFile } from "./kimi-wire-log.js";
+import { assertOwnDirectory } from "./own-directory.js";
 
 const MAX_STATE_BYTES = 4096;
 const STATE_FILES = ["device_id", "region"] as const;
 const COPY_LOCK_WAIT_MS = 10_000;
 const COPY_LOCK_RETRY_MS = 20;
+const PRIVATE_HOME = "the private Kimi home";
 
 function readOptional(path: string): string | undefined {
   try { return readBoundedKimiFile(path, MAX_STATE_BYTES); }
@@ -107,6 +109,7 @@ function withCopyLock<T>(operatorBrandHome: string, copy: () => T): T {
 /** Device identity and region belong to the shared OAuth grant. */
 export function copyKimiAuthState(operatorBrandHome: string, privateBrandHome: string): void {
   withCopyLock(operatorBrandHome, () => {
+    if (operatorBrandHome !== privateBrandHome) assertOwnDirectory(privateBrandHome, PRIVATE_HOME);
     for (const name of STATE_FILES) {
       const value = readOptional(join(operatorBrandHome, name));
       if (value !== undefined) writeOwnedSync(join(privateBrandHome, name), value, 0o600);
@@ -120,6 +123,9 @@ export function copyKimiAuthState(operatorBrandHome: string, privateBrandHome: s
  * external native process wrote meanwhile. Callers hold the copy lock. */
 export function prepareKimiAuthState(operatorBrandHome: string, privateBrandHome: string): () => void {
   if (operatorBrandHome === privateBrandHome) return () => {};
+  // A session's private home was writable by its earlier child: the state
+  // files are written by path, so the brand home must be its own directory.
+  assertOwnDirectory(privateBrandHome, PRIVATE_HOME);
   const missing: string[] = [];
   for (const name of STATE_FILES) {
     const value = readOptional(join(operatorBrandHome, name));
@@ -133,6 +139,7 @@ export function prepareKimiAuthState(operatorBrandHome: string, privateBrandHome
   }
   return () => {
     for (const name of missing) {
+      assertOwnDirectory(privateBrandHome, PRIVATE_HOME);
       const value = readOptional(join(privateBrandHome, name));
       if (value === undefined) continue;
       let fd: number;

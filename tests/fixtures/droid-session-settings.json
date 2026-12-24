@@ -1,0 +1,40 @@
+{
+  "assistantActiveTimeMs": 6659,
+  "model": "custom:codemux-own-route",
+  "reasoningEffort": "none",
+  "interactionMode": "auto",
+  "autonomyLevel": "low",
+  "autonomyMode": "auto-low",
+  "compactionThresholdCheckEnabled": true,
+  "toolExecutionMode": "direct_only",
+  "allowSubagentsInScripts": false,
+  "tags": [
+    {
+      "name": "exec"
+    }
+  ],
+  "tokenUsage": {
+    "inputTokens": 2400,
+    "outputTokens": 4,
+    "cacheCreationTokens": 0,
+    "cacheReadTokens": 0,
+    "thinkingTokens": 0,
+    "factoryCredits": 0
+  },
+  "childInclusiveTokenUsageBySessionId": {},
+  "inclusiveTokenUsage": {
+    "inputTokens": 2400,
+    "outputTokens": 4,
+    "cacheCreationTokens": 0,
+    "cacheReadTokens": 0,
+    "thinkingTokens": 0,
+    "factoryCredits": 0
+  },
+  "providerLock": "generic-chat-completion-api",
+  "providerLockTimestamp": "2026-12-24T18:00:35.358Z",
+  "lastCallTokenUsage": {
+    "inputTokens": 1200,
+    "outputTokens": 2,
+    "cacheReadTokens": 0
+  }
+}

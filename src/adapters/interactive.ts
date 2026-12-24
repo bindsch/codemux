@@ -5,6 +5,7 @@ import { guardedWait } from "../process-runner.js";
 import { assertExecutablesUnchanged } from "../executable-security.js";
 import { launchRedirectCheck } from "../cli-runtime.js";
 import { spawnGuarded } from "../guarded-spawn.js";
+import { sharedLoginGraceMs } from "../claude-shared-login.js";
 import { precheckChildKeychainHomes } from "../darwin-keychain-home.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
 
@@ -56,9 +57,10 @@ export async function runInteractive(
     enablePlaywrightMcp,
     workdir
   );
-  const command = this.resolveExecutionCommand(originalCommand, workdir);
+  const command = this.resolveExecutionCommand([...originalCommand, ...this.tuiExtraArgs], workdir);
   const prepared = this.prepareTuiEnvironment(model, effectiveAutonomy, effort, false, passthroughEnv);
   try {
+  // buildExecutionEnv adds the own-configuration delivery of this launch's default-route meter (tui-meter.ts).
   const env = this.buildExecutionEnv(
     prepared.env,
     passthroughEnv
@@ -87,7 +89,7 @@ export async function runInteractive(
     stderr: "inherit",
     stdin: "inherit",
     env,
-    }));
+    }), undefined, sharedLoginGraceMs({ agentId: this.id, sandboxed: false, env }));
   });
   } finally { prepared.finalize(); }
 }

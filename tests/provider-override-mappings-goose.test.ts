@@ -171,7 +171,11 @@ describe("goose provider override", () => {
 
   test("the tui command and env carry the same override", () => {
     const adapter = new GooseAdapter(ZAI_GOOSE);
-    expect(adapter.buildTuiCommand(undefined, "high")).toEqual(["goose"]);
+    // An override launch names the session subcommand: bare `goose` with
+    // no config file opens the provider setup screen and ignores the
+    // override's environment. A launch without an override stays bare.
+    expect(adapter.buildTuiCommand(undefined, "high")).toEqual(["goose", "session"]);
+    expect(new GooseAdapter({}).buildTuiCommand(undefined, "high")).toEqual(["goose"]);
     expect(adapter.getTuiEnv("glm-5.3", "high")).toEqual({
       GOOSE_MODE: "auto",
       GOOSE_PROVIDER: "openai",

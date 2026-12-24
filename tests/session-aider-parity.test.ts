@@ -163,7 +163,7 @@ describe("aider session cancellation", () => {
 test("native deny overrides the yes flag at every autonomy level", () => {
   for (const autonomy of ["read-only", "low", "medium", "high"] as const) {
     const argv = buildAiderSessionCommand({
-      autonomy, permissionPolicy: "deny", historyPath: "/state/history.md", prompt: "p",
+      autonomy, permissionPolicy: "deny", historyPath: "/state/history.md", promptPath: "/p.txt",
     });
     expect(argv).toContain("AIDER_YES_ALWAYS=false");
     expect(argv).not.toContain("--yes-always");
@@ -184,7 +184,7 @@ test("session tool removal applies the complete native carrier each turn", async
   }
   s.send({ type: "shutdown" }); expect(await s.code).toBe(0);
   const restored = buildAiderSessionCommand({
-    tools: "default", autonomy: "high", historyPath: s.historyPath, prompt: "restore tools",
+    tools: "default", autonomy: "high", historyPath: s.historyPath, promptPath: "/p.txt",
   });
   expect(restored).toContain("--restore-chat-history");
   expect(restored).not.toContain("--no-git");
@@ -255,7 +255,7 @@ test("uncapped sessions retain the base settings and do not prepare a file", () 
   const s = settingsFixture();
   expect(prepareAiderSessionModelSettings(s.historyPath, undefined)).toBeUndefined();
   expect(existsSync(s.path)).toBe(false);
-  const argv = buildAiderSessionCommand({ autonomy: "high", historyPath: s.historyPath, prompt: "p" });
+  const argv = buildAiderSessionCommand({ autonomy: "high", historyPath: s.historyPath, promptPath: "/p.txt" });
   expect(argv[argv.indexOf("--model-settings-file") + 1]).toBe(AIDER_MODEL_SETTINGS_PATH);
 });
 

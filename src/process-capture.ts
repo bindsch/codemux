@@ -4,6 +4,10 @@ import type { RunResult } from "./types.js";
 export const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 export const OUTPUT_LIMIT_EXIT_CODE = 125;
 
+/** A sink that also wants stdout as bytes, exactly as they were read and
+ * before decoding (`--events-out`, src/events-out.ts). */
+export interface ByteTap { tapBytes(bytes: Uint8Array): void }
+
 export class OutputLimitError extends Error {
   /** What the failure reports of the stream, itself bounded at the capture
    * limit: a fold that overflowed on its cumulative kept bytes could hand
@@ -101,6 +105,7 @@ export async function readBounded(
   let bytesRead = 0;
   let output = "";
   let gaveUp = false;
+  const tap = (sink as Partial<ByteTap> | undefined)?.tapBytes?.bind(sink);
 
   // The give-up reaction is registered ONCE, here — never raced against
   // each read. A chatty command emits thousands of small chunks, and a
@@ -172,6 +177,7 @@ export async function readBounded(
         return output + tail;
       }
       if (sink !== undefined) {
+        tap?.(value);
         sink.push(decodeChunk(decoder, streamName, value));
         // The sink's residue is this run's stdout: past the capture bound
         // the run fails at the limit, partial output and all, exactly as a

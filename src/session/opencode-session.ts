@@ -25,9 +25,9 @@ import { markOverflowed } from "./usage.js";
  * `run` per caller input, state carried by the native session id.
  *
  * Every capability the wire cannot evidence (steer, permissions,
- * user-during-turn, deltas, file changes, a usage stream) reports false,
- * honestly: usage rides only the per-turn step_finish parts, a report not a
- * stream.
+ * user-during-turn, deltas, file changes) reports false. The usage stream
+ * is true: each step_finish part names one model request's tokens, and
+ * the driver emits it as a `usage` event while the turn runs.
  */
 
 import type { AutonomyLevel, ReasoningEffort, ResultUsageBlock } from "../types.js";
@@ -50,11 +50,12 @@ export const OPENCODE_SESSION_ID_PATTERN = sessionIdPattern(/^ses_[A-Za-z0-9]{8,
 /**
  * Capability flags for opencode sessions (§3.4): live input yes (one caller
  * input, one `run` process), everything else the run wire cannot carry no —
- * there is no steering channel into a one-shot process, no
- * permission round-trip (1.19.5 run answers "once" under --auto and
- * "reject" otherwise, with a stderr warning), no deltas, no file-change
- * frames, and usage arrives only in the per-turn step_finish parts.
+ * there is no steering channel into a one-shot process, no deltas (a text part is
+ * printed whole), no file-change frames. Usage streams per step_finish.
  * Interrupt stops the current child and resumes its native id next turn.
+ * Permissions yes: `run` answers its own questions ("once" under --auto,
+ * "reject" otherwise, 1.19.5), so a turn at `--auto low` runs over
+ * `opencode acp`, which sends them to the caller (opencode-ask-driver.ts).
  */
 export function opencodeSessionCapabilities(): SessionCapabilities {
   return {
@@ -62,10 +63,10 @@ export function opencodeSessionCapabilities(): SessionCapabilities {
     user_during_turn: false,
     steer: false,
     interrupt: true,
-    permissions: false,
+    permissions: true,
     deltas: false,
     file_changes: false,
-    usage_stream: false,
+    usage_stream: true,
     resume: true,
   };
 }

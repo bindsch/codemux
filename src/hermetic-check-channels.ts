@@ -2,7 +2,7 @@ import type { AgentId } from "./types.js";
 import { CLINE_INSTRUCTION_CHANNEL } from "./cline-isolation-probe.js";
 
 /** Every adapter that advertises supportsHermetic. */
-export type HermeticAgentId = Exclude<AgentId, "cursor">;
+export type HermeticAgentId = AgentId;
 
 export const HERMETIC_CHECK_MARKER = "{{MARKER}}";
 
@@ -38,7 +38,9 @@ const CLAUDE_EVIDENCE =
 
 /** A control opens exactly the named instruction channel. A missing entry is a
  * type error; unsupported checks carry a reason instead of a false clean pass. */
-export const HERMETIC_CHECK_CHANNELS = {
+// Typed as the union, not the literal: no entry is a limitation today,
+// and callers keep handling one, since an entry may be one again.
+export const HERMETIC_CHECK_CHANNELS: Readonly<Record<HermeticAgentId, HermeticCheckChannel>> = {
   cline: CLINE_INSTRUCTION_CHANNEL,
   claude: {
     kind: "channel", location: "cwd",
@@ -122,6 +124,14 @@ export const HERMETIC_CHECK_CHANNELS = {
       "The scratch COPILOT_HOME is shared by the two hermetic requests; " +
       "only the control removes --no-custom-instructions.",
   },
+  cursor: {
+    kind: "channel", location: "cwd", files: { "AGENTS.md": INSTRUCTIONS },
+    control: { drop: "hermetic" },
+    evidence: "Read 2026-12-13: cursor-agent 2026.12.10-878bda3 index.js, agent-exec/dist/cursor-rule-bodies.js " +
+      "names 'AGENTS.md', 'CLAUDE.md' and 'CLAUDE.local.md' as rule files of the workspace. The control " +
+      "is a plain run in the planted directory. The hermetic run needs the sandbox, which hides the " +
+      "planted file (src/hermetic-shadow.ts); without the sandbox it refuses the directory.",
+  },
   droid: {
     kind: "channel", location: "home", homeEnv: "HOME",
     files: { ".factory/AGENTS.md": INSTRUCTIONS }, control: { drop: "hermetic" },
@@ -181,14 +191,18 @@ export const HERMETIC_CHECK_CHANNELS = {
       "\"CLAUDE.md\", \"CLAUDE.MD\"]'. Hermetic launch passes --no-context-files; " +
       "the control reopens AGENTS.md discovery.",
   },
+  // Every codemux launch of qwen passes --safe-mode, which disables
+  // context-file discovery, so neither run discovers QWEN.md by itself. The
+  // control names the planted file through QWEN_SYSTEM_MD, which safe mode
+  // does not guard (src/check-hermetic-plan.ts): it shows that the file's
+  // instruction takes effect when loaded, and the hermetic run shows that
+  // nothing loads it.
   qwen: {
-    kind: "limitation",
-    reason: "Qwen 0.24.0's --safe-mode disables context files, hooks, " +
-      "extensions, skills, and MCP servers as one block, with no flag that " +
-      "reopens instruction-file discovery alone, and a paired check needs a " +
-      "control run with the channel open; codemux never launches qwen outside " +
-      "safe mode (it IS the isolation claim), so no control run exists",
-    evidence: "Read 2026-11-09: @qwen-code/qwen-code/package.json says 0.24.0. " +
+    kind: "channel", location: "cwd",
+    files: { "QWEN.md": INSTRUCTIONS },
+    control: { drop: "hermetic" },
+    evidence: "Qwen 0.24.0 chunk-B3HGO6BB.js:495-519 QWEN_SYSTEM_MD explicit instruction file, read 2026-11-09. " +
+      "Read 2026-11-09: @qwen-code/qwen-code/package.json says 0.24.0. " +
       "chunks/chunk-BSIOCNDK.js:75-78 describes safe-mode: 'Disable all " +
       "customizations (context files, hooks, extensions, skills, MCP servers) " +
       "for troubleshooting.' — one block, no partial reopen flag anywhere in " +
@@ -196,4 +210,4 @@ export const HERMETIC_CHECK_CHANNELS = {
       "'DEFAULT_CONTEXT_FILENAME = \"QWEN.md\"'. src/adapters/qwen.ts " +
       "unconditionally includes --safe-mode in run and interactive commands.",
   },
-} as const satisfies Record<HermeticAgentId, HermeticCheckChannel>;
+};

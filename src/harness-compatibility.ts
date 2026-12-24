@@ -261,6 +261,16 @@ export const binaryChanged = (
  */
 export const DEFAULT_VERSION_PROBE_TIMEOUT_MS = 30_000;
 
+/** The second wait of a launch's version probe. A probe killed by its
+ * timeout runs once more with this bound, as `scode --version` does
+ * (cli-runtime/scode-version-probe.ts): on a loaded Mac `cursor-agent
+ * --version` missed its 5 s bound and a session was refused as a possible
+ * release below the floor (2026-12-13). Only a timeout is retried; a harness
+ * that exits with an error or prints no version is not. The probe returns as
+ * soon as the version is printed, so the longer bound costs nothing on a
+ * harness that answers. */
+export const VERSION_PROBE_RETRY_TIMEOUT_MS = 90_000;
+
 export interface VersionProbeResult {
   version: string | null;
   /** True when the probe's own timeout fired, so `version` is null because
@@ -268,20 +278,27 @@ export interface VersionProbeResult {
   timedOut: boolean;
 }
 
+/** The part of a contract the version probe reads. */
+export type VersionProbeSpec = Pick<HarnessContract, "versionArgs" | "pattern" | "versionTimeoutMs" | "versionArgsFor">;
+
 export const probeHarnessVersionDetailed = async (
   binary: string,
-  contract: HarnessContract,
-  workdir: string,
+  contract: VersionProbeSpec,
+  // Not the probe's directory: it runs outside the sandbox, in PROBE_CWD (output-probe.ts).
+  _workdir: string,
   environment: ProbeEnvironment,
   entryName: string,
-  options?: { timeoutMs?: number }
+  options?: { timeoutMs?: number; retryTimeoutMs?: number }
 ): Promise<VersionProbeResult> => {
+  // A caller that names its own bound (doctor) gets exactly one try.
+  const waits = options?.timeoutMs !== undefined ? [options.timeoutMs]
+    : [contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS, options?.retryTimeoutMs ?? VERSION_PROBE_RETRY_TIMEOUT_MS];
   const read = async (args: readonly string[], pattern: RegExp) => {
-    const result = await runOutputProbe([binary, ...args], {
-      cwd: workdir,
-      env: environment,
-      timeoutMs: options?.timeoutMs ?? contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS,
-    }, versionAnswer(pattern));
+    let result!: Awaited<ReturnType<typeof runOutputProbe>>;
+    for (const timeoutMs of waits) {
+      result = await runOutputProbe([binary, ...args], { env: environment, timeoutMs }, versionAnswer(pattern));
+      if (result.timedOut !== true) break;
+    }
     if (result.timedOut) return { version: null, timedOut: true };
     if (result.exitCode !== 0) return { version: null, timedOut: false };
     pattern.lastIndex = 0;
@@ -309,7 +326,7 @@ export const probeHarnessVersionDetailed = async (
  * the version (a timeout and an unparseable answer are both null there). */
 export const probeHarnessVersion = async (
   binary: string,
-  contract: HarnessContract,
+  contract: VersionProbeSpec,
   workdir: string,
   environment: ProbeEnvironment,
   entryName: string

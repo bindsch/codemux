@@ -124,26 +124,38 @@ describe("openhands driver", () => {
   });
 });
 
-describe("openhands session limitations print their declared refusals", () => {
+describe("openhands session cells that were limitations are supported", () => {
   const cwd = () => { const dir = join(root, "work"); mkdirSync(dir, { recursive: true }); return dir; };
   const refusal = (options: Partial<SessionCommandOptions>) => refusingCall(() => resolveSessionRequest(
     { agent: "openhands", sandbox: true, auto: "high", cwd: cwd(), ...options } as SessionCommandOptions, getDefaultConfig()));
-  const cases = [
-    ["session.interrupt", { turnTimeout: "1" }],
-    ["session.tools", { tools: "none" }],
-    ["session.playwright-mcp", { enablePlaywrightMcp: true, auto: "low" }],
-  ] as const;
-  for (const [feature, options] of cases) test(feature, () => {
-    const state = PARITY.openhands[feature];
-    expect(state.state).toBe("harness-limitation");
-    if (state.state !== "harness-limitation") return;
-    expect(state.evidence).toContain("1.16.0");
-    const result = refusal(options);
-    expect(result.code).toBe(64);
-    expect(result.message).toContain(state.refusal);
+  // Interrupt, tool removal, and the Playwright server were proven live on 2026-12-09.
+  test.each(["session.interrupt", "session.tools", "session.playwright-mcp"] as const)("%s", (feature) => {
+    expect(PARITY.openhands[feature].state).toBe("supported");
+  });
+  test("a turn timeout is accepted on a hermetic session", () => {
+    expect(refusal({ turnTimeout: "1", hermetic: true }).code).toBeNull();
   });
 
   test("the session table entry matches the declarations", () => {
-    expect(SESSION_AGENTS.openhands).toMatchObject({ hermetic: true, denyRules: "hermetic", interrupt: false, tools: false });
+    expect(SESSION_AGENTS.openhands).toMatchObject({ hermetic: true, denyRules: "hermetic", interrupt: true, tools: true });
+    expect(PARITY.openhands["session.tools"].state).toBe("supported");
+    expect(PARITY.openhands["session.playwright-mcp"].state).toBe("supported");
+  });
+
+  test("tool removal and the Playwright server both need the hermetic session home", () => {
+    // A plain run owns a private directory per launch; a session's turns do not.
+    const tools = refusal({ tools: "none" });
+    expect(tools.code).toBe(64);
+    expect(tools.message).toContain("openhands --tools none requires --hermetic for sessions");
+    const playwright = refusal({ enablePlaywrightMcp: true, auto: "low" });
+    expect(playwright.code).toBe(64);
+    expect(playwright.message).toContain("openhands --enable-playwright-mcp requires --hermetic");
+    // With --hermetic both pass and reach the run-shaped request.
+    const withServer = refusal({ enablePlaywrightMcp: true, auto: "low", hermetic: true });
+    expect(withServer.code).toBeNull();
+    expect(withServer.value?.runLike).toMatchObject({ enablePlaywrightMcp: true, hermetic: true });
+    const withoutTools = refusal({ tools: "none", hermetic: true });
+    expect(withoutTools.code).toBeNull();
+    expect(withoutTools.value?.runLike).toMatchObject({ tools: "none", hermetic: true });
   });
 });

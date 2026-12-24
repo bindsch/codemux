@@ -5,20 +5,24 @@ import {
   type RunRequest,
   type RunResult,
   type AdapterCapabilities,
- type LaunchIntent } from "../types.js";
+ type LaunchIntent, type NoneLaunch } from "../types.js";
 import { sanitizeEnvironment } from "../environment.js";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
-import { readProviderOverride, type ProviderOverride } from "../provider-override.js";
+import { readProviderOverride, readProviderPrice, type ProviderOverride } from "../provider-override.js";
+import type { ModelPrice } from "../complete/prices.js";
 import { launchRunRequest } from "../launch.js";
 import type { ExperimentFailure } from "../experiment-records.js";
 import { runInteractive } from "./interactive.js";
 import { validateRunRequestFor, validateTuiRequestFor } from "./base-validate.js";
+import { assertNoPassedCredentialsWithProjectCommands, heldKeyEnvOmissions, launchCarriesProviderKey } from "../project-command-keys.js";
 import type { LoginState } from "../harness-health.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import { resolveTrustedCommand, type ExecutableCheck } from "../executable-security.js";
 import type { RunContext } from "../run-context.js";
 import { UsageRefusalError } from "../validation.js";
+import { finalizersPending } from "../run-finalizers.js";
+import { AdapterRoutes } from "./base-routes.js";
 
 export interface SandboxPreparation {
   /** The RESOLVED trust preset of the sandbox the child will run in
@@ -38,8 +42,8 @@ export interface SandboxPreparation {
  */
 export type { RunContext } from "../run-context.js";
 
-export abstract class BaseAdapter {
-  abstract readonly id: AgentId;
+export abstract class BaseAdapter extends AdapterRoutes {
+  abstract override readonly id: AgentId;
   abstract readonly binaryName: string;
 
   /**
@@ -51,7 +55,8 @@ export abstract class BaseAdapter {
    * states. Every check in this class that reads an override reads this
    * view, so an adapter constructed against a view must forward it here.
    */
-  constructor(protected readonly environment: NodeJS.ProcessEnv = process.env) {
+  constructor(environment: NodeJS.ProcessEnv = process.env) {
+    super(environment);
     if (environment.HOME !== undefined && !isAbsolute(environment.HOME)) {
       throw new Error("HOME must be an absolute path");
     }
@@ -153,6 +158,13 @@ export abstract class BaseAdapter {
     return false;
   }
 
+  /** Whether the child's stdin must be a real pipe (a FIFO). Bun gives a
+   * child a socket pair by default; a harness that reads piped input only
+   * when descriptor 0 is a FIFO or a file ignores it. Default false. */
+  stdinNeedsPipe(_request: RunRequest): boolean {
+    return false;
+  }
+
   supportsTuiModel(): boolean {
     return this.capabilities().supportsModel;
   }
@@ -160,10 +172,11 @@ export abstract class BaseAdapter {
   supportsTuiAutonomy(): boolean {
     return this.capabilities().supportsAutonomy;
   }
-
   supportsTuiEffort(): boolean {
     return this.capabilities().supportsEffort;
   }
+  nativeNoneFallback(_model?: string, _passthroughEnv?: readonly string[], _cwd?: string, _launch?: NoneLaunch): string | null { return null; } // why a native none is unverifiable here
+  meterThinkingOffModels(_request: RunRequest): readonly string[] | null { return null; } // models the provider meter sends with thinking off (agy)
 
   /**
    * Every autonomy level below `high` needs scode underneath it.
@@ -200,46 +213,26 @@ export abstract class BaseAdapter {
    * Returns custom environment variables for this adapter.
    * Override in subclasses to set things like API endpoints.
    */
-  getEnv(_launch: LaunchIntent = {}): Record<string, string> {
-    return {};
-  }
+  getEnv(_launch: LaunchIntent = {}): Record<string, string> { return {}; }
 
-  getEnvOmissions(): readonly string[] {
-    return [];
-  }
+  getEnvOmissions(): readonly string[] { return []; }
+  carriesProviderKey(passthroughEnv: readonly string[] = []): boolean { return launchCarriesProviderKey(this.id, this.environment, () => this.providerOverride(), passthroughEnv); }
+  /** Refuses project commands beside a credential passed with --pass-env (project-command-keys.ts). */
+  assertNoPassedCredentialsWithProjectCommands(request: RunRequest): void { assertNoPassedCredentialsWithProjectCommands(request, this.environment); }
 
-  buildExecutionEnv(
-    extraEnv: Record<string, string> = {},
-    passthroughEnv: readonly string[] = [], launch: LaunchIntent = {}
-  ): Record<string, string> {
-    const adapterProvided = {
-      ...this.getEnv(launch),
-      ...extraEnv,
-    };
-    const env = {
-      ...this.environment,
-      ...adapterProvided,
-    } as Record<string, string>;
-    for (const name of this.getEnvOmissions()) delete env[name];
-    return sanitizeEnvironment(
-      this.id,
-      env,
-      passthroughEnv,
-      Object.keys(adapterProvided)
-    );
+  buildExecutionEnv(extraEnv: Record<string, string> = {}, passthroughEnv: readonly string[] = [], launch: LaunchIntent = {}): Record<string, string> {
+    const own = this.ownRouteDelivery({ ...this.getEnv(launch), ...extraEnv }, passthroughEnv);
+    const adapterProvided = { ...this.getEnv(launch), ...extraEnv, ...own?.env };
+    const env = { ...this.environment, ...adapterProvided } as Record<string, string>;
+    for (const name of [...this.getEnvOmissions(), ...(own?.omit ?? [])]) delete env[name];
+    // Under a meter-held key no other provider credential is inherited (project-command-keys.ts).
+    for (const name of heldKeyEnvOmissions(this.meterRouteKey(), this.id, Object.keys(adapterProvided))) delete env[name];
+    return sanitizeEnvironment(this.id, env, passthroughEnv, Object.keys(adapterProvided));
   }
 
   resolveExecutionCommand(command: string[], cwd: string): string[] {
-    if (
-      command.length === 0 ||
-      typeof command[0] !== "string" ||
-      command[0].length === 0 ||
-      command.some(
-        (argument) =>
-          typeof argument !== "string" ||
-          argument.includes("\0")
-      )
-    ) {
+    if (command.length === 0 || typeof command[0] !== "string" || command[0].length === 0 ||
+        command.some((argument) => typeof argument !== "string" || argument.includes("\0"))) {
       throw new Error(`${this.id} produced an invalid command`);
     }
     return resolveTrustedCommand(command, this.id, cwd, this.environment.PATH ?? "");
@@ -342,14 +335,10 @@ export abstract class BaseAdapter {
    * the last attempt there can be: a retryable failure may release what it
    * holds then, since no later call exists. */
   cleanupRunSync(_context?: RunContext, _atExit?: boolean): void {}
-
   /** Whether a cleanup that failed kept state a later cleanupRunSync call
    * can still use. The launcher keeps its exit backstop registered only
-   * then; for every other failure a second call would do nothing. */
-  cleanupRetryPending(_context?: RunContext): boolean {
-    return false;
-  }
-
+   * then: a finalizer that threw can run again (run-finalizers.ts). */
+  cleanupRetryPending(context?: RunContext): boolean { return finalizersPending(context); }
   /**
    * Called before a SANDBOXED launch only, after beforeLaunch. Use for
    * preparation that only sandboxed processes need — e.g. materializing a
@@ -364,7 +353,6 @@ export abstract class BaseAdapter {
   configurationIssues(): string[] {
     return [];
   }
-
   /** The provider override in THIS adapter's environment view, read from
    * the same `readProviderOverride(this.id, this.environment)` call every
    * override consumer in this class makes. Throws on a malformed override
@@ -373,9 +361,16 @@ export abstract class BaseAdapter {
    * process.env, so an adapter built against a custom environment is
    * recorded against the provider it actually ran (round 137). */
   providerOverride(): ProviderOverride | null {
-    return readProviderOverride(this.id, this.environment);
+    return readProviderOverride(this.id, this.environment, false);
   }
-
+  /** True when this launch keeps --max-budget-usd without a meter, from the
+   * harness's own record of each model request (agy on its own login). */
+  recordsBudget(): boolean { return false; }
+  /** The operator's price for the override endpoint, when this
+   * adapter's environment view states one. */
+  providerPrice(): ModelPrice | null {
+    return readProviderPrice(this.id, this.environment);
+  }
   /** Whether a provider override is active in THIS adapter's environment
    * view. The launch path's keep-env gate asks this (launch.ts) so a
    * custom-environment launch decides on the same view the adapter
@@ -385,7 +380,6 @@ export abstract class BaseAdapter {
   providerOverrideActive(): boolean {
     return this.providerOverride() !== null;
   }
-
   /**
    * Refuses a provider override this harness cannot carry. A set
    * CODEMUX_<AGENT>_PROVIDER_* name on an unsupported harness must fail the
@@ -409,7 +403,6 @@ export abstract class BaseAdapter {
       );
     }
   }
-
   /** What a launch's override validation would say about this adapter's
    * environment view: the unsupported-override refusal, then the adapter's
    * own validator (provider shape, token caps) where it has one. The
@@ -446,7 +439,6 @@ export abstract class BaseAdapter {
       enablePlaywrightMcp,
     });
   }
-
   /**
    * Runs one request directly, without a sandbox, through the one launch
    * path (launch.ts): the same result and refusals as launchRunRequest —

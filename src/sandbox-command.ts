@@ -33,6 +33,16 @@ export function strictCommandPaths(command: readonly string[]): readonly string[
   }
 }
 
+/** Whether scode's Linux sandbox, outside strict, lacks `path`: it shows
+ * the system roots and the given roots (HOME and the project) only. */
+export function hiddenFromLinuxSandbox(path: string, visibleRoots: ReadonlyArray<string | undefined>): boolean {
+  if (!isAbsolute(path) || inSystemRoots(path)) return false;
+  return !visibleRoots.some((root) => {
+    if (root === undefined || !isAbsolute(root)) return false;
+    try { return containsPath(canonicalSandboxBlockPath(root), path); } catch { return false; }
+  });
+}
+
 export function needsWrappedExecutableGrant(path: string, blocks: readonly string[]): boolean {
   return !isAbsolute(path) || !SYSTEM_ROOTS.some((root) => containsPath(root, path)) ||
     blocks.some((block) => containsPath(block, path));

@@ -101,6 +101,11 @@ export interface SessionRecord {
   ended: string | null;
 }
 
+/** Keys an unreleased build wrote into records. The read accepts and drops
+ * them, so the next write leaves a file every reader since 2.2.0 accepts.
+ * What they recorded now lives in registry/native-ids.ts. */
+const DROPPED_KEYS: readonly string[] = ["native_id", "native_move_pending"];
+
 export interface RegistryFile {
   version: 1;
   sessions: SessionRecord[];
@@ -169,31 +174,24 @@ function validRecord(value: unknown): value is SessionRecord {
     "pass_env", "playwright_mcp", "provider_base_url", "project_settings",
     "final", "owner_pid", "owner_start", "ended",
   ];
-  if (keys.some((key) => !expected.includes(key))) return false;
+  // This list is frozen at the 2.2.0 shape: an older codemux reads a record
+  // with a key it does not know as a corrupt registry and resets the file.
+  // New per-session state goes in a file of its own (registry/native-ids.ts).
+  if (keys.some((key) => !expected.includes(key) && !DROPPED_KEYS.includes(key))) return false;
   // Only `provider_base_url`, `project_settings`, `sandbox_block`, `final`, `model_alias`,
-  // `caller_owned_home`, and the later LEGACY_OPTIONAL_KEYS may be the missing keys:
-  // records an older codemux wrote before the
-  // field existed. Sessions refused every provider override before 0.10.0
-  // and the project-settings mode before 2.0.0, accepted no
-  // `--sandbox-block` before 2.0.0, and had no `--final` before 2.0.0, so
-  // an absent field reads as exactly what those releases could have
-  // written — an operator-login session, a plain session, an empty block
-  // list, an ordinary resumable session, no alias, and no caller-owned home —
-  // and refusing it would poison
-  // every existing registry as corrupt (review D3). Any other missing
-  // key is still corrupt.
-  // The tolerance is one-directional by design (review D7, correctness-2
-  // 3): newer records read fine here, but a co-installed older binary's
-  // stricter exact-key validator reads a whole newer-written registry as
-  // corrupt — it refuses every resume and stops recording. That breakage
-  // is documented in the release notes (CHANGELOG) as the
-  // downgrade/co-install cost; widening this validator cannot fix
-  // the old binary.
+  // `caller_owned_home`, and the later LEGACY_OPTIONAL_KEYS may be missing: records an older
+  // codemux wrote before the field existed. An absent field reads as what those
+  // releases could have written (an operator-login session, a plain
+  // session, an empty block list, a resumable session, no alias, no
+  // caller-owned home); refusing it would make every existing registry
+  // corrupt (review D3). Any other missing key is still corrupt.
+  // The tolerance is one-directional (review D7, correctness-2 3): an
+  // older binary's exact-key validator reads a record with a key it does
+  // not know as corrupt, which is why the key list above is frozen. The
+  // downgrade cost is documented in the release notes (CHANGELOG).
   const LEGACY_OPTIONAL_KEYS = new Set(["provider_base_url", "project_settings", "sandbox_block", "final", "model_alias", "caller_owned_home", "sandbox_strict", "sandbox_no_login_store", "sandbox_login_store", "sandbox_provider_net"]);
   const missing = expected.filter((key) => !keys.includes(key) && !LEGACY_OPTIONAL_KEYS.has(key));
-  if (missing.length > 0) {
-    return false;
-  }
+  if (missing.length > 0) return false;
   if (!isNonEmptyString(record["id"], MAX_ID_CHARS) || !SAFE_SESSION_ID_PATTERN.test(record["id"] as string)) return false;
   if (!isNonEmptyString(record["agent"], 64)) return false;
   // The writers stamp new Date().toISOString(); pruning orders
@@ -241,12 +239,8 @@ function validRecord(value: unknown): value is SessionRecord {
     return false;
   }
   if (typeof record["playwright_mcp"] !== "boolean") return false;
-  if (record["project_settings"] !== undefined && typeof record["project_settings"] !== "boolean") {
-    return false;
-  }
-  if (record["final"] !== undefined && typeof record["final"] !== "boolean") {
-    return false;
-  }
+  if (record["project_settings"] !== undefined && typeof record["project_settings"] !== "boolean") return false;
+  if (record["final"] !== undefined && typeof record["final"] !== "boolean") return false;
   const provider = record["provider_base_url"];
   if (provider !== undefined && provider !== null && typeof provider !== "string") return false;
   if (typeof provider === "string" && provider.length === 0) return false;
@@ -315,7 +309,7 @@ export function validRegistryFile(value: unknown): RegistryFile | null {
   return {
     version: 1,
     sessions: file["sessions"].map((entry) => ({
-      ...entry,
+      ...withoutDroppedKeys(entry),
       provider_base_url: entry["provider_base_url"] ?? null,
       project_settings: entry["project_settings"] ?? false,
       sandbox_block: entry["sandbox_block"] ?? [],
@@ -328,6 +322,12 @@ export function validRegistryFile(value: unknown): RegistryFile | null {
       model_alias: entry["model_alias"] ?? null,
     })),
   };
+}
+
+function withoutDroppedKeys(entry: SessionRecord): SessionRecord {
+  const kept: Record<string, unknown> = { ...entry };
+  for (const key of DROPPED_KEYS) delete kept[key];
+  return kept as unknown as SessionRecord;
 }
 
 export type RegistryRead =

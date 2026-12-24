@@ -133,5 +133,4 @@ See [harness compatibility](harnesses.md#version-contracts).
 version boundaries, resume-shaped sessions, accepted reply statuses,
 timeouts, rejected writes and replies, malformed replies, interrupted and
 unanswered turns, and nonzero exits. `tests/session-codex-wire.test.ts` pins
-the notification and request shapes. Local probe logs and the final check
-receipt are indexed in `scratch/report-codex-167.md`.
+the notification and request shapes.

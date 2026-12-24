@@ -130,7 +130,7 @@ result.
 - `fake-aider-run.ts` — not a recording but a fake harness (2026-10-08,
   the aider sessions item): a scenario-driven fake of headless aider,
   the per-turn process behind the aider session driver, built from the
-  shapes the adapter pins (0.86.2: `--message=<text>` on argv, the
+  shapes the adapter pins (0.86.2: the prompt in the `--message-file` file, the
   canned "n" negatives on stdin, a human transcript on stdout, the
   Markdown chat history file as the one machine-usable record). The
   history writes are the fixture's own rendering of io.py's, never an

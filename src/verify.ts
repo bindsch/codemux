@@ -285,8 +285,10 @@ function verifyRunBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
             cwd: verificationCwd(),
             agent: agentId,
             prompt: "verify",
+            ...(RUN_EFFORT_NEEDS_MODEL.has(agentId) ? { model: "verify-model" } : {}),
             autonomy: "low",
-            effort,
+            // The CLI's resolution: a native none this launch cannot verify sends no effort setting.
+            effort: effort === "none" && adapter.nativeNoneFallback(undefined, undefined, verificationCwd()) !== null ? undefined : effort,
             sandboxed: adapter.requiresSandboxForAutonomy("low"),
           };
           adapter.validateRunRequest(effortRequest);
@@ -305,11 +307,14 @@ function verifyRunBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
   }
 }
 
+// Cursor carries the effort in the model id (src/cursor-effort.ts), so its
+// effort builds name a model family; without one the adapter refuses.
+const RUN_EFFORT_NEEDS_MODEL: ReadonlySet<AgentId> = new Set(["cursor"]);
 // OpenCode's TUI stores the effort variant per provider/model, so its TUI
 // effort needs an explicit provider/model selector (src/opencode-tui-effort.ts).
 // The model-free TUI builds carry no effort for it; the model build below
 // carries both.
-const TUI_EFFORT_NEEDS_MODEL: ReadonlySet<AgentId> = new Set(["opencode"]);
+const TUI_EFFORT_NEEDS_MODEL: ReadonlySet<AgentId> = new Set(["opencode", "cursor"]); // Cursor: the effort rides the model id
 // A provider/model selector every adapter's TUI accepts.
 const TUI_MODEL_FIXTURE = "verify-provider/verify-model";
 

@@ -47,6 +47,8 @@ export class ExperimentKimiEvidence {
   }
 
   get wireLogPath(): string | undefined { return this.cursor.path; }
+  /** The qualified tool name the wire log recorded for a native call id (experiment-kimi-acp-reader.ts). */
+  nativeToolName(callId: string): string | undefined { return this.parser.calls.find((call) => call.callId === callId)?.qualified; }
 
   accept(frame: unknown): void {
     if (this.sessionId !== undefined) {

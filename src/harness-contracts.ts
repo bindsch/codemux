@@ -253,8 +253,8 @@ export const HARNESS_CONTRACTS: Readonly<Partial<Record<AgentId, HarnessContract
       entryName === "cursor" ? ["agent", "--version"] : ["--version"],
     pattern: /^(\d{4}\.\d{2}\.\d{2})/,
     min: "2026.07.23",
-    // Ceiling 2026.11.05 from the 2026-11-06 live gate (probes A, B, J, and P; the others are unsupported by contract).
-    maxAudited: "2026.11.05",
+    // Ceiling 2026.12.10 from the 2026-12-11 to 2026-12-13 live runs on macOS (docs/harnesses.md names them).
+    maxAudited: "2026.12.10",
   },
   droid: {
     scheme: "semver",
@@ -346,23 +346,25 @@ export const FEATURE_FLOORS: Readonly<
   // carrier, src/goose-experiment-run.ts), and the session build for
   // gemini, copilot, pi, qwen, and cline. Project settings: the build the
   // session wire or the experiment capture was recorded on (codex 0.166.0,
-  // kimi 2.5.2). The table below is the authority; this comment names why.
+  // kimi 2.5.2; agy 1.5.25, droid 0.221.0, goose 1.50.1, pi 0.85.1 and
+  // qwen 0.24.0 from the live probes of 2026-12-09). The table below is
+  // the authority; this comment names why.
   claude: { sessions: "2.1.280", "experiment-mcp": "2.1.280", "project-settings": "2.1.280" },
   zai: { sessions: "2.1.280", "experiment-mcp": "2.1.280", "project-settings": "2.1.280" },
   codex: { sessions: "0.159.3", "experiment-mcp": "0.165.0", "project-settings": "0.166.0" },
   kimi: { sessions: "2.5.2", "experiment-mcp": "2.3.2", "project-settings": "2.5.2" },
-  agy: { sessions: "1.2.14", "experiment-mcp": "1.5.25" },
-  aider: { sessions: "0.86.2" },
+  agy: { sessions: "1.2.14", "experiment-mcp": "1.5.25", "project-settings": "1.5.25" },
+  aider: { sessions: "0.86.2", "experiment-mcp": "0.86.2", "project-settings": "0.86.2" },
   opencode: { sessions: "1.18.18", "project-settings": "1.18.18", "experiment-mcp": "1.19.5" },
   gemini: { sessions: "0.60.0", "experiment-mcp": "0.60.0", "project-settings": "0.60.0" },
   copilot: { sessions: "1.0.85", "project-settings": "1.0.85", "experiment-mcp": "1.0.85" },
-  goose: { sessions: "1.50.1", "experiment-mcp": "1.50.1" },
-  cursor: { sessions: "2026.11.05" },
-  droid: { sessions: "0.221.0" },
-  pi: { sessions: "0.85.1", "experiment-mcp": "0.85.1" },
-  qwen: { sessions: "0.24.0", "experiment-mcp": "0.24.0" },
+  goose: { sessions: "1.50.1", "experiment-mcp": "1.50.1", "project-settings": "1.50.1" },
+  cursor: { sessions: "2026.11.05", "experiment-mcp": "2026.12.10", "project-settings": "2026.12.10" },
+  droid: { sessions: "0.221.0", "project-settings": "0.221.0", "experiment-mcp": "0.221.0" },
+  pi: { sessions: "0.85.1", "experiment-mcp": "0.85.1", "project-settings": "0.85.1" },
+  qwen: { sessions: "0.24.0", "experiment-mcp": "0.24.0", "project-settings": "0.24.0" },
   cline: { sessions: "3.0.74", "experiment-mcp": "3.0.74", "project-settings": "3.0.74" },
-  openhands: { sessions: "1.16.0", "project-settings": "1.16.0" },
+  openhands: { sessions: "1.16.0", "project-settings": "1.16.0", "experiment-mcp": "1.16.0" },
 };
 
 /** The scode release a harness's sandboxed launch needs, above the global

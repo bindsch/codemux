@@ -13,7 +13,8 @@ describe("opencode ordinary served-model limitation", () => {
     expect(command).toContain("--pure");
     expect(command).toContain("codemux/selected-model");
     expect(command.join(" ")).not.toContain("synthetic-key");
-    expect(SERVED_MODEL_EVIDENCE_HARNESSES.has("opencode")).toBe(false);
+    // OpenCode's wire names no served model; codemux's default-route meter does (tests/default-route-meter.test.ts).
+    expect(SERVED_MODEL_EVIDENCE_HARNESSES.has("opencode")).toBe(true);
   });
 
   test.each(["selected-model", "different-model"])("JSON model labels remain unproved: %s", (model) => {
@@ -28,17 +29,25 @@ describe("opencode ordinary served-model limitation", () => {
     expect(JSON.parse(result.stdout).codemux.served_model).toBeNull();
   });
 
-  test.each(["run.served-model-evidence", "check.provider-override.served-model"] as const)(
-    "%s records the native pure-mode and telemetry constraints", (feature) => {
+  test("the override check is carried by codemux's provider meter, not by OpenCode's wire", () => {
+    const state = RUN_DECLARATIONS.opencode["check.provider-override.served-model"];
+    expect(state.state).toBe("supported");
+    if (state.state !== "supported") throw new Error("missing opencode meter declaration");
+    // The check cell follows the run cell, which the default-route meter now carries.
+    expect(state.test).toBe("tests/default-route-meter.test.ts");
+    expect(state.note).toContain("provider meter");
+  });
+
+  test.each(["run.served-model-evidence"] as const)(
+    "%s comes from codemux's default-route meter, not from OpenCode's wire", (feature) => {
+      // OpenCode's own wire still names no served model (pure mode excludes
+      // an observer plugin, and telemetry substitutes the requested model);
+      // the meter in front of the provider's endpoint reads it instead.
       const state = RUN_DECLARATIONS.opencode[feature];
-      expect(state.state).toBe("harness-limitation");
-      if (state.state !== "harness-limitation") throw new Error("missing opencode limitation");
-      expect(state.reason).not.toContain("OPEN:");
-      expect(state.refusal).toBe("served_model: null");
-      // Read from installed bin/opencode 1.19.5 on 2026-11-09; the server
-      // plugin gate is UTF-16LE. It has no private-path or origin exception.
-      expect(state.evidence).toContain("let T=n.pure?[]:y.plugin_origins??[];");
-      expect(state.evidence).toContain("modelId:(Rt=j.modelId)!=null?Rt:Be.modelId");
+      expect(state.state).toBe("supported");
+      if (state.state !== "supported") throw new Error("missing opencode default-route declaration");
+      expect(state.test).toBe("tests/default-route-meter.test.ts");
+      expect(state.note).toContain("provider meter");
     }
   );
 });

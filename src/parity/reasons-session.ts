@@ -1,4 +1,4 @@
-import { limitation, supported } from "./features.js";
+import { supported } from "./features.js";
 
 export const CODEX_SESSION_TOOLS = supported("tests/session-codex-catalog.test.ts",
   "Native tool config is reapplied on fresh/resumed threads. Writable autonomy requires verified Codex >=0.166.0, a local model descriptor, and a sandbox-readable lifetime-scoped model_catalog_json file.");
@@ -7,13 +7,12 @@ export const CODEX_SESSION_PROJECT = supported("tests/session-codex-parity.test.
 export const CODEX_SESSION_PLAYWRIGHT = supported("tests/session-codex-playwright-pin.test.ts",
   "Requires sandbox and low autonomy; the trust-checked server rides the app-server -c overrides, the spawn re-stats its binary, and the record carries the flag for the resume probe.");
 
-export const AIDER_SESSION_PROJECT = limitation(
-  "Aider 0.86.2 project configuration supplies CLI options, but has no native per-tool permission-rule schema for a project-settings experiment.",
-  "2026-11-09: aider-chat 0.86.2 aider/args.py get_parser defines configargparse options; aider/main.py passes args.yes_always to InputOutput; aider/io.py confirm_ask has no project allow or deny rule lookup.",
-  "--experiment-project-settings applies to the", "tests/session-aider-refusals.test.ts",
-);
-export const AIDER_SESSION_MCP = limitation(
-  "Aider 0.86.2 has no MCP client, server configuration, or MCP tool registry; its optional Playwright scraper is not an MCP server.",
-  "2026-11-09: aider-chat 0.86.2 aider/args.py disable-playwright controls scraper installation; aider/commands.py cmd_web calls Scraper; aider/models.py send_completion builds tools only from coder functions.",
-  "--enable-playwright-mcp is supported only by", "tests/session-aider-refusals.test.ts",
-);
+/** Each note names the live session that proved it (2026-12-11). */
+export const AIDER_SESSION_SUPPORTED = {
+  project: supported("tests/aider-project-settings.test.ts",
+    "Every turn starts aider through codemux's isolated entry point with the flags of the allowlisted `.aider.conf.yml` keys, read again before each turn (src/aider-project-settings.ts). Requires --hermetic and scode. " +
+    "Live on 2026-12-11, Aider 0.86.2 on Linux with scode 0.7.0, through the provider override on a stand-in OpenAI-compatible endpoint: `codemux session -a aider --cwd <dir> --hermetic --experiment-project-settings --sandbox --auto low` with `read: CONVENTIONS.md`, `model: planted-model` and `openai-api-base: http://127.0.0.1:1/v1` exited 0 with `\"type\":\"assistant_message\",...,\"text\":\"MARKER-SEEN\"`; the same session without the flag answered `MARKER-ABSENT`."),
+  playwrightMcp: supported("tests/aider-playwright.test.ts",
+    "One tool loop and one sandboxed playwright-mcp server serve all turns of the session, so the browser keeps its pages between turns; both stop when the session ends. Requires a provider override, scode and --auto low. " +
+    "Live on 2026-12-11, Aider 0.86.2 on Linux with scode 0.7.0, through the provider override on a stand-in OpenAI-compatible endpoint that asks for `browser_navigate` on https://example.com: `codemux session -a aider --cwd <dir> --sandbox --auto low --enable-playwright-mcp` exited 0 with an assistant_message that holds `Page Title: Example Domain`."),
+} as const;

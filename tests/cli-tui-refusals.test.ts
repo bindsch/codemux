@@ -63,10 +63,19 @@ describe("CLI - tui pre-launch usage refusals exit 64", () => {
       message: "--enable-playwright-mcp requires --sandbox",
     },
     {
-      label: "playwright MCP on an agent that cannot carry it",
+      // Cursor's server file belongs to one run or one session turn.
+      label: "playwright MCP on the cursor TUI",
+      binaries: { "cursor-agent": "exit 0" },
+      argv: ["tui", "-a", "cursor", "--enable-playwright-mcp"],
+      message: "cursor --enable-playwright-mcp is available on run and session only",
+    },
+    {
+      // Aider's browser calls run in codemux's tool loop, which only run
+      // and session start.
+      label: "playwright MCP on the aider TUI",
       binaries: { aider: "exit 0" },
       argv: ["tui", "-a", "aider", "--enable-playwright-mcp"],
-      message: "--enable-playwright-mcp is supported only by claude, zai, opencode",
+      message: "aider --enable-playwright-mcp is available on run and session only",
     },
     {
       // The TUI override carries the run path's model requirement: a

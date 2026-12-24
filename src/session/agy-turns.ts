@@ -21,9 +21,9 @@ import {
 } from "./protocol.js";
 import { touchSession } from "./registry.js";
 import { addTurnUsage } from "./usage.js";
-import { AgyFinalize } from "./agy-finalize.js";
+import { AgyInterrupt } from "./agy-interrupt.js";
 
-export abstract class AgyTurns extends AgyFinalize {
+export abstract class AgyTurns extends AgyInterrupt {
   private loginAdvicePrinted = false;
 
   /** The CLI's resume claim succeeded: this process owns the record from
@@ -42,6 +42,7 @@ export abstract class AgyTurns extends AgyFinalize {
       return;
     }
     if (this.settled) return;
+    this.noteInitLine(line);
     this.applyParse(
       parseAgySessionLine(line, { knownConversationId: this.conversationId }),
       line
@@ -103,6 +104,8 @@ export abstract class AgyTurns extends AgyFinalize {
           this.ack(inputSeq, false, "text_too_long");
           return;
         }
+        // The process is being replaced after an interrupt whose turn a late result completed.
+        if (this.interrupting) { this.ack(inputSeq, false, "busy"); return; }
         this.ack(inputSeq, true);
         // The acknowledgement itself can be the event that breaches the
         // outbound bound and ends the session. The end path then recorded
@@ -153,6 +156,11 @@ export abstract class AgyTurns extends AgyFinalize {
       case "shutdown": {
         this.ack(inputSeq, true);
         void this.finish("shutdown", 0);
+        return;
+      }
+      case "interrupt": {
+        this.ack(inputSeq, true);
+        this.interruptTurn();
         return;
       }
     }
@@ -241,6 +249,7 @@ export abstract class AgyTurns extends AgyFinalize {
       if (this.settled) return;
     }
     const turnId = this.fsm.activeTurn;
+    this.disarmTurnTimer();
     if (parse.responseText !== null) {
       this.emit(
         buildEvent(++this.seq, this.sessionIdOrEmpty(), "assistant_message", rawLine, {
@@ -348,6 +357,7 @@ export abstract class AgyTurns extends AgyFinalize {
       })
     );
     this.turnStartedAt.set(turnId, Date.now());
+    this.armTurnTimer();
     return turnId;
   }
 }

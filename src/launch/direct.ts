@@ -6,6 +6,7 @@ import { collectCodexNativeCost } from "../codex-native-cost.js";
 import { withKimiPrivateState } from "../kimi-auth-state.js";
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
 import { runCapturedCommand } from "../process-runner.js";
+import { withSharedClaudeLogin } from "../claude-shared-login.js";
 import {
   trustCheckedCommandChecks,
   trustCheckedCommandPaths,
@@ -13,6 +14,7 @@ import {
 import { launchRedirectCheck } from "../cli-runtime.js";
 import type { RunRequest, RunResult } from "../types.js";
 import { validateWorkingDirectory } from "../validation.js";
+import { eventsSink } from "./events-out.js";
 
 /**
  * The one direct spawn: builds and runs the harness command outside any
@@ -62,19 +64,24 @@ export async function runDirect(
     cwd
   );
   const stdinInput = adapter.getStdinInput(request);
-  const raw = await withKimiPrivateState(originalCommand, env, cwd, (publishState) => runCapturedCommand(command, {
+  // An unsandboxed Claude launch on the operator's login reads and rotates
+  // the same Keychain item as a sandboxed one with the grant, so it takes a
+  // shared-login slot too; the wait counts against the timeout.
+  const raw = await withSharedClaudeLogin({ agentId: adapter.id, sandboxed: false, env }, request.timeoutMs,
+  ({ guardEnv, ...budget }) => withKimiPrivateState(originalCommand, env, cwd, (publishState) => runCapturedCommand(command, {
     cwd,
-    env,
+    env: guardEnv === undefined ? env : { ...env, ...guardEnv },
     stdinInput,
     // The adapter's repeating rule (review round 153): the run path and
     // the sandboxed path in launch.ts feed the same carrier.
     stdinRepeats: adapter.stdinRepeats(request),
-    timeoutMs: request.timeoutMs,
+    stdinFifo: adapter.stdinNeedsPipe(request),
+    ...budget,
     // A harness whose stream outgrows the capture bound (opencode's JSON
     // event lines carry every tool's output) hung its fold on the context;
     // the runner streams stdout through it, and processRunResult reads the
     // folded reply and usage back off the same object (review ul4).
-    stdoutSink: context.stdoutSink,
+    stdoutSink: eventsSink(adapter, request, context),
     onSignaled: async () => { try { publishState(); } finally { await onSignaled(); } },
     requiredPaths,
     checks: [
@@ -82,14 +89,14 @@ export async function runDirect(
       ...(playwrightCheck === null ? [] : [playwrightCheck]),
       ...(redirectCheck === null ? [] : [redirectCheck]),
     ],
-  }));
+  })));
   await collectCodexNativeCost(raw, request, context, {
     command, checks, env, onSignaled,
     // The cost read reuses the session config keys, so it needs the same
     // version gate the run itself used: without it a direct 0.169+ cost
     // read sends the two removed keys and the client warns again.
     harnessVersion: context.harnessVersion,
-    options: { cwd, sandboxed: false, autonomy: request.autonomy ?? "read-only",
+    options: { agentId: adapter.id, cwd, sandboxed: false, autonomy: request.autonomy ?? "read-only",
       envOmissions: adapter.getEnvOmissions() },
   }, adapter.providerOverrideActive());
   return raw;

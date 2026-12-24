@@ -1,4 +1,5 @@
 /** Capture billing evidence before interpreting success or failure. */
+import { maxCharge, maxTokens } from "./cumulative-usage.js";
 import type { Settlement } from "./governor.js";
 import type { UpstreamConfig } from "./provider.js";
 import { hasNativeToolCharge, usageFromAnthropic, usageFromOpenAI, type CompletionUsage } from "./usage.js";
@@ -19,6 +20,9 @@ export class ResponseAccounting {
   private priceKnown = true;
   private countsComplete = false;
   private fieldsValid = true;
+  /** The latest usage event carried the provider's charge. A charge is the
+   * whole cost by itself; token counts are not needed to keep a budget. */
+  private chargeFinal = false;
 
   constructor(private readonly upstream: UpstreamConfig) {}
 
@@ -46,19 +50,26 @@ export class ResponseAccounting {
       ? usageFromAnthropic(value["usage"]) : usageFromOpenAI(value["usage"]);
     if (next?.priceKnown === false) this.priceKnown = false;
     if (next?.fieldsValid === false) this.fieldsValid = false;
-    this.countsComplete = next !== null && next.inputKnown !== false && next.outputKnown !== false;
-    if (next !== null) {
+    this.chargeFinal = next !== null && next.reportedCostUsd !== null;
+    if (next === null) this.countsComplete = false;
+    else {
       // Counts are cumulative. A charge-only event must retain earlier counts,
       // and a count-only event must not discard an already reported charge.
+      // Within one response no counter and no charge goes down: a later,
+      // smaller statement keeps the larger one (cumulative-usage.ts). A side
+      // an event leaves out reads as zero, so the earlier value stands.
       const previous = this.usage;
-      this.usage = {
+      const merged = {
         ...next,
         ...(next.inputKnown === false && previous !== null ? {
           input: previous.input, cacheRead: previous.cacheRead, cacheWrite: previous.cacheWrite, inputKnown: previous.inputKnown,
         } : {}),
         ...(next.outputKnown === false && previous !== null ? { output: previous.output, outputKnown: previous.outputKnown } : {}),
-        reportedCostUsd: next.reportedCostUsd ?? previous?.reportedCostUsd ?? null,
       };
+      this.usage = { ...merged, ...maxTokens(previous, merged), reportedCostUsd: maxCharge(previous?.reportedCostUsd ?? null, next.reportedCostUsd) };
+      // Judged on the merged counts: a last event with the charge alone
+      // leaves the earlier complete counts complete.
+      this.countsComplete = this.usage.inputKnown !== false && this.usage.outputKnown !== false;
       if (previous?.reportedCostUsd !== null && previous?.reportedCostUsd !== undefined && next.reportedCostUsd === null) {
         this.countsComplete = false;
       }
@@ -69,8 +80,8 @@ export class ResponseAccounting {
     return {
       usage: this.usage, servedModel: this.servedModel, finish, billable,
       priceKnown: this.priceKnown,
-      costKnown: completed && this.countsComplete && this.fieldsValid &&
-        (this.usage?.reportedCostUsd != null || this.priceKnown),
+      costKnown: completed && this.fieldsValid &&
+        (this.chargeFinal || (this.countsComplete && this.priceKnown)),
     };
   }
 }

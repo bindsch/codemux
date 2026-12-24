@@ -35,13 +35,13 @@ function scratch(): string {
 }
 
 describe("openhands session wiring", () => {
-  test("capabilities: live input and resume; nothing else", () => {
+  test("capabilities: live input, resume, interrupt and the permission channel", () => {
     expect(openhandsSessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
-      interrupt: false,
-      permissions: false,
+      interrupt: true,
+      permissions: true,
       deltas: false,
       file_changes: false,
       usage_stream: false,
@@ -104,7 +104,7 @@ describe("openhands session wiring", () => {
         sessionId: null,
         firstTurn: true,
         hermeticHome: null,
-        autonomy: "low",
+        autonomy: "medium",
       });
       expect(argv[argv.length - 1]).not.toBe("do the thing"); // never argv text
       const fileFlag = argv.indexOf("--file");
@@ -149,7 +149,7 @@ describe("openhands session wiring", () => {
       const argv = OPENHANDS_DRIVER_PROFILE.buildTurnCommand({
         onSettled: (cleanup) => { cleanups.push(cleanup); },
         text: "fresh turn", sessionId: null, firstTurn: true,
-        hermeticHome: null, autonomy: "low",
+        hermeticHome: null, autonomy: "medium",
       });
       const path = argv[argv.indexOf("--file") + 1] as string;
       expect(readFileSync(path, "utf8")).toBe("fresh turn");

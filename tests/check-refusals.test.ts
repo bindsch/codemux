@@ -163,16 +163,16 @@ printf 'OK\\n'; printf ran >> ${JSON.stringify(ranMarker)}; exit 0`,
 
   test("an adapter refusal wins over the quota gate (round 12, edges 3)", async () => {
     // check used to run the gate before the request reached the adapter,
-    // so a drained account reported the quota refusal and hid opencode's
-    // plain --tools none refusal. The request is validated first, as run
+    // so a drained account reported the quota refusal and hid the adapter's
+    // plain --tools none refusal (OpenHands is the harness that has one). The request is validated first, as run
     // validates it; the fake usagemux answers a below-ceiling window, so a
     // gate-first order would print the quota text instead.
     const drained = JSON.stringify({
       schemaVersion: "1",
       generatedAt: new Date().toISOString(),
       results: [{
-        client: "opencode",
-        provider: "opencode",
+        client: "openhands",
+        provider: "openhands",
         status: "ok",
         source: null,
         plan: null,
@@ -185,16 +185,16 @@ printf 'OK\\n'; printf ran >> ${JSON.stringify(ranMarker)}; exit 0`,
       }],
     });
     const fake = createFakeBinaryEnv({
-      opencode: "exit 0",
+      openhands: "exit 0",
       usagemux: `printf '%s' '${drained}'`,
     });
     try {
       const { stderr, exitCode } = await runCli(
-        ["check", "-a", "opencode", "--tools", "none", "--no-sandbox", "--auto", "high"],
+        ["check", "-a", "openhands", "--hermetic", "--no-sandbox", "--auto", "high"],
         fake.env
       );
       expect(exitCode).toBe(64);
-      expect(stderr).toContain("opencode --tools none requires --hermetic");
+      expect(stderr).toContain("openhands --hermetic requires the provider override");
       expect(stderr).not.toContain("quota gate");
     } finally {
       fake.cleanup();

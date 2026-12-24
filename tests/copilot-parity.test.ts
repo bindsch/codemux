@@ -166,7 +166,7 @@ describe("copilot prompt and tool carriers", () => {
 
   test("MCP uses the native JSON carrier and returns the same executable trust check", () => {
     const built = buildCopilotPlaywrightMcp(true, {
-      enabled: true, binaryPath: "/usr/bin/true", forbiddenRoot: process.cwd(), pathEnv: "",
+      enabled: true, binaryPath: "/usr/bin/true", forbiddenRoot: process.cwd(), pathEnv: "", autonomy: "high",
     });
     expect(built.args[0]).toBe("--additional-mcp-config");
     expect(JSON.parse(built.args[1]!)).toEqual({ mcpServers: { playwright: {
@@ -194,7 +194,8 @@ describe("copilot reporting", () => {
   });
   test("native model metadata and requested models never claim served identity", () => {
     const subagent = JSON.stringify({ type: "assistant.message", agentId: "child", data: { content: "other", model: "other" } });
-    const output = copilotResult(result(`${wire()}\n${subagent}`), { ...request, model: "requested" });
+    // Before the result line: nothing may follow it (review 20, edges 7).
+    const output = copilotResult(result(`${subagent}\n${wire()}`), { ...request, model: "requested" });
     expect(output.success).toBe(true);
     expect(output.servedModel).toBeNull();
     expect(JSON.parse(output.stdout).codemux.served_model).toBeNull();

@@ -12,6 +12,8 @@ import type { ProviderOverride } from "../provider-override.js";
 import type { RunRequest } from "../types.js";
 import { UsageRefusalError } from "../validation.js";
 import { writeQwenRunSettings } from "../qwen-effort.js";
+import { plantOpenhandsAgentSettings } from "../openhands-agent-settings.js";
+import { openhandsRunAgentSettings, readOpenhandsStoredAgent } from "../openhands-plain-settings.js";
 import type { CallerHarnessHome } from "./harness-home.js";
 import type { TurnAgentId } from "./turn-driver-types.js";
 
@@ -57,6 +59,9 @@ export function prepareCallerTurnContext(input: {
   override: (ProviderOverride & { baseUrl: string; apiKey: string }) | null;
   model: string | undefined;
   printOnly?: boolean;
+  /** --permission-policy deny (qwen: the system settings layer turns off
+   * the tool commands a caller-owned home may configure). */
+  denyPolicy?: boolean;
 }): RunContext {
   const { agent, adapter, request, home, override } = input;
   const model = input.model ?? override?.model;
@@ -68,7 +73,7 @@ export function prepareCallerTurnContext(input: {
     }
     if (input.printOnly) {
       const mcp = buildPlaywrightSandboxMcp(request.sandboxed, {
-        enabled: request.enablePlaywrightMcp, pathEnv: adapter.executionPathEnv(), forbiddenRoot: request.cwd,
+        enabled: request.enablePlaywrightMcp, pathEnv: adapter.executionPathEnv(), forbiddenRoot: request.cwd, autonomy: request.autonomy,
       });
       return { piProviderAgentDir: { path: directory, finalize: () => {} },
         ...(mcp.check === null ? {} : { piMcpExtension: { path: join(directory, ".codemux", "preview", "playwright.mjs"),
@@ -80,7 +85,7 @@ export function prepareCallerTurnContext(input: {
   if (agent === "gemini") {
     const geminiDir = input.printOnly ? join(home.dir, ".gemini") : callerDirectory(home.dir, ".gemini");
     const mcp = geminiPlaywrightSettings(request.sandboxed, request.enablePlaywrightMcp,
-      adapter.executionPathEnv(), request.cwd);
+      adapter.executionPathEnv(), request.cwd, request.autonomy);
     return { geminiHermeticHome: { home: home.dir, geminiDir, finalize: () => {} },
       playwrightMcpCheck: mcp.check };
   }
@@ -89,12 +94,19 @@ export function prepareCallerTurnContext(input: {
     if (input.printOnly) return { droidProviderSettings: { path: join(home.dir, ".factory", ".codemux", "preview", "settings.json"), finalize: () => {} } };
     return { droidProviderSettings: writeDroidProviderSettings(callerDirectory(home.dir, ".factory"), override, model) };
   }
-  if (agent === "qwen") return request.effort === undefined && override?.maxContextTokens === undefined ? {} : {
+  if (agent === "qwen") return request.effort === undefined && override?.maxContextTokens === undefined && input.denyPolicy !== true ? {} : {
     qwenEffortSettings: input.printOnly ? { path: join(home.dir, ".qwen", ".codemux", "preview", "settings.json"), finalize: () => {} }
     : writeQwenRunSettings(callerDirectory(home.dir, ".qwen"), {
       effort: request.effort, contextWindowTokens: override?.maxContextTokens,
+      ...(input.denyPolicy === true ? { denyToolCommands: true } : {}),
     }),
   };
+  // The caller's own agent settings take the level: OpenHands has no other
+  // carrier, and what an explicit option needs stays in the caller's home.
+  if (agent === "openhands" && request.effort !== undefined && !input.printOnly) {
+    const persistence = callerDirectory(home.dir, ".openhands");
+    plantOpenhandsAgentSettings(persistence, openhandsRunAgentSettings(readOpenhandsStoredAgent(persistence), model ?? "codemux-placeholder", { effort: request.effort }));
+  }
   // Copilot RPC applies the provider in its session configuration. OpenHands
   // writes its prompt through the session profile under the caller root.
   return {};

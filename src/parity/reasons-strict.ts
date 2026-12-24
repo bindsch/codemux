@@ -6,81 +6,71 @@ const test = "tests/sandbox-strict-live-evidence.test.ts";
 const grantsTest = "tests/sandbox-strict-grants.test.ts";
 const liveOk = (harness: string, probe: string, condition: string) => supported(grantsTest,
   `Live on 2026-12-08, macOS, scode 0.7.0, ${harness}: ${probe} under --sandbox-strict answered OK (exit 0). ${condition}`);
-const openCodeScode = "Requires scode 0.6.7 or newer; an older scode refuses the ordinary launch with exit 64.";
+const openCodeScode = "A strict launch on the operator's home runs with a cache and a state directory of its own under OpenCode's data directory (.codemux-strict) and is granted nothing writable in the operator's cache, state, or install directory. Requires scode 0.6.7 or newer; an older scode refuses the ordinary launch with exit 64.";
 const cursorScode = "Requires scode 0.6.7 or newer for the read-only grant of the launcher's directory.";
-
+/** Headless probes of 2026-12-09: run, check, and one session turn each answered OK. */
+const headless = (harness: string, platform: "macOS" | "Linux", launch: string, condition: string, date = "2026-12-09") => {
+  const cell = (probe: string) => supported(grantsTest,
+    `Live on ${date}, ${platform}, scode 0.7.0, ${harness}: ${probe} under --sandbox-strict answered OK (exit 0), ${launch}. ${condition}`);
+  return { run: cell("a run"), check: cell("a check"), session: cell("one session turn") };
+};
+const LOGIN = "from the plain launch on the harness's own login";
+const OVERRIDE = "through the provider override on a GLM 5.3 endpoint (the harness has no login on the probe machines)";
+const HOOKS = "Hook programs outside the project and the harness state need the sandboxAllowRo configuration list.";
+/** A strict TUI on macOS needs the scode release that allows terminal control requests under --strict. */
+const TUI_FLOOR = "On macOS a strict TUI requires scode 0.7.1 or newer (src/cli-runtime/strict-tui-scode-floor.ts); an older scode refuses the launch with exit 64.";
+/** A TUI cell whose live probe (codemux check --tui) answered under strict. */
+const tuiOk = (harness: string, platform: "macOS" | "Linux", scode: string, launch: string, condition = "", date = "2026-12-13") => supported(grantsTest,
+  `Live on ${date}, ${platform}, scode ${scode}, ${harness}: the TUI probe (codemux check --tui) under --sandbox-strict answered OK (exit 0), ${launch}. ${TUI_FLOOR}${condition === "" ? "" : ` ${condition}`}`);
+const STRICT_HOME_TUI = "The TUI runs from the private home a strict run uses (src/strict-tui-launch.ts), created for the launch and removed when the TUI exits.";
 /** Strict cells with a passing live probe. Every other strict cell stays a limitation. */
 export const STRICT_SUPPORTED = {
-  opencode: {
-    run: liveOk("OpenCode 1.19.5", "a plain run", openCodeScode),
-    check: liveOk("OpenCode 1.19.5", "a plain check", openCodeScode),
-    session: liveOk("OpenCode 1.19.5", "one plain session turn", openCodeScode),
-  },
+  opencode: headless("OpenCode 1.19.5", "Linux", LOGIN, openCodeScode, "2026-12-12"),
   cursor: {
     run: liveOk("Cursor 2026.12.04", "a plain run", cursorScode),
     check: liveOk("Cursor 2026.12.04", "a plain check", cursorScode),
+    session: supported(grantsTest, `Live on 2026-12-09, macOS, scode 0.7.0, Cursor 2026.12.04: one session turn under --sandbox-strict answered OK (exit 0), from the plain launch on the harness's own login, with codemux's stderr redirected to a file and to a pipe. ${cursorScode} The 2026-12-08 abort (exit 134) came from the session child inheriting a stderr file outside the sandbox; the session now copies such a stderr through a pipe.`),
   },
+  agy: headless("Antigravity 1.5.25", "Linux", LOGIN, "Requires scode 0.6.7 or newer for the exact-file read-only grant of the wrapped executable."),
+  claude: headless("Claude Code 2.1.317", "Linux", LOGIN, `${HOOKS} With it, a plain run on macOS (Claude Code 2.1.337) also answered OK.`),
+  codex: headless("Codex 0.169.0", "Linux", LOGIN, HOOKS),
+  zai: headless("Claude Code 2.1.337", "macOS", "from the plain Z.AI launch, with the operator's hook directories listed in sandboxAllowRo", HOOKS),
+  pi: headless("Pi 0.85.1", "Linux", OVERRIDE, "Strict grants the nearest package.json above the project read-only."),
+  cline: headless("Cline 3.0.74", "Linux", OVERRIDE, "A harness installed as a package outside the system roots gets its node_modules directory read-only."),
+  copilot: headless("Copilot 1.0.85", "Linux", OVERRIDE, "A harness installed as a package outside the system roots gets its node_modules directory read-only."),
+  droid: headless("Droid 0.221.0", "Linux", OVERRIDE, "The first session probe sent its shutdown during a slow first turn and was cut by the 30-second shutdown grace; two reruns answered OK."),
+  qwen: headless("Qwen 0.24.0", "Linux", OVERRIDE, "Every strict Qwen launch runs from a private Qwen home that inherits the settings file, because strict grants nothing under the operator's .qwen directory; a session keeps its home for its turns and a resume. The OAuth login path, which copies the access token only, has fixture coverage only."),
+  aider: headless("Aider 0.86.2", "Linux", OVERRIDE, "Strict grants the launcher's virtual environment and codemux's own Aider configuration files read-only. A plain Aider run prints its interface text around the answer line."),
+  openhands: headless("OpenHands 1.16.0", "Linux", OVERRIDE, "Strict grants the launcher's virtual environment read-only."),
+  goose: headless("Goose 1.50.1", "Linux", OVERRIDE, "Strict grants Goose's directories under the XDG state and data roots."),
+  kimi: headless("Kimi 2.7.2", "macOS", LOGIN, "Every strict Kimi launch runs from a private Kimi home that receives copies of the operator's config.toml, mcp.json, and AGENTS.md. Codemux grants that home, the operator's credentials directory, and the refresh-lock directory beside it, and nothing else under the operator's .kimi-code directory; the login stays shared because Kimi's 15-minute access token needs its rotating refresh token. For the native binary, which scode knows by name, scode itself also opens the operator's .kimi-code directory (its harness-state rule, as for Claude and Codex); the probe ran that binary. The npm package form gets codemux's three grants only and has fixture coverage only.", "2026-12-11"),
+  gemini: headless("Gemini 0.60.0", "Linux", "through the provider override on a loopback stand-in provider that answers OK (a sandbox probe; no model and no Google login were involved)",
+    "Every strict Gemini launch runs from a private home that inherits the settings file and receives an access-token-only copy of the login, because strict grants nothing under the operator's .gemini directory. Runs and checks need scode 0.6.7 or newer for it; an older scode refuses them with exit 64. The login path has fixture coverage only."),
 };
-const hookReason = "Strict does not grant operator hook programs outside the project or harness state. A blocked UserPromptSubmit hook can prevent the model call. Hermetic headless runs passed the live OK probe; ordinary runs with external hooks did not. Hermetic Codex and Z.AI sessions also answered OK in Round 3; Claude sessions remain untested because of quota. TUI has fixture coverage only.";
-const hookEvidence = "2026-11-11, scode 0.6.5 on macOS: an external agentstat hook script was denied with Operation not permitted; its Python loader exited 2. Codex 0.166.0 returned a zero-token turn and no last message. Claude Code 2.1.317 (including Z.AI) reported UserPromptSubmit operation blocked by hook. Matching hermetic runs returned OK. Codex source hooks/src/events/user_prompt_submit.rs treats exit 2 as a block; exec/src/event_processor_with_jsonl_output.rs drops HookCompleted events.";
-
-export const STRICT_LIMITATIONS = {
-  agy: limitation(
-    "Before scode 0.6.7, strict refuses env-wrapped executables outside system read grants with exit 64 at every wrapper depth. Scode 0.6.7+ uses exact-file --allow-ro grants. Runtime dependencies and hooks still need their own access; no newer live OK probe is claimed.",
-    "2026-11-11, scode 0.6.5 --help: --allow PATH Request recursive access (subject to policy precedence; repeatable); --ro Mount project directory read-only. No read-only path grant exists. A non-agent strict cat of ~/.local/bin/agy failed with Operation not permitted; the installed wrapped launch is refused before spawn.",
-    "strict sandbox cannot read env-wrapped executable", test),
-  opencode: limitation(
-    "The OpenCode TUI launch uses the same sandbox builder and strict runtime grants as run, check, and session, which answered OK live. No TUI was run live under strict, so no live TUI support is claimed. The remaining gap is the missing live TUI probe.",
-    "2026-12-08, OpenCode 1.19.5 with scode 0.7.0 on macOS: plain run, check, and one session turn under --sandbox-strict answered OK (exit 0); a hermetic strict run also answered OK. tests/sandbox-strict-grants.test.ts covers the grants by fixture. No TUI was started.",
-    "no live TUI run", test),
-  cline: limitation(
-    "Cline sessions use an env wrapper. Before scode 0.6.7, strict refuses installations outside system read grants. Scode 0.6.7+ uses exact-file --allow-ro grants. Cline is not installed locally, so no live strict support is claimed.",
-    "2026-11-11, scode 0.6.5 --help: --allow PATH Request recursive access; --ro applies only to the project. A fixture-backed Cline session outside system roots exits 64 naming its env-wrapped executable. No installed Cline binary was probed.",
-    "strict sandbox cannot read env-wrapped executable", test),
-  aider: pythonLauncherLimitation("Aider", "~/.local/pipx/venvs/aider-chat/bin/aider"),
-  openhands: pythonLauncherLimitation("OpenHands", "~/.local/share/uv/tools/openhands/bin/openhands"),
-  goose: limitation(
-    "On 2026-11-11 the installed Goose could not initialize its state database under strict. Strict now grants Goose's directories under the XDG state and data roots. No Goose login exists on the probe machine, so no live OK probe was run with the grants. The remaining gap is the missing live probe; every mode has fixture coverage only.",
-    "2026-11-11, default-model probe with scode 0.6.5: logging at ~/.local/state/goose/logs failed with File exists, then session_manager.rs:930 panicked creating the session database directory; exit 1. No OK answer. 2026-12-08: tests/sandbox-strict-grants.test.ts covers the state and data grants by fixture; no live probe was run.",
-    "Failed to create session database directory", test),
+/** The TUI cells. Supported only with a live TUI answer under strict. */
+export const STRICT_TUI = {
+  agy: tuiOk("Antigravity 1.5.29", "Linux", "0.7.0", LOGIN),
+  codex: tuiOk("Codex 0.169.0", "Linux", "0.7.0", LOGIN, HOOKS),
+  claude: tuiOk("Claude Code 2.1.317", "Linux", "0.7.0", LOGIN,
+    `${HOOKS} On 2026-12-13 the same probe on that host started the TUI under strict and submitted the prompt, and the account's weekly limit refused it. Z.AI, which runs the Claude Code binary (2.1.337), answered under strict on macOS with scode 0.7.1 that day.`, "2026-12-09"),
+  zai: tuiOk("Claude Code 2.1.337", "macOS", "0.7.1", "from the plain Z.AI launch", HOOKS),
+  cursor: tuiOk("Cursor 2026.12.10", "macOS", "0.7.1", LOGIN, cursorScode),
+  pi: tuiOk("Pi 0.85.1", "Linux", "0.7.0", OVERRIDE),
+  cline: tuiOk("Cline 3.0.74", "Linux", "0.7.0", OVERRIDE),
+  copilot: tuiOk("Copilot 1.0.85", "Linux", "0.7.0", OVERRIDE),
+  aider: tuiOk("Aider 0.86.2", "Linux", "0.7.0", OVERRIDE,
+    "The TUI reads the operator's .aider.conf.yml; a file its read list names outside the project needs the sandboxAllowRo configuration list."),
+  openhands: tuiOk("OpenHands 1.16.0", "Linux", "0.7.0", OVERRIDE),
+  opencode: tuiOk("OpenCode 1.19.5", "Linux", "0.7.0", "through the provider override on a GLM 5.3 endpoint", openCodeScode),
+  qwen: tuiOk("Qwen 0.24.0", "Linux", "0.7.0", OVERRIDE, STRICT_HOME_TUI),
+  goose: tuiOk("Goose 1.50.1", "Linux", "0.7.0", OVERRIDE,
+    "An override TUI starts `goose session`: bare `goose` with no Goose config file opens the provider setup screen and ignores the override."),
+  gemini: tuiOk("Gemini 0.60.0", "Linux", "0.7.0",
+    "through the provider override on a loopback stand-in provider that answers the probe word (a sandbox probe; no model and no Google login were involved)", STRICT_HOME_TUI),
   droid: limitation(
-    "Local validation limitation: the default-model probe failed on upstream authentication. No strict runtime success is claimed; this is not a demonstrated sandbox denial.",
-    "2026-11-11, Droid 0.221.0 default-model strict probe: HTTP 503 auth_unavailable for claude-fable-5-1, exit 1. No denied filesystem path or OK answer.",
-    "auth_unavailable", test),
-  gemini: nodePackageLimitation("Gemini", " Strict does not grant Gemini's settings directory (it holds settings the CLI later loads outside a sandbox, and ~/.gemini also Antigravity's login token), so an ordinary strict launch still fails there."),
-  pi: nodePackageLimitation("Pi", ""),
-  qwen: nodePackageLimitation("Qwen", " Strict does not grant Qwen's settings directory (~/.qwen holds settings the CLI later loads outside a sandbox), so an ordinary strict launch still fails there."),
-  codex: limitation(hookReason, hookEvidence, "codex exited 0 with an empty answer", test),
-  claude: limitation(hookReason, hookEvidence, "UserPromptSubmit operation blocked by hook", test),
-  zai: limitation(hookReason, hookEvidence, "UserPromptSubmit operation blocked by hook", test),
-  kimi: limitation(
-    "On 2026-11-11 Kimi 2.5.2 aborted under strict: it watches the shared .agents directory, which was outside its scode state grant. With scode 0.6.7 or newer, strict now grants that directory read-only when the launch keeps HOME. No Kimi probe was run with the grant. The remaining gap is the missing live probe; every mode has fixture coverage only.",
-    "2026-11-11, installed Kimi 2.5.2 with scode 0.6.5: watch on ~/.agents raised EPERM; codemux exited 1 with an empty answer. The next clerk probe stopped before launch at 0% remaining quota. The installed main.cjs stack names Actor.start and syscall watch. 2026-12-08: tests/sandbox-strict-grants.test.ts covers the grant by fixture; no live probe was run.",
-    "EPERM", test),
-  cursorSession: limitation(
-    "A strict Cursor session turn aborts at startup: the cursor process exits 134 inside Node's InitializeOncePerProcess, with the same grants under which strict run and check answer OK. The same session without --sandbox-strict answers. The cause has not been found.",
-    "2026-12-08, Cursor 2026.12.04 with scode 0.7.0 on macOS: one session turn under --sandbox-strict printed a native stack trace naming node::InitializeOncePerProcessInternal; codemux reported that the cursor turn printed no result object (exited with code 134) and ended the session with harness_failed. The same session without --sandbox-strict answered OK (exit 0).",
-    "the cursor turn printed no result object (exited with code 134)", test),
-  cursor: limitation(
-    "The Cursor TUI launch uses the same sandbox builder and strict runtime grants as run and check, which answered OK live. No TUI was run live under strict, and a strict session turn aborts, so no live TUI support is claimed. The remaining gap is the missing live TUI probe.",
-    "2026-12-08, Cursor 2026.12.04 with scode 0.7.0 on macOS: plain run and check under --sandbox-strict answered OK (exit 0); a strict session turn exited 134. tests/sandbox-strict-grants.test.ts covers the launcher-directory grant by fixture. No TUI was started.",
-    "no live TUI run", test),
-  copilot: limitation(
-    "Local validation limitation: the default-model probe is refused because an ancestor repository carries executable configuration. No live strict support is claimed.",
-    "2026-11-11, default-model strict probe from the worktree's scratch directory: exit 64, Copilot refuses repository executable configuration at the worktree's .claude/settings.json. No sandbox was started, so there is no denied path.",
-    "Copilot refuses repository executable configuration", test),
+    "Interactive Droid asks for a Factory account login before it accepts a prompt, also under a provider override, and no probe machine holds that login. The Droid TUI launch uses the same sandbox builder and strict runtime grants as run, check, and session, which answered OK live through the override. The remaining gap is a live TUI answer under strict from a signed-in Droid.",
+    "2026-12-13, Droid 0.221.0 on Linux with scode 0.7.0: codemux check --tui under --sandbox-strict through the provider override stopped at 'Please login with your Factory account' (exit 1: the harness asks for a login). The same screen appeared without strict on 2026-12-09, and on macOS on 2026-12-12, where Droid is not signed in either. tests/sandbox-strict-grants.test.ts covers the grants by fixture.",
+    "the harness asks for a login", test),
+  kimi: tuiOk("Kimi 2.10.0", "macOS", "0.7.1", LOGIN,
+    `${STRICT_HOME_TUI} The home carries Kimi's own .skip-migration-from-kimi-cli marker: without it Kimi 2.10.0 opens the kimi-cli import dialog on a new home and never reaches the prompt. The probe used the clerk model and typed its prompt a second time, because Kimi 2.10.0 discards input while its fullscreen interface starts. The same probe answered on Linux with scode 0.7.0 that day.`),
 };
-
-function nodePackageLimitation(name: string, stateGrant: string) {
-  return limitation(
-    `On 2026-11-11 the installed Node harness could not read the nearest package.json above the strict probe project. With scode 0.6.7 or newer, strict now grants that one manifest read-only by exact path; no broad ancestor grant is added.${stateGrant} No ${name} login exists on the probe machine, so no live OK probe was run with the grant. The remaining gap is the missing live probe; every mode has fixture coverage only.`,
-    "2026-11-11, default-model strict probe under the codemux worktree with scode 0.6.5 and Node 26.12.1: Cannot read package config at the worktree's package.json: operation not permitted; ERR_INVALID_PACKAGE_CONFIG, exit 1. No OK answer. 2026-12-08: tests/sandbox-strict-grants.test.ts covers the manifest grant by fixture; no live probe was run.",
-    "ERR_INVALID_PACKAGE_CONFIG", test);
-}
-
-function pythonLauncherLimitation(name: string, launcher: string) {
-  return limitation(
-    `On 2026-11-11 the installed Python launcher could not start under strict. With scode 0.6.7 or newer, strict now grants the launcher's virtual environment read-only, and its base interpreter when that is outside the system roots. No ${name} login exists on the probe machine, so no live OK probe was run with the grants. The remaining gap is the missing live probe; every mode has fixture coverage only.`,
-    `2026-11-11, default-model probe with scode 0.6.5: sandbox-exec execvp of ${launcher} failed: Operation not permitted; exit 71. No OK answer. 2026-12-08: tests/sandbox-strict-grants.test.ts covers the environment grants by fixture; no live probe was run.`,
-    "Operation not permitted", test);
-}

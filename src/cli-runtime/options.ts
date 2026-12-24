@@ -4,7 +4,7 @@
 import { isAbsolute } from "node:path";
 import type { SandboxPolicyOverrides } from "../sandbox-policy.js";
 import { SCODE_TRUST_LEVELS, type ScodeTrustLevel } from "../sandbox.js";
-import { AUTONOMY_LEVELS, REASONING_EFFORT_LEVELS, TOOL_SELECTIONS, isAutonomyLevel, isReasoningEffort, isToolSelection, type AdapterCapabilities, type AgentId, type AutonomyLevel, type ReasoningEffort, type ToolSelection } from "../types.js";
+import { AUTONOMY_LEVELS, REASONING_EFFORT_LEVELS, TOOL_SELECTIONS, isAutonomyLevel, isReasoningEffort, isToolSelection, type AdapterCapabilities, type AgentId, type NoneLaunch, type AutonomyLevel, type ReasoningEffort, type ToolSelection } from "../types.js";
 import { canonicalSandboxBlockPaths } from "../session/registry/format.js";
 import { BUDGET_USD_PATTERN, MAX_PASSTHROUGH_ENV_NAMES, UsageRefusalError, validateEnvironmentNames } from "../validation.js";
 
@@ -253,12 +253,32 @@ export function resolveAutonomyForAdapter(
   return requested;
 }
 
+/** The launch a native `none` would apply to; the adapter says whether it can turn thinking off there. */
+export interface NoneScope {
+  adapter: { nativeNoneFallback(model?: string, passthroughEnv?: readonly string[], cwd?: string, launch?: NoneLaunch): string | null };
+  model?: string; passthroughEnv?: readonly string[]; cwd?: string;
+  /** The kind of launch: a harness whose off switch exists only on some kinds needs it (agy). */
+  launch?: NoneLaunch;
+  /** Where the one warning line goes; stderr by default. */
+  warn?: (line: string) => void;
+}
+
 export function resolveEffortForAdapter(
   agentId: AgentId,
   caps: AdapterCapabilities,
-  requested?: ReasoningEffort
+  requested?: ReasoningEffort,
+  scope?: NoneScope
 ): ReasoningEffort | undefined {
   if (!requested) return undefined;
+  // A native `none` that this launch cannot verify keeps the old meaning:
+  // no effort setting, the same exit code, and one line that says so.
+  if (requested === "none" && caps.effortLevels.includes("none") && scope !== undefined) {
+    const reason = scope.adapter.nativeNoneFallback(scope.model, scope.passthroughEnv, scope.cwd, scope.launch);
+    if (reason !== null) {
+      (scope.warn ?? ((line: string) => console.error(line)))(`Warning: ${agentId} --effort none: ${reason}; no effort setting was sent`);
+      return undefined;
+    }
+  }
   // Preserve native `none` where declared. Without that native value,
   // omit effort configuration, including on agents with no effort support.
   if (requested === "none" && !caps.effortLevels.includes("none")) {

@@ -131,7 +131,8 @@ export function carryOpencodeModelState(
   // the read cannot substitute another file (round 28, edges 5).
   let fd: number;
   try {
-    fd = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Non-blocking: a FIFO at the name fails the type check below, where a blocking open would wait for a writer.
+    fd = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return undefined;

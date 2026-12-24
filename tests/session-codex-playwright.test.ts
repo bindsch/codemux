@@ -36,7 +36,11 @@ describe("a codex session's --enable-playwright-mcp", () => {
       expect(outcome.stdout).toContain("app-server");
       const line = outcome.stdout.split("\n").find((entry) => entry.includes("mcp_servers.playwright.command="));
       expect(line).toBeDefined();
-      expect(line).toContain("playwright-mcp");
+      // A session runs at low: the command is codemux's tool filter, and
+      // the binary is the last of its arguments (src/playwright-code-filter.ts).
+      const args = outcome.stdout.split("\n").find((entry) => entry.includes("mcp_servers.playwright.args="));
+      expect(args).toContain("mcp-tool-filter-main.ts");
+      expect(args).toContain("playwright-mcp");
       expect(outcome.exitCalls).toEqual([]);
     } finally {
       removeDir(root);

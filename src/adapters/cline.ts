@@ -1,3 +1,5 @@
+import { shadowsHermeticInstructions } from "../hermetic-shadow.js";
+import { gitCertainRoot } from "../git-certain-root.js";
 import { BaseAdapter } from "./base.js";
 import type { LaunchIntent } from "../types.js";
 import { assertNoClineProjectExecutionConfig } from "../project-safety.js";
@@ -6,6 +8,7 @@ import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
 import { clineResult } from "../result-envelope/cline.js";
 import { CLINE_PROVIDER, clineProvider, createClineConfig, type ClineRunContext } from "../cline-config.js";
 import { loginHome } from "../harness-health.js";
+import { brandStateRoot } from "../harness-state-roots.js";
 import { join } from "node:path";
 import { assertCleanInstructionFiles } from "../clean-cwd.js";
 import { buildPlaywrightSandboxMcp } from "../mcp.js";
@@ -46,7 +49,7 @@ export class ClineAdapter extends BaseAdapter {
       hermeticRequiresProviderOverride: true,
       supportsToolSelection: true,
       supportsResultJson: true,
-      supportsProviderOverride: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's provider meter on an override run
     };
   }
 
@@ -83,7 +86,7 @@ export class ClineAdapter extends BaseAdapter {
     // a prepared configuration still refuses here and in getRunEnv.
     const hermeticHome = request.hermetic
       ? context === undefined
-        ? join(loginHome(this.environment), ".cline", ".codemux-unprepared")
+        ? join(brandStateRoot("cline", loginHome(this.environment)), ".codemux-unprepared")
         : context.clineConfig?.home
       : undefined;
     if (request.hermetic) {
@@ -101,12 +104,19 @@ export class ClineAdapter extends BaseAdapter {
     // A space satisfies that guard without exposing the caller's prompt in argv.
     // main.ts:1142-1152 appends the piped prompt after two newlines (read 2026-11-09):
     // https://github.com/cline/cline/blob/cli-v3.0.74/apps/cli/src/main.ts#L1142-L1152
+    // The installed 3.0.74 binary reads stdin only when descriptor 0 is a
+    // FIFO or a regular file (`fstat(0).isFIFO() || isFile()`; read in the
+    // compiled bundle and observed live, 2026-12-09): with a socket it runs
+    // on the space alone and ends with "prompt cannot be empty". The run
+    // therefore asks for a real pipe (stdinNeedsPipe).
     cmd.push("--", " ");
     // Keep the private HOME authoritative when a check adds its control HOME.
     return request.hermetic ? ["env", `HOME=${hermeticHome!}`, ...cmd] : cmd;
   }
 
   override getStdinInput(request: RunRequest): string { return request.prompt; }
+
+  override stdinNeedsPipe(_request: RunRequest): boolean { return true; }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: ClineRunContext): RunResult {
     // The answer replaces the --json capture; the hermetic check scans the
@@ -135,11 +145,13 @@ export class ClineAdapter extends BaseAdapter {
       experimentMcp: request.experimentMcp, passthroughEnv: request.passthroughEnv,
     });
     if (request.hermetic) {
-      if (!request.cwd) throw new UsageRefusalError("cline --hermetic requires an explicit --cwd owned by this run");
+      const shadowed = shadowsHermeticInstructions(request);
+      if (!request.cwd && !shadowed) throw new UsageRefusalError("cline --hermetic requires an explicit --cwd owned by this run");
       // cli-v3.0.74 has no project discovery suppression switch (read 2026-11-09):
       // https://github.com/cline/cline/blob/cli-v3.0.74/sdk/packages/shared/src/storage/paths.ts#L495-L639
-      if (!request.experimentProjectSettings) {
-        assertCleanInstructionFiles("cline", cwd, ["AGENTS.md", ".cline", ".clinerules", ".agents", ".claude/skills"]);
+      // Inside scode the files are hidden instead (src/hermetic-shadow.ts).
+      if (!request.experimentProjectSettings && !shadowed) {
+        assertCleanInstructionFiles("cline", cwd, ["AGENTS.md", ".cline", ".clinerules", ".agents", ".claude/skills"], undefined, undefined, gitCertainRoot);
       }
       if (clineProvider(this.environment) === null) {
         throw new UsageRefusalError("cline --hermetic requires a provider override for the private configuration");
@@ -198,9 +210,10 @@ export class ClineAdapter extends BaseAdapter {
   override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): ClineRunContext {
     if (launch.printOnly && request.experimentMcp) throw new UsageRefusalError("Cline experiment MCP cannot be prepared for a print-only preview");
     const playwright = buildPlaywrightSandboxMcp(request.sandboxed,
-      { enabled: request.enablePlaywrightMcp, pathEnv: this.environment.PATH ?? "", forbiddenRoot: this.executionWorkingDirectory(request) });
+      // Below medium the server command is codemux's tool filter (playwright-code-filter.ts).
+      { enabled: request.enablePlaywrightMcp, pathEnv: this.environment.PATH ?? "", forbiddenRoot: this.executionWorkingDirectory(request), autonomy: request.autonomy });
     const context: ClineRunContext = request.hermetic || request.tools === "none" || request.web === false || request.enablePlaywrightMcp || clineProvider(this.environment) !== null
-      ? { clineConfig: createClineConfig(join(loginHome(this.environment), ".cline"), this.environment,
+      ? { clineConfig: createClineConfig(brandStateRoot("cline", loginHome(this.environment)), this.environment,
         { printOnly: launch.printOnly, model: request.model, hermetic: request.hermetic || Boolean(request.experimentMcp), noWeb: request.web === false, toolsNone: request.tools === "none",
           ...(playwright.args[1] ? { mcpServers: JSON.parse(playwright.args[1]).mcpServers } : {}) }),
         playwrightMcpCheck: playwright.check } : {};
@@ -243,7 +256,7 @@ export class ClineAdapter extends BaseAdapter {
   override prepareTuiEnvironment(model?: string, _autonomy?: AutonomyLevel, _effort?: ReasoningEffort,
     _sandboxed?: boolean, _passthroughEnv?: readonly string[], printOnly = false) {
     if (clineProvider(this.environment) === null) return { env: {}, finalize: () => {} };
-    const config = createClineConfig(join(loginHome(this.environment), ".cline"), this.environment, { model, printOnly });
+    const config = createClineConfig(brandStateRoot("cline", loginHome(this.environment)), this.environment, { model, printOnly });
     return { env: config.env, finalize: config.finalize };
   }
 }

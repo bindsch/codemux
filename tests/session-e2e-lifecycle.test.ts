@@ -40,9 +40,9 @@ describe("claude session driver e2e", () => {
     expect(started.protocol).toBe("codemux-live-session/1");
     expect(started.capabilities.user_during_turn).toBe(false);
     // Honest flags on the wire: no steering carrier (a steer line is
-    // rejected `unsupported` below), no standalone usage stream.
+    // rejected `unsupported` below); usage streams per model request.
     expect(started.capabilities.steer).toBe(false);
-    expect(started.capabilities.usage_stream).toBe(false);
+    expect(started.capabilities.usage_stream).toBe(true);
     // The envelope's key order is fixed and raw is null on codemux events;
     // the echo and its ack precede session_started on this path, so the
     // line is located by the event's own seq.

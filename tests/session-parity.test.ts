@@ -38,14 +38,14 @@ describe("gemini session wiring", () => {
     expect(GEMINI_SESSION_ID_PATTERN.test("20250921_143022")).toBe(false);
   });
 
-  test("capabilities: live input, deltas, resume, interrupt; nothing else", () => {
+  test("capabilities: live input, deltas, resume, interrupt, permissions; nothing else", () => {
     // Gemini 0.60.0 ACP session/cancel interrupts the active prompt (cli-agents.ts).
     expect(geminiSessionCapabilities()).toEqual({
       live_input: true,
       user_during_turn: false,
       steer: false,
       interrupt: true,
-      permissions: false,
+      permissions: true,
       deltas: true,
       file_changes: false,
       usage_stream: false,
@@ -200,13 +200,13 @@ describe("copilot session wiring", () => {
     expect(COPILOT_SESSION_ID_PATTERN.test("0cb916d")).toBe(false);
   });
 
-  test("capabilities: live input and resume; no deltas, no usage stream", () => {
+  test("capabilities: live input, resume, deltas and the usage stream of the RPC session", () => {
     const caps = copilotSessionCapabilities();
     expect(caps.live_input).toBe(true);
     expect(caps.resume).toBe(true);
-    expect(caps.deltas).toBe(false);
-    expect(caps.usage_stream).toBe(false);
-    expect(caps.permissions).toBe(false);
+    expect(caps.deltas).toBe(true);
+    expect(caps.usage_stream).toBe(true);
+    expect(caps.permissions).toBe(true);
   });
 
   test("the session autonomy flags are the run adapter's mapping", () => {
@@ -306,13 +306,13 @@ describe("goose session wiring", () => {
     expect(GOOSE_SESSION_ID_PATTERN.test(ID)).toBe(false);
   });
 
-  test("capabilities: live input and resume; nothing else", () => {
+  test("capabilities: live input, resume, and interrupt (live since 2026-12-09)", () => {
     const caps = gooseSessionCapabilities();
     expect(caps.live_input).toBe(true);
     expect(caps.resume).toBe(true);
     expect(caps.deltas).toBe(false);
     expect(caps.usage_stream).toBe(false);
-    expect(caps.interrupt).toBe(false);
+    expect(caps.interrupt).toBe(true);
   });
 
   test("the session mode and effort env are the run adapter's mapping", () => {

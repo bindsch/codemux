@@ -164,6 +164,8 @@ export function candidateFacts(
         experiment: booleanField(experimentMcpField, `${where}: capabilities.experimentMcp`),
         experimentPrefix: experimentPrefixField as string | null,
         servedModelEvidence: booleanField(servedModelField, `${where}: capabilities.servedModelEvidence`),
+        // Optional: a listing from a build without the provider meter has no such field.
+        meterServedModel: (caps as Record<string, unknown>).meterServedModel === true,
         toolsNone: booleanField(toolsNoneField, `${where}: capabilities.toolsNone`),
         ...(binaryName === undefined ? {} : { binaryName }),
       }));

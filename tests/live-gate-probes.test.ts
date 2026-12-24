@@ -157,10 +157,12 @@ test("live gate builds the documented command for every probe letter", async () 
     const override = calls.find((call) => call.agent === "claude" && /\bCODEMUX_CLAUDE_PROVIDER_BASE_URL/.test(call.command.join(" ")))!;
     expect(override.command.join(" ")).toContain("EXTRA_NAME");
     const opencode = calls.filter((call) => call.agent === "opencode");
-    // OpenCode's --tools none works only inside a hermetic run, so its E
-    // cell is the one probe that keeps the --hermetic spelling.
+    // OpenCode removes its tools on a plain run too, so its E cell uses
+    // the plain spelling; the --hermetic spelling follows the capability
+    // (toolsNoneRequiresHermetic, which no adapter declares today).
     const opencodeTools = opencode.find((call) => call.command.includes("--tools"))!;
-    expect(opencodeTools.command.join(" ")).toContain("--hermetic --tools none");
+    expect(opencodeTools.command.join(" ")).toContain("--tools none");
+    expect(opencodeTools.command.join(" ")).not.toContain("--hermetic --tools none");
     expect(rows.map((row) => row.agent)).toEqual(["claude", "opencode", "cursor"]);
     const declared = rows.map((row) => ({ agent: row.agent,
       supported: letters.filter((letter) => {
@@ -322,12 +324,14 @@ test("the codex experiment probe carries a model; the other G harnesses default"
   }
 });
 
-test("probe H is unsupported for an override harness without result JSON or served-model evidence", async () => {
+test("probe H is unsupported for a harness without a provider override", async () => {
   const reportDirectory = fixtureDirectory();
   try {
-    // droid: no result JSON; codex: served_model only from a reroute notice
-    // (round 26, edges 2); claude: full evidence.
-    const rows = await runProbes([factsFor("droid"), factsFor("codex"), factsFor("claude")],
+    // cursor: no provider override, the one harness H never applies to.
+    // agy (its Gemini API route) and claude run H. (Aider, Droid and Codex
+    // name no served model themselves; on an override run the provider
+    // meter does.)
+    const rows = await runProbes([factsFor("cursor"), factsFor("agy"), factsFor("claude")],
       parseOptions(["--probe", "H"], ""), {
         async run() { throw new Error("H must not run as an exact-output probe"); },
         async capture() { return { status: "PASS", seconds: 0, stderr: "" }; },
@@ -336,9 +340,12 @@ test("probe H is unsupported for an override harness without result JSON or serv
         CODEMUX_CLAUDE_PROVIDER_BASE_URL: "http://127.0.0.1:8011/v1",
         CODEMUX_CLAUDE_PROVIDER_API_KEY: "sk-test",
         CODEMUX_CLAUDE_PROVIDER_MODEL: "glm-5.3",
+        CODEMUX_AGY_PROVIDER_BASE_URL: "http://127.0.0.1:8011/v1beta",
+        CODEMUX_AGY_PROVIDER_API_KEY: "sk-test",
+        CODEMUX_AGY_PROVIDER_MODEL: "gemini-synthetic",
       }).env);
     expect(rows[0]!.results.H).toMatchObject({ status: "UNSUPPORTED" });
-    expect(rows[1]!.results.H).toMatchObject({ status: "UNSUPPORTED" });
+    expect(rows[1]!.results.H!.status).toBe("PASS");
     expect(rows[2]!.results.H!.status).toBe("PASS");
   } finally {
     rmSync(reportDirectory, { recursive: true, force: true });

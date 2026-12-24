@@ -46,19 +46,20 @@ const notSupporting = (feature: ParityFeature) => AGENT_IDS.filter((agent) => !a
 test("README counts equal the agent, result-JSON, and session tables", () => {
   const readme = flat(read("README.md"));
   expect(Number(captured(readme, /Launches (\d+) harnesses/))).toBe(AGENT_IDS.length);
-  expect(Number(captured(readme, /; (\d+) adapters \(every harness but/))).toBe(Object.keys(RESULT_ANSWER_FIELD).length);
-  const without = AGENT_IDS.filter((agent) => RESULT_ANSWER_FIELD[agent] === undefined);
-  expect(sorted(agentNames(captured(readme, /every harness but ([^)]+)\)/)))).toEqual(sorted(without));
+  // Every adapter returns a result envelope, and the README says so.
+  expect(AGENT_IDS.filter((agent) => RESULT_ANSWER_FIELD[agent] === undefined)).toEqual([]);
+  expect(readme).toContain("every adapter also returns structured `--result-json` results");
   expect(Number(captured(readme, /Resumable JSONL sessions for (\d+) agents/))).toBe(sessionAgents.length);
 });
 
 test("CLI session list and hermetic exception equal SESSION_AGENTS", () => {
   expect(sorted(agentNames(captured(cli, /defines JSONL input and output\. It supports (.+?)\. Tool selection/))))
     .toEqual(sorted(sessionAgents));
-  const refusing = sessionAgents.filter((agent) => !SESSION_AGENTS[agent]!.hermetic);
-  expect(sorted(agentNames(captured(cli, /on every session agent except (\w+) \(/)))).toEqual(sorted(refusing));
+  // Every session agent accepts --hermetic, and both documents say so.
+  expect(sessionAgents.filter((agent) => !SESSION_AGENTS[agent]!.hermetic)).toEqual([]);
+  expect(cli).toContain("isolation on every session agent; cline, goose, and");
   const isolation = flat(read("docs/isolation.md"));
-  expect(sorted(agentNames(captured(isolation, /`--hermetic` on every session agent except (\w+),/)))).toEqual(sorted(refusing));
+  expect(isolation).toContain("A session accepts `--hermetic` on every session agent. Fifteen of them");
 });
 
 test("isolation and protocol name the one hermetic agent without a private home", () => {
@@ -70,8 +71,8 @@ test("isolation and protocol name the one hermetic agent without a private home"
   expect(noHome).toEqual(["qwen"]);
   const isolation = flat(read("docs/isolation.md"));
   const keeping = sessionAgents.filter((agent) => SESSION_AGENTS[agent]!.hermetic).length - noHome.length;
-  expect(captured(isolation, /(\w+) of them keep a session-lifetime private home/)).toBe("Fourteen");
-  expect(keeping).toBe(14);
+  expect(captured(isolation, /(\w+) of them keep a session-lifetime private home/)).toBe("Fifteen");
+  expect(keeping).toBe(15);
   expect(sorted(agentNames(captured(isolation, /private home in place of the per-run one; (\w+) keeps no/)))).toEqual(noHome);
   const protocol = flat(read("docs/session-protocol.md"));
   expect(sorted(agentNames(captured(protocol, /keeps no session-keyed home \((\w+)\)/)))).toEqual(noHome);
@@ -81,8 +82,8 @@ test("Playwright MCP prose equals the run and session tables", () => {
   expect(sorted(agentNames(captured(cli, /On `run` it requires (.+?) and sandboxing\./))))
     .toEqual(sorted(PLAYWRIGHT_MCP_AGENTS));
   expect(sorted(agentsSupporting("session.playwright-mcp"))).toEqual(sorted(PLAYWRIGHT_MCP_AGENTS));
-  expect(captured(cli, /Sessions support the same (\w+) agents\./)).toBe("eleven");
-  expect(PLAYWRIGHT_MCP_AGENTS).toHaveLength(11);
+  expect(captured(cli, /Sessions support the same (\w+) agents\./)).toBe("sixteen");
+  expect(PLAYWRIGHT_MCP_AGENTS).toHaveLength(16);
   expect(sorted(agentNames(captured(sessions, /`--enable-playwright-mcp` is supported for ([^,]+),/))))
     .toEqual(sorted(PLAYWRIGHT_MCP_AGENTS));
 });
@@ -91,9 +92,12 @@ test("spend-limit, web, and TUI effort prose equal the declarations", () => {
   const budget = read("docs/cli.md").split("\n").find((line) => line.startsWith("| `--max-budget-usd"))!;
   expect(sorted(agentNames(captured(budget, /two fraction digits \(`2\.5`, `0\.75`\), so the amount reaches the harness exactly as written\. (.+?) only\./)))).toEqual(sorted(agentsSupporting("run.max-budget-usd")));
   const web = read("docs/cli.md").split("\n").find((line) => line.startsWith("| `--no-web`"))!;
-  expect(sorted(agentNames(captured(web, /its CLI mode has no web tools\. (.+?) refuse the flag\./)))).toEqual(sorted(notSupporting("run.no-web")));
-  expect(sorted(agentNames(captured(cli, /([A-Z][\w, ]+?) have no effort carrier, so their TUI refuses/))))
-    .toEqual(sorted(notSupporting("tui.effort")));
+  // Every harness carries --no-web, so the row names no refusing agent.
+  expect(notSupporting("run.no-web")).toEqual([]);
+  expect(web).not.toContain("refuse the flag");
+  // Every harness carries an effort in its TUI, so no sentence names one that refuses it.
+  expect(notSupporting("tui.effort")).toEqual([]);
+  expect(cli).not.toMatch(/no (?:TUI )?effort carrier/);
 });
 
 test("session protocol's 32 KiB bound names every limited prompt carrier", () => {

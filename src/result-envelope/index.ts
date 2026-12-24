@@ -4,6 +4,8 @@
 // the builders and the gate share one table — a builder whose spelling
 // changes moves the gate with it, and an envelope cross-wired to another
 // harness's spelling fails the gate instead of passing.
+import { AIDER_ANSWER_FIELD } from "./aider.js";
+import { registerAnswerFields } from "./common-answer.js";
 import type { AgentId } from "../types.js";
 import { AGY_ANSWER_FIELD } from "./agy.js";
 import { CLAUDE_FAMILY_ANSWER_FIELD } from "./claude.js";
@@ -24,6 +26,7 @@ import { QWEN_ANSWER_FIELD } from "./qwen.js";
  * that misses is the caller's refusal (no documented envelope). */
 export const RESULT_ANSWER_FIELD: Partial<Record<AgentId, string>> = {
   agy: AGY_ANSWER_FIELD,
+  aider: AIDER_ANSWER_FIELD,
   claude: CLAUDE_FAMILY_ANSWER_FIELD,
   cline: "text",
   codex: CODEX_ANSWER_FIELD,
@@ -39,6 +42,7 @@ export const RESULT_ANSWER_FIELD: Partial<Record<AgentId, string>> = {
   qwen: QWEN_ANSWER_FIELD,
   zai: CLAUDE_FAMILY_ANSWER_FIELD,
 };
+registerAnswerFields(RESULT_ANSWER_FIELD);
 
 /** The harnesses whose result envelope carries provider-reported model
  * evidence: claude's and zai's modelUsage key names the single model that
@@ -63,6 +67,24 @@ export const SERVED_MODEL_EVIDENCE_HARNESSES: ReadonlySet<AgentId> = new Set([
   // A --result-json run is the observed RPC session; the model comes from
   // the provider response bytes (src/copilot-model-evidence.ts).
   "copilot",
+  // agy's wire names no model; its own conversation record does
+  // (response_model, src/agy-served-model.ts).
+  "agy",
+  // Cursor's stream names no model id; the run's chat record does
+  // (src/cursor-chat-record.ts).
+  "cursor",
+  // Read by codemux's default-route meter on run and check
+  // (src/provider-meter/launch.ts): the model each response names.
+  "codex",
+  "opencode",
+  // Read by the meter on a provider-override run or check only; on their
+  // own login these report null (parity/reasons-meter-route.ts).
+  "aider",
+  "cline",
+  "droid",
+  "kimi",
+  "openhands",
+  "qwen",
 ]);
 
 /** Where a SESSION's served model comes from (design P5): "provider"

@@ -19,6 +19,8 @@ import { fakeScodeHelp } from "./helpers/doctor.js";
 import { getAllAdapters } from "../src/adapters/index.js";
 import { SESSION_AGENTS } from "../src/session/cli-agents.js";
 import { runVerifyCli } from "./helpers/verify.js";
+import { EVENTS_COVERAGE } from "../src/events-out-coverage.js";
+import { isUnproven } from "../src/unproven-carriers.js";
 
 describe("CLI - Help", () => {
   test("--help shows usage", async () => {
@@ -167,6 +169,7 @@ describe("CLI - List", () => {
           : caps.toolsNoneRequiresReadOnly || caps.isolationRequiresReadOnly ? "tools(read-only)" : "tools") : null,
         caps.supportsProviderOverride ? "provider" : null,
         caps.supportsResultJson ? "result-json" : null,
+        isUnproven("run.events-out", adapter.id) ? null : `events(${EVENTS_COVERAGE[adapter.id].contents})`,
         caps.budgetLimit ? "budget" : null,
         session ? (session.approvals === "ask" ? "sessions(permissions)" : "sessions(no-permissions)") : null,
       ].filter((label) => label !== null));

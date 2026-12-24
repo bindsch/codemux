@@ -3,9 +3,12 @@
  * as free functions over the members they read. BaseAdapter's methods
  * delegate here; subclasses keep overriding and calling super. */
 
+import { METER_BUDGET_AGENTS, RECORD_BUDGET_AGENTS } from "../provider-meter/route.js";
 import { validateExperimentRequest } from "../experiment-mcp.js";
 import { resolveInstructionDir } from "../claude-family.js";
 import { assertProjectSettingsAgent } from "../claude-project-settings.js";
+import { cwdProjectSettingsRequest, isCwdProjectSettingsAgent, validateCwdProjectSettings } from "../cwd-project-settings.js";
+import { assertNoProjectRedirectFiles, assertProjectCommandsHeld } from "../project-command-keys.js";
 import {
   MAX_ARGV_PROMPT_BYTES,
   validateTimeout,
@@ -20,7 +23,7 @@ import {
   validatePrompt,
   validateWorkingDirectory,
 } from "../validation.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "../mcp.js";
+import { playwrightMcpRidesHermetic } from "../mcp.js";
 import { TOOL_SELECTIONS, isToolSelection } from "../types.js";
 import type {
   AdapterCapabilities,
@@ -40,6 +43,18 @@ export interface ValidationAdapter {
   supportsTuiAutonomy(): boolean;
   supportsTuiEffort(): boolean;
   assertNoUnsupportedProviderOverride(): void;
+  /** Set on an adapter whose launch has the provider meter (BaseAdapter.meteredCommand). */
+  readonly meteredCommand?: boolean;
+  /** The key of the adapter's meter route (BaseAdapter.meterRouteKey). */
+  meterRouteKey?(): object;
+  carriesProviderKey?(passthroughEnv?: readonly string[]): boolean;
+  assertNoPassedCredentialsWithProjectCommands?(request: RunRequest): void;
+  defaultRouteUpstream?(request?: RunRequest): string | null;
+  /** Why a default-route harness has no meter on this run, when its own config hides the route. */
+  defaultRouteRefusal?(request?: RunRequest): string | null;
+  providerOverride?(): { baseUrl?: string } | null;
+  /** The launch keeps a spend limit from the harness's own request records (BaseAdapter.recordsBudget). */
+  recordsBudget?(): boolean;
 }
 
 export function validateRunRequestFor(
@@ -66,7 +81,24 @@ export function validateRunRequestFor(
   if (request.experimentProjectSettings !== undefined && typeof request.experimentProjectSettings !== "boolean") {
     throw new Error("experimentProjectSettings must be a boolean");
   }
-  if (request.experimentProjectSettings) assertProjectSettingsAgent(adapter.id);
+  if (request.experimentProjectSettings) {
+    assertProjectSettingsAgent(adapter.id);
+    // The working-directory harnesses' gate (--hermetic, scode, clean
+    // ancestors), here so that no path skips it: agy, goose and droid ran
+    // it only in their hermetic branch while lifting their
+    // executable-config refusal on the flag alone (review 20).
+    if (isCwdProjectSettingsAgent(adapter.id)) validateCwdProjectSettings(cwdProjectSettingsRequest(request));
+    // One rule for every harness (src/project-command-keys.ts), on a launch
+    // that carries a provider key: a project file that names the endpoint
+    // is refused, and project settings that run commands are accepted only
+    // while the provider meter holds the key. A harness on its own login
+    // carries no such key and loads its project as it natively does.
+    if (adapter.carriesProviderKey?.(request.passthroughEnv) !== false) {
+      adapter.assertNoPassedCredentialsWithProjectCommands?.(request);
+      assertNoProjectRedirectFiles(request);
+      assertProjectCommandsHeld(request, adapter.meterRouteKey?.());
+    }
+  }
   validatePrompt(request.prompt);
   if (request.model !== undefined) {
     validateModelName(request.model);
@@ -101,21 +133,19 @@ export function validateRunRequestFor(
   }
   if (request.enablePlaywrightMcp === true) {
     // The CLI's rules, in the shared validator where a programmatic
-    // request meets them too (review round 147): the server rides the
-    // carrier each adapter builds, and only PLAYWRIGHT_MCP_AGENTS have one.
-    // The same wording the CLI prints, so every entry names the same
-    // refusal.
+    // request meets them too (review round 147). Every adapter builds a
+    // carrier for the server (PLAYWRIGHT_MCP_AGENTS), so no agent is
+    // refused by name here; an adapter adds its own conditions.
     if (request.sandboxed !== true) {
       throw new UsageRefusalError("--enable-playwright-mcp requires --sandbox");
-    }
-    if (!supportsPlaywrightMcpAgent(adapter.id)) {
-      throw new UsageRefusalError(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
     }
     // The CLI's third rule, for the same reason: a hermetic run starts
     // the harness with its MCP servers off, and a run with no tools has
     // nothing to call the server with, so either would accept an option
     // that cannot take effect.
-    if (request.hermetic === true || request.tools === "none") {
+    // OpenHands is the exception for --hermetic alone: its carrier is the
+    // hermetic run's private persistence directory.
+    if ((request.hermetic === true && !playwrightMcpRidesHermetic(adapter.id)) || request.tools === "none") {
       throw new UsageRefusalError("--hermetic and --tools none cannot be combined with --enable-playwright-mcp");
     }
     // On the Claude family a headless run grants the browser's tools, and
@@ -157,10 +187,27 @@ export function validateRunRequestFor(
         "maxBudgetUsd must be a positive amount with at most ten integer digits and two fraction digits"
       );
     }
-    if (!caps.budgetLimit) {
+    // A provider-override run's meter keeps the limit for a harness that has none.
+    // So does the default-route meter of a harness whose own endpoint can sit behind it.
+    const metered = adapter.meteredCommand === true && caps.supportsProviderOverride === true &&
+      (adapter.providerOverride?.()?.baseUrl !== undefined || (adapter.defaultRouteUpstream?.(request) ?? null) !== null);
+    // A meter-kept limit (METER_BUDGET_AGENTS) exists only where a meter
+    // runs: a session, a TUI, or a run whose endpoint is not known has none.
+    // agy on its own login keeps the limit from its own request records instead.
+    // Cursor keeps it from its own chat record, on run and check only (RECORD_BUDGET_AGENTS).
+    if ((!caps.budgetLimit || METER_BUDGET_AGENTS.has(adapter.id) || RECORD_BUDGET_AGENTS.has(adapter.id)) && !metered && adapter.recordsBudget?.() !== true) {
       // A dropped limit would run uncapped under a caller who set one, so
       // the request is refused before any spawn, the same rule
       // --result-json has.
+      const hidden = adapter.meteredCommand === true && adapter.providerOverride?.()?.baseUrl === undefined
+        ? adapter.defaultRouteRefusal?.(request) ?? null : null;
+      // An unmetered run would spend without the limit: refused, with the cause.
+      if (hidden !== null) {
+        throw new UsageRefusalError(
+          `${adapter.id} keeps --max-budget-usd through codemux's provider meter, and this run has none: ${hidden}; ` +
+          "remove that setting, or name the endpoint with a provider override"
+        );
+      }
       throw new UsageRefusalError(
         `${adapter.id} has no spend limit flag; --max-budget-usd is unsupported`
       );
@@ -275,13 +322,5 @@ export function validateTuiRequestFor(
   validateEnvironmentNames(passthroughEnv);
   if (typeof enablePlaywrightMcp !== "boolean") {
     throw new Error("enablePlaywrightMcp must be a boolean");
-  }
-  if (enablePlaywrightMcp && !supportsPlaywrightMcpAgent(adapter.id)) {
-    // The CLI's agent rule (review round 147): an adapter whose command
-    // never carries the server refuses the option instead of ignoring it.
-    // The sandbox rule cannot live here — a sandboxed TUI validates this
-    // same request — so the unsandboxed entry point (runInteractive)
-    // refuses the option outright.
-    throw new UsageRefusalError(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
   }
 }

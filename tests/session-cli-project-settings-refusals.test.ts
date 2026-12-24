@@ -9,7 +9,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { minimalPath, runCli } from "./helpers/cli.js";
-import { PROJECT_SETTINGS_AGENTS } from "../src/claude-project-settings.js";
 
 describe("CLI - project-settings session refusals", () => {
   test("the mode without --hermetic refuses with 64", async () => {
@@ -22,7 +21,9 @@ describe("CLI - project-settings session refusals", () => {
   });
 
   test.each([
-    ["droid", "low", `${PROJECT_SETTINGS_AGENTS.join(", ")} agents only`],
+    // The mode starts aider through codemux's entry point, which needs the
+    // installed console script; this PATH holds none.
+    ["aider", "low", "aider --experiment-project-settings cannot start aider: no aider executable is on PATH"],
     // Codex sessions carry the mode at low and high; medium grants every
     // shell command and is refused before any binary lookup.
     ["codex", "medium", "requires --auto low or high for codex sessions"],
@@ -89,22 +90,21 @@ describe("CLI - project-settings session refusals", () => {
     }
   });
 
-  test("a bad --permission-policy value and goose's unavailable deny fail closed", async () => {
+  test("a bad --permission-policy value fails closed, and cursor's deny is no longer refused", async () => {
     const bogus = await runCli(
       ["session", "-a", "claude", "--permission-policy", "bogus", "--no-sandbox", "--auto", "high"],
       { PATH: minimalPath() }
     );
     expect(bogus.exitCode).toBe(64);
     expect(bogus.stderr).toContain("--permission-policy accepts 'default' or 'deny'");
-    // Codex and aider carry deny since the parity passes, so the refusal
-    // rides goose, whose session.permission-policy-deny is a declared
-    // harness limitation (GOOSE_MODE bounds the turn at spawn; no ask
-    // channel, src/parity/reasons-run-carriers.ts).
-    const goose = await runCli(
-      ["session", "-a", "goose", "--permission-policy", "deny", "--no-sandbox", "--auto", "high"],
+    // Cursor was the last harness that refused deny; its turns now carry
+    // the --tools none allowlist (tests/cursor-session-deny.test.ts). The
+    // launch still fails here, on the missing binary, not on the policy.
+    const cursor = await runCli(
+      ["session", "-a", "cursor", "--permission-policy", "deny", "--no-sandbox", "--auto", "high"],
       { PATH: minimalPath() }
     );
-    expect(goose.exitCode).toBe(64);
-    expect(goose.stderr).toContain("--permission-policy deny is unavailable for 'goose'");
+    expect(cursor.exitCode).not.toBe(0);
+    expect(cursor.stderr).not.toContain("--permission-policy deny is unavailable");
   });
 });

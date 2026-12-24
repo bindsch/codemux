@@ -17,6 +17,8 @@ import { geminiTelemetryEnvironment, GEMINI_MAX_TELEMETRY_BYTES } from "./gemini
 export const GEMINI_EXPERIMENT_TOKEN_ENV = "CODEMUX_GEMINI_EXPERIMENT_TOKEN";
 const GEMINI_MAX_NATIVE_CALLS = 10000;
 const GEMINI_MAX_PENDING_IDENTITIES = 64;
+/** The release whose stream and telemetry shapes this module reads. */
+export const GEMINI_EXPERIMENT_VERSION = "0.60.0";
 export type GeminiExperimentContext = RunContext & { experimentGemini?: GeminiExperimentRun; geminiTelemetryPath?: string };
 export type GeminiExperimentSpec = ExperimentSpec & { accept_harness_schema?: string[] };
 export type GeminiExperimentRelay = Pick<ExperimentHttpRelay, "token" | "url" | "spec" | "recordingPath" | "calls" | "toolDefinitions" |
@@ -68,7 +70,7 @@ export class GeminiExperimentRun implements StdoutSink {
   prepare(version?: string | null): Promise<void> {
     return this.preparing ??= (async () => {
       try {
-        if (version !== "0.60.0") throw new ExperimentFailure(Code.Protocol, "Gemini experiment serialization is pinned to installed version 0.60.0");
+        if (version !== GEMINI_EXPERIMENT_VERSION) throw new ExperimentFailure(Code.Protocol, `Gemini experiment serialization is pinned to Gemini CLI ${GEMINI_EXPERIMENT_VERSION}; the installed version is ${version ?? "unreadable"}`);
         await this.relay.start();
         writeFileSync(this.evidencePath, "", { mode: 0o600, flag: "wx" });
         const path = join(this.home, ".gemini", "settings.json");

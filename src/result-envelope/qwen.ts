@@ -1,10 +1,12 @@
 import type { CodemuxResultBlock, RunRequest, RunResult } from "../types.js";
 import { answerBlockFields, completeAnswer, type AnswerTranscript } from "../answer-complete.js";
 import { qwenMessages, qwenTranscript, qwenUserTurn } from "../qwen-stream-answer.js";
+import { malformedFrameLine, malformedFrameText } from "../stream-frame-lines.js";
 import {
   appendDiagnostic,
   boundResultEnvelope,
   normalizeClaudeUsage,
+  verdictFieldsDefect,
 } from "./common.js";
 
 /**
@@ -49,19 +51,33 @@ export interface QwenEnvelopeInfo {
   /** The result message's subtype, when one arrived. */
   subtype: string | null;
   isError: boolean;
+  /** What is wrong with the result's verdict fields, else null (common.ts). */
+  verdictDefect: string | null;
   /** The error message a failed result carries. */
   errorMessage: string | null;
   /** Qwen's wire exposes no provider-reported model identity. */
   servedModel: string | null;
+  /** The number of the first stdout line that is not a frame
+   * (stream-frame-lines.ts), else null. The answer may lack a message. */
+  malformedLine: number | null;
+  /** The type of the first message after the result message in the same
+   * turn, else null. The result message must be the turn's last one. */
+  trailingFrame: string | null;
 }
 
 export function parseQwenResultEnvelope(stdout: string): QwenEnvelopeInfo | null {
   // The stream-json wire (one message per line) or the json format's one
   // array line: either way the result message is the last one printed.
   const messages = qwenMessages(stdout);
-  const last = messages.slice(messages.findLastIndex(qwenUserTurn) + 1);
-  const resultMessage = [...last].reverse().find((message) => message.type === "result");
-  if (resultMessage === undefined) return null;
+  const turn = messages.slice(messages.findLastIndex(qwenUserTurn) + 1);
+  // The result message ends the turn: the batch adapter appends it last,
+  // and no fixture carries a message after it. The FIRST one is the
+  // terminal result; a message after it is not read and fails the answer.
+  const end = turn.findIndex((message) => message.type === "result");
+  if (end < 0) return null;
+  const resultMessage = turn[end]!;
+  const last = turn.slice(0, end + 1);
+  const after = turn[end + 1];
   const error = resultMessage.error;
   const harnessAnswer = typeof resultMessage.result === "string" ? resultMessage.result : null;
   const transcript = qwenTranscript(last);
@@ -73,11 +89,19 @@ export function parseQwenResultEnvelope(stdout: string): QwenEnvelopeInfo | null
     sessionId: typeof resultMessage.session_id === "string" ? resultMessage.session_id : null,
     subtype: typeof resultMessage.subtype === "string" ? resultMessage.subtype : null,
     isError: resultMessage.is_error === true,
+    verdictDefect: verdictFieldsDefect(resultMessage),
     errorMessage:
       typeof error === "object" && error !== null && !Array.isArray(error) &&
       "message" in error && typeof error.message === "string" ? error.message : null,
     servedModel: null,
+    malformedLine: malformedFrameLine(stdout),
+    trailingFrame: after === undefined ? null : typeof after.type === "string" ? after.type : "untyped",
   };
+}
+
+/** The failure text for a message after the result message, else null. */
+export function qwenTrailingFailure(parsed: QwenEnvelopeInfo): string | null {
+  return parsed.trailingFrame === null ? null : `a ${parsed.trailingFrame} message after its result message`;
 }
 
 /**
@@ -112,8 +136,12 @@ export function qwenResult(result: RunResult, request: RunRequest): RunResult {
       ? parsed.errorMessage !== null
         ? `an error result (${parsed.errorMessage})`
         : "an error result (is_error)"
+      : parsed.verdictDefect !== null ? parsed.verdictDefect
       : parsed.subtype !== null && parsed.subtype !== "success"
         ? `a ${parsed.subtype} result`
+        : parsed.trailingFrame !== null ? qwenTrailingFailure(parsed)
+        : parsed.malformedLine !== null
+          ? `a malformed stream (${malformedFrameText(parsed.malformedLine)})`
         : parsed.answer === null || parsed.answer.trim() === ""
           ? "no result text"
           : null;
@@ -177,13 +205,23 @@ export function qwenPlainResult(result: RunResult): RunResult {
     stderr: appendDiagnostic(result.stderr, "codemux: qwen printed no terminal result message"),
   };
   const base = { usage: parsed.usage, servedModel: parsed.servedModel };
-  if (parsed.isError || (parsed.subtype !== null && parsed.subtype !== "success")) {
+  if (parsed.isError || parsed.verdictDefect !== null || (parsed.subtype !== null && parsed.subtype !== "success")) {
     return {
       ...result, ...base,
       stdout: "",
       stderr: appendDiagnostic(result.stderr,
-        `codemux: qwen reported ${parsed.errorMessage ?? parsed.subtype ?? "an error result"}, ` +
+        `codemux: qwen reported ${parsed.errorMessage ?? parsed.verdictDefect ?? parsed.subtype ?? "an error result"}, ` +
           `so this run fails even though the harness exited ${result.exitCode}`),
+      exitCode: result.exitCode === 0 ? 1 : result.exitCode,
+      success: false,
+    };
+  }
+  if (parsed.malformedLine !== null || parsed.trailingFrame !== null) {
+    return {
+      ...result, ...base,
+      stdout: "",
+      stderr: appendDiagnostic(result.stderr,
+        `codemux: qwen: ${qwenTrailingFailure(parsed) ?? malformedFrameText(parsed.malformedLine!)}, so this run fails even though the harness exited ${result.exitCode}`),
       exitCode: result.exitCode === 0 ? 1 : result.exitCode,
       success: false,
     };

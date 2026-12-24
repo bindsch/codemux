@@ -1,3 +1,6 @@
+import { shadowsHermeticInstructions } from "../hermetic-shadow.js";
+import { sandboxIsStrict } from "../sandbox.js";
+import { assertNoCallerBlockOverStateDirs } from "../sandbox-block-conflicts.js";
 import { BaseAdapter } from "./base.js";
 import { previewHome, previewFinalize } from "../run-preview.js";
 import { assertNoGeminiProjectExecutionConfig, assertNoGeminiRepositoryEnv } from "../project-safety.js";
@@ -8,17 +11,24 @@ import { fileURLToPath } from "node:url";
 import {
   assertCleanInstructionFiles,
 } from "../clean-cwd.js";
+import { GEMINI_EFFORT_LEVELS, assertGeminiNoneModel, geminiNoneFallback, type GeminiEffort } from "../gemini-settings.js";
 import { createGeminiHermeticHome } from "../gemini-hermetic.js";
-import { GEMINI_POLICY_FILENAME, geminiToolPolicy, writeGeminiToolPolicy } from "../gemini-policy.js";
+import { GEMINI_POLICY_FILENAME, GEMINI_WEB_GRANT_PATH, geminiToolPolicy, geminiWebGrant, writeGeminiToolPolicy } from "../gemini-policy.js";
 import { validateGeminiProjectSettings } from "../gemini-project-settings.js";
 import { geminiPlaywrightSettings } from "../gemini-mcp.js";
-import { geminiStreamResult } from "../result-envelope/gemini.js";
+import { GEMINI_ANSWER_FIELD, geminiStreamResult } from "../result-envelope/gemini.js";
 import { geminiStreamFold } from "../gemini-stream-answer.js";
+import { assertGeminiRecordBudget, geminiRecordBudgetTried, geminiSpendSink } from "./gemini-spend.js";
+import { streamSpendResult, StreamSpendSink } from "../stream-spend.js";
+import type { StdoutSink } from "../process-runner.js";
 import { withStreamScanSurface } from "../stream-marker-scan.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { GeminiExperimentRun, type GeminiExperimentContext } from "../gemini-experiment-run.js";
 import { geminiTelemetryEnvironment, prepareGeminiTelemetry } from "../gemini-telemetry.js";
 import { loginHome, geminiLoginState, type LoginState } from "../harness-health.js";
+import { brandStateRoot } from "../harness-state-roots.js";
+import { childEnvironment } from "../own-route.js";
+import { geminiGatewayLogin, onGoogleFrontEnd } from "../own-route-gemini.js";
 import {
   readProviderOverride,
   requireProviderOverride,
@@ -96,11 +106,10 @@ export class GeminiAdapter extends BaseAdapter {
       supportsModel: true,
       supportsAutonomy: true,
       autonomyLevels: ["read-only", "low", "medium", "high"],
-      // The shared effort levels still need a model-specific thinkingConfig
-      // mapping. Native modelConfigs settings exist; lack of a CLI flag
-      // alone does not establish a harness limitation (0.60.0, 2026-11-09).
-      supportsEffort: false,
-      effortLevels: [],
+      // No effort flag: the carrier is modelConfigs.customOverrides in
+      // the private settings file (src/gemini-settings.ts). Run only.
+      supportsEffort: true,
+      effortLevels: [...GEMINI_EFFORT_LEVELS],
       // GEMINI_CLI_HOME isolates operator settings; workspace settings
       // still require the clean-cwd guard. Tool denial is independent:
       // --policy accepts a private TOML file in plain and hermetic runs.
@@ -115,7 +124,7 @@ export class GeminiAdapter extends BaseAdapter {
       // The GATEWAY auth route: GOOGLE_GEMINI_BASE_URL selects it
       // (chunk-M6NSK26M.js, getBaseUrl/getEnv) and GEMINI_API_KEY carries
       // the key; read in the installed 0.60.0 bundle, 2026-11-09.
-      supportsProviderOverride: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's provider meter on an override run
     };
   }
 
@@ -126,7 +135,7 @@ export class GeminiAdapter extends BaseAdapter {
   private validatedProvider(): (ProviderOverride & { baseUrl: string; apiKey: string }) | null {
     const override = readProviderOverride("gemini", this.environment);
     if (override === null) return null;
-    if (override.maxContextTokens !== undefined) {
+    if (override.maxContextTokens !== undefined && !this.meteredCommand) {
       throw new UsageRefusalError(
         "gemini cannot set provider max-context-tokens: Gemini CLI 0.60.0 uses its hard-coded tokenLimit(model) table"
       );
@@ -137,7 +146,16 @@ export class GeminiAdapter extends BaseAdapter {
     ]) as ProviderOverride & { baseUrl: string; apiKey: string };
   }
 
+  /** The endpoint --sandbox-provider-net keeps an own-login run to: the one an API-key login names, and none
+   * on Google's own hosts, which the proxy cannot keep a run to (src/provider-net.ts). */
+  override ownEndpoint(request?: RunRequest): string | string[] | null {
+    const endpoint = super.ownEndpoint(request);
+    return typeof endpoint === "string" && !onGoogleFrontEnd(endpoint) ? endpoint : null;
+  }
+
   /** The model the gateway routes: the request's, else the override's. */
+  override nativeNoneFallback(model?: string): string | null { return geminiNoneFallback(this.modelFor(model)); }
+
   private modelFor(model: string | undefined): string | undefined {
     const override = this.validatedProvider();
     const resolved = model ?? override?.model;
@@ -159,43 +177,81 @@ export class GeminiAdapter extends BaseAdapter {
     };
   }
 
+  /** The request whose route recordsBudget reads; validateRunRequest and prepareRun set it. */
+  private budgetRequest: RunRequest | undefined;
+  /** On a login without a route for a meter, a Google account login first, a run or check keeps the limit from Gemini's chat record (gemini-spend.ts). */
+  override recordsBudget(): boolean {
+    return this.meteredCommand && this.validatedProvider() === null && geminiRecordBudgetTried() && this.defaultRouteUpstream(this.budgetRequest) === null;
+  }
+
+  /** The run's sink: the stream fold, and under a limit the record keeps, the watch beside it. `home` is the run's private home. */
+  private runSink(request: RunRequest, limited: boolean, home?: string): StdoutSink {
+    const fold = geminiStreamFold();
+    if (!limited) return fold;
+    const roots = [join(this.realGeminiDir(), "tmp"), ...(home === undefined ? [] : [join(home, ".gemini", "tmp")])];
+    return geminiSpendSink({ ...request, maxBudgetUsd: request.maxBudgetUsd! }, this.providerPrice(), fold, roots);
+  }
+
   /** The real gemini directory the private home's parent lives under. */
   private realGeminiDir(): string {
-    return join(loginHome(this.environment), ".gemini");
+    return brandStateRoot("gemini", loginHome(this.environment));
   }
 
   override prepareRun(
     request: RunRequest,
-    _sandboxTrust?: ScodeTrustLevel,
-    _sandboxOptions?: SandboxOptions,
+    sandboxTrust?: ScodeTrustLevel,
+    sandboxOptions?: SandboxOptions,
     launch: LaunchIntent = {}
   ): GeminiExperimentContext {
     const printOnly = launch.printOnly === true;
     if (printOnly && request.experimentMcp) throw new UsageRefusalError("Gemini experiment MCP cannot be prepared for a print-only preview");
+    this.budgetRequest = request;
+    const limited = request.maxBudgetUsd !== undefined && this.recordsBudget() && this.ownRouteLocal() === undefined;
+    if (limited) assertGeminiRecordBudget(request, this.providerPrice());
     const experimentSpec = request.experimentMcp ? readExperimentRunSpec(request) : undefined;
     if (experimentSpec && !request.hermetic && !experimentSpec.control) throw new UsageRefusalError("Gemini experiment requires a private hermetic home");
     const override = this.validatedProvider();
     const tokens = override?.maxOutputTokens;
-    const mcp = geminiPlaywrightSettings(request.sandboxed, request.enablePlaywrightMcp, this.executionPathEnv(), request.cwd);
-    if (request.hermetic || request.resultJson || experimentSpec || geminiToolPolicy(request) !== null || tokens !== undefined || mcp.check !== null) {
+    const mcp = geminiPlaywrightSettings(request.sandboxed, request.enablePlaywrightMcp, this.executionPathEnv(), request.cwd, request.autonomy);
+    // A strict sandbox reaches nothing under the operator's .gemini
+    // directory, so every strict launch runs from a private home that
+    // inherits the settings file and hard-links the login files.
+    // The untrusted preset implies strict, so it takes the same home: the
+    // directory is codemux's own, like a hermetic run's, not harness state.
+    const strict = sandboxOptions !== undefined && sandboxIsStrict(sandboxOptions, sandboxTrust);
+    const effort = request.effort as GeminiEffort | undefined;
+    // The run's own-login meter, and a gateway login (src/own-route-gemini.ts), are delivered like an override: API-key authentication in a private home.
+    const metered = override === null && (this.ownRouteLocal() !== undefined || geminiGatewayLogin(request, childEnvironment("gemini", request, this.environment)));
+    if (metered || request.hermetic || request.resultJson || experimentSpec || geminiToolPolicy(request) !== null || override !== null || mcp.check !== null || strict || effort !== undefined) {
       const home = createGeminiHermeticHome(this.realGeminiDir(), {
           toolsNone: request.tools === "none" || experimentSpec !== undefined,
-          apiKeyAuth: override !== null || (!experimentSpec && !request.hermetic && !request.resultJson && request.tools !== "none" && tokens === undefined && mcp.check === null),
+          apiKeyAuth: override !== null || metered || (!strict && !experimentSpec && !request.hermetic && !request.resultJson && request.tools !== "none" && tokens === undefined && mcp.check === null && effort === undefined),
           printOnly,
-          preserveCustomization: !request.hermetic && !experimentSpec && (request.resultJson || request.tools === "none" || tokens !== undefined || mcp.check !== null),
+          preserveCustomization: !request.hermetic && !experimentSpec && (metered || request.resultJson || request.tools === "none" || override !== null || mcp.check !== null || strict || effort !== undefined),
+          providerAuth: override !== null || metered,
+          operatorLinks: !strict,
+          environment: this.environment,
           outputLimit: tokens === undefined ? undefined : { model: this.modelFor(request.model)!, tokens },
+          effort: effort === undefined ? undefined : { level: effort, model: this.modelFor(request.model) },
           mcpServers: mcp.servers,
         });
       try {
+        // Strict grants nothing under the operator's .gemini directory, so
+        // the private home this launch owns is granted by its own path.
+        if (strict && sandboxOptions !== undefined) {
+          const directories = [...(sandboxOptions.harnessStateDirs ?? []), home.home];
+          assertNoCallerBlockOverStateDirs(sandboxOptions.blockPaths ?? [], directories);
+          sandboxOptions.harnessStateDirs = directories;
+        }
         if (!printOnly) writeGeminiToolPolicy(home.home, request);
-        const context: GeminiExperimentContext = { geminiHermeticHome: home, playwrightMcpCheck: mcp.check };
+        const context: GeminiExperimentContext = { geminiHermeticHome: home, playwrightMcpCheck: mcp.check, ...(strict ? { geminiStrictHome: true } : {}), ...(metered ? { geminiKeyHome: true } : {}) };
         if (experimentSpec) {
           const experiment = new GeminiExperimentRun(experimentSpec, request.cwd ?? process.cwd(), home.home, this.environment, request.prompt);
           context.experimentGemini = experiment;
           context.stdoutSink = experiment;
           context.experimentRecording = experiment.recordingPath;
         } else {
-          context.stdoutSink = geminiStreamFold();
+          context.stdoutSink = this.runSink(request, limited, home.home);
           if (request.resultJson) context.geminiTelemetryPath = prepareGeminiTelemetry(home.home, printOnly);
         }
         return context;
@@ -204,7 +260,7 @@ export class GeminiAdapter extends BaseAdapter {
         throw error;
       }
     }
-    return { stdoutSink: geminiStreamFold() };
+    return { stdoutSink: this.runSink(request, limited) };
   }
 
   override cleanupRunSync(context?: GeminiExperimentContext): void {
@@ -218,12 +274,13 @@ export class GeminiAdapter extends BaseAdapter {
   }
 
   override getRunEnv(request: RunRequest, context?: GeminiExperimentContext): Record<string, string> {
-    if ((request.hermetic || request.resultJson || request.tools === "none" || request.experimentMcp || request.enablePlaywrightMcp || geminiToolPolicy(request) !== null || this.validatedProvider()?.maxOutputTokens !== undefined) && context?.geminiHermeticHome === undefined) {
+    if ((request.hermetic || request.resultJson || request.tools === "none" || request.experimentMcp || request.enablePlaywrightMcp || request.effort !== undefined || geminiToolPolicy(request) !== null || this.validatedProvider() !== null) && context?.geminiHermeticHome === undefined) {
       throw new Error("gemini hermetic home was not prepared before launch");
     }
     return { ...this.providerEnv(request.model), ...(context?.geminiTelemetryPath ? geminiTelemetryEnvironment(context.geminiTelemetryPath) : {}),
       ...context?.experimentGemini?.environment };
   }
+
 
   override mapAutonomy(level: AutonomyLevel): string[] {
     switch (level) {
@@ -241,7 +298,7 @@ export class GeminiAdapter extends BaseAdapter {
 
   buildRunCommand(request: RunRequest, context?: GeminiExperimentContext): string[] {
     if (request.experimentMcp && !context?.experimentGemini) throw new Error("Gemini experiment was not prepared");
-    const isolated = request.hermetic || request.resultJson || request.experimentMcp || request.tools === "none" || request.enablePlaywrightMcp || this.validatedProvider()?.maxOutputTokens !== undefined;
+    const isolated = context?.geminiKeyHome === true || request.hermetic || request.resultJson || request.experimentMcp || request.tools === "none" || request.enablePlaywrightMcp || request.effort !== undefined || this.validatedProvider() !== null || context?.geminiStrictHome === true;
     // Run and session commands carry the native home redirect in argv.
     // The interactive lifecycle carries it in its prepared environment.
     // Both keep HOME unchanged and put mirrors under the real .gemini root.
@@ -250,8 +307,16 @@ export class GeminiAdapter extends BaseAdapter {
       ? ["env", `GEMINI_CLI_HOME=${context?.geminiHermeticHome?.home ?? unprepared}`, "gemini"]
       : ["gemini"];
     cmd.push("--sandbox=false");
-    if (request.experimentMcp || geminiToolPolicy(request) !== null) {
+    // Gemini 0.60.0 refuses a headless run in a folder its own trust list
+    // does not hold (folderTrustCheck, exit 55) and otherwise downgrades
+    // the approval mode to default. The caller chose this directory and
+    // scode is the boundary, so a sandboxed run trusts it for this one
+    // process. An unsandboxed run keeps Gemini's own trust check.
+    if (request.sandboxed) cmd.push("--skip-trust");
+    if (request.experimentMcp || geminiToolPolicy(request) !== null || (context?.geminiHermeticHome !== undefined && geminiWebGrant(request) !== null)) {
       cmd.push("--policy", join(context?.geminiHermeticHome?.home ?? unprepared, GEMINI_POLICY_FILENAME));
+    } else if (geminiWebGrant(request) !== null) {
+      cmd.push("--policy", GEMINI_WEB_GRANT_PATH);
     }
 
     const model = this.modelFor(request.model);
@@ -289,16 +354,23 @@ export class GeminiAdapter extends BaseAdapter {
    * The mirror stays under the real .gemini state root; scode selects that
    * root through HOME, which this hook leaves intact (scode:2058). */
   override prepareTuiEnvironment(
-    model?: string, _autonomy?: AutonomyLevel, _effort?: ReasoningEffort,
+    model?: string, _autonomy?: AutonomyLevel, effort?: ReasoningEffort,
     _sandboxed?: boolean, _passthroughEnv?: readonly string[], printOnly = false
   ) {
     const env = this.providerEnv(model);
     const override = this.validatedProvider();
-    if (override?.maxOutputTokens === undefined) return { env, finalize: () => {} };
+    // An effort level rides the same settings carrier as on a run
+    // (gemini-settings.ts), in a private home that lives until the TUI exits.
+    const level = effort as GeminiEffort | undefined;
+    // Every override launch selects API-key authentication in a private
+    // settings file (see providerAuth in gemini-hermetic.ts).
+    if (override === null && level === undefined) return { env, finalize: () => {} };
     if (printOnly) return { env: { ...env, GEMINI_CLI_HOME: previewHome(this.realGeminiDir()) }, finalize: previewFinalize };
     const home = createGeminiHermeticHome(this.realGeminiDir(), {
-      apiKeyAuth: true, preserveCustomization: true, printOnly,
-      outputLimit: { model: this.modelFor(model)!, tokens: override.maxOutputTokens },
+      apiKeyAuth: override !== null, preserveCustomization: true, printOnly, providerAuth: override !== null,
+      environment: this.environment,
+      outputLimit: override?.maxOutputTokens === undefined ? undefined : { model: this.modelFor(model)!, tokens: override.maxOutputTokens },
+      effort: level === undefined ? undefined : { level, model: this.modelFor(model) },
     });
     return { env: { ...env, GEMINI_CLI_HOME: home.home }, finalize: home.finalize };
   }
@@ -307,12 +379,15 @@ export class GeminiAdapter extends BaseAdapter {
     const model = { ...request, model: this.modelFor(request.model) };
     if (context?.experimentGemini) return geminiStreamResult(result, model, context.experimentRecording ?? undefined, context.experimentGemini.evidencePath);
     // The fold shed tool results; the scan covers them (stream-marker-scan.ts).
-    return withStreamScanSurface(geminiStreamResult(result, model, undefined, context?.geminiTelemetryPath),
-      result.stdout, context?.stdoutSink);
+    const sink = context?.stdoutSink;
+    const processed = (): RunResult => withStreamScanSurface(geminiStreamResult(result, model, undefined, context?.geminiTelemetryPath), result.stdout, sink);
+    return sink instanceof StreamSpendSink ? streamSpendResult(result, request, sink.watch, GEMINI_ANSWER_FIELD, processed) : processed();
   }
 
   override validateRunRequest(request: RunRequest): void {
+    this.budgetRequest = request;
     super.validateRunRequest(request);
+    assertGeminiNoneModel(request.effort, this.modelFor(request.model));
     const workdir = validateWorkingDirectory(request.cwd) ?? process.cwd();
     if (request.experimentProjectSettings) {
       if (this.validatedProvider()?.maxOutputTokens !== undefined) {
@@ -329,7 +404,9 @@ export class GeminiAdapter extends BaseAdapter {
     }
     if (!geminiSystemSettingsLoadable()) assertNoGeminiRepositoryEnv(workdir);
     if (request.hermetic) {
-      if (request.cwd === undefined) {
+      // Inside scode the workspace files are hidden instead (src/hermetic-shadow.ts).
+      const shadowed = shadowsHermeticInstructions(request);
+      if (request.cwd === undefined && !shadowed) {
         throw new UsageRefusalError("gemini isolation requires an explicit --cwd owned by this run");
       }
       if (request.passthroughEnv?.includes("GEMINI_CLI_HOME")) {
@@ -339,7 +416,7 @@ export class GeminiAdapter extends BaseAdapter {
       // file GEMINI.md (DEFAULT_CONTEXT_FILENAME, chunk-VCAJDPDX.js) and
       // the .gemini/ workspace settings and policy directory. A dangling
       // symlink counts (lstat): the harness resolves it.
-      if (!request.experimentProjectSettings) {
+      if (!request.experimentProjectSettings && !shadowed) {
         assertCleanInstructionFiles("gemini", validateWorkingDirectory(request.cwd)!, [
           "GEMINI.md",
           ".gemini",
@@ -377,6 +454,7 @@ export class GeminiAdapter extends BaseAdapter {
     // The helper carries MCP itself; the public CLI's shared whitelist
     // remains a separate gate until its integration patch is applied.
     super.validateTuiRequest(model, cwd, autonomy, effort, passthroughEnv, false);
+    assertGeminiNoneModel(effort, this.modelFor(model));
     if (typeof enablePlaywrightMcp !== "boolean") throw new Error("enablePlaywrightMcp must be a boolean");
     const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
     assertNoGeminiProjectExecutionConfig(workdir);

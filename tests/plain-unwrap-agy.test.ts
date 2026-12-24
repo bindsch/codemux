@@ -4,8 +4,9 @@ import { finished } from "./helpers/plain-unwrap.js";
 
 describe("agyPlainResult", () => {
   test("unwraps the response field to the reply with usage", () => {
-    // agy's input_tokens includes the cache reads; the normalized block
-    // splits them apart (result-envelope.ts's documented arithmetic).
+    // agy's input_tokens leaves out the cache reads; the normalized block
+    // reports both as given and sums them into the total
+    // (src/result-envelope/agy.ts).
     const out = agyPlainResult(
       finished(
         JSON.stringify({
@@ -18,10 +19,10 @@ describe("agyPlainResult", () => {
     expect(out.stdout).toBe("done\n");
     expect(out.success).toBe(true);
     expect(out.usage).toEqual({
-      input_tokens: 8,
+      input_tokens: 10,
       output_tokens: 4,
       cached_input_tokens: 2,
-      total_tokens: 14,
+      total_tokens: 16,
       cost_usd: null,
     });
   });

@@ -2,7 +2,7 @@
  * the real AiderSessionDriver over the scenario-driven fake headless
  * aider (tests/fixtures/live/fake-aider-run.ts), whose wire shapes are
  * pinned against the installed 0.86.2 binary. The session is
- * turn-per-process with codemux-owned state — one `aider --message=<prompt>`
+ * turn-per-process with codemux-owned state — one `aider --message-file <file>`
  * process per caller input, replaying and appending the per-session chat
  * history file. Shared by the session-aider-e2e-*.test.ts suites; each
  * of those files drains `cleanups` in its own afterAll (bun shares this
@@ -172,8 +172,14 @@ export const send = (driver: AiderSessionDriver, message: unknown): void => {
   driver.handleCallerLine(JSON.stringify(message));
 };
 
-/** The argv entry starting with --message=, if the turn spawned. */
-export const messageArg = (session: Session, turn: number): string | undefined =>
-  fakeRecord(session, "argv.jsonl")[turn]?.args.find((arg: string) =>
-    arg.startsWith("--message=")
-  );
+/** The prompt the turn's child read from its --message-file, if the turn
+ * spawned. The prompt text must not be in the child's argv: this throws
+ * when any argument holds it. */
+export const deliveredPrompt = (session: Session, turn: number): string | undefined => {
+  const record = fakeRecord(session, "argv.jsonl")[turn];
+  if (record === undefined) return undefined;
+  if (record.prompt !== "" && record.args.some((arg: string) => arg.includes(record.prompt))) {
+    throw new Error("the turn's prompt text is in the child's argv");
+  }
+  return record.prompt;
+};

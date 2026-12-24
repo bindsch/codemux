@@ -275,10 +275,25 @@ export const gateOutcomeOnResult = (
       `Warning: quota gate: ${label}: credits exhausted (${escapeForTerminal(String(result.credits.remaining))} ${escapeForTerminal(result.credits.unit)} left); proceeding`
     );
   }
+  // A window that reports a used percent and no remaining percent never
+  // refuses (docs/quota.md: the ceiling reads the remaining percent, and a
+  // window without one warns). When its used percent alone puts it past the
+  // ceiling, the warning says so: "no window reports a remaining percent"
+  // was the only line for a primary window at 100% used (review a32). A
+  // weekly window above its own threshold already has its warning.
+  for (const window of result.windows) {
+    if (NON_BINDING_WINDOW_KIND.test(window.kind) || typeof window.remainingPercent === "number") continue;
+    if (typeof window.usedPercent !== "number" || 100 - window.usedPercent >= policy.minRemainingPercent) continue;
+    if (isWeekly(window) && window.usedPercent > policy.weeklyWarnUsedPercent) continue;
+    notes.push(
+      `Warning: quota gate: ${label} ${escapeForTerminal(window.kind)} window is ${formatUsagePercent(window.usedPercent)}% used ` +
+        `and reports no remaining percent, so the ${formatUsagePercent(policy.minRemainingPercent)}% ceiling cannot refuse on it; proceeding`
+    );
+  }
   if (binding.length === 0) {
-    // The same rule: a snapshot with no bounding window reports nothing
-    // about spend, so it cannot justify a refusal. What it did report —
-    // the weekly used percent — still warns.
+    // The same rule: a snapshot with no bounding window reports no
+    // remaining percent, so it cannot justify a refusal. What it did
+    // report (a used percent) still warns, above and below.
     notes.push(...weeklyOverUseNotes());
     notes.push(
       `Warning: quota gate: ${label}: no window that bounds model calls reports a remaining percent; proceeding`

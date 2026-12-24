@@ -117,7 +117,7 @@ printf 'CODEX_HOME=%s\\nMODEL=%s\\nCTX=%s\\nKEYENV=%s\\n' "$CODEX_HOME" "$model"
 curl -s -X POST "$base/responses" \\
   -H "authorization: Bearer $key" \\
   -H "content-type: application/json" \\
-  -d "{\\"model\\":\\"$model\\"}"
+  -d "{\\"model\\":\\"$model\\",\\"input\\":\\"hi\\"}"
 `,
     });
     try {
@@ -172,7 +172,7 @@ key=$(eval "printf '%s' \\$$keyenv")
 curl -s -X POST "$base/responses" \\
   -H "authorization: Bearer $key" \\
   -H "content-type: application/json" \\
-  -d "{\\"model\\":\\"$model\\"}"
+  -d "{\\"model\\":\\"$model\\",\\"input\\":\\"hi\\"}"
 `,
     });
     const args = [
@@ -301,7 +301,7 @@ printf 'ARGV:' >&2; printf ' <%s>' "$@" >&2; printf '\\n' >&2
 curl -s -X POST "$LLM_BASE_URL/chat/completions" \\
   -H "authorization: Bearer $LLM_API_KEY" \\
   -H "content-type: application/json" \\
-  -d "{\\"model\\":\\"$LLM_MODEL\\"}"
+  -d "{\\"model\\":\\"$LLM_MODEL\\",\\"messages\\":[]}"
 `,
     });
     try {

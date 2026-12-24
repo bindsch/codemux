@@ -1,11 +1,13 @@
 import {
   accessSync,
   constants,
+  lstatSync,
+  readlinkSync,
   realpathSync,
   statSync,
   type BigIntStats,
 } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 function isWithin(path: string, root: string): boolean {
   const relativePath = relative(root, path);
@@ -13,6 +15,34 @@ function isWithin(path: string, root: string): boolean {
     relativePath === "" ||
     (relativePath !== ".." && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath))
   );
+}
+
+const MAX_LINK_HOPS = 40;
+
+/**
+ * Whether reaching `path` passes through `root`: the path as it was found,
+ * or any link on the way to the file it names, lies inside `root`. The
+ * resolved file alone does not answer this. A link inside a project that
+ * points at /bin/sh resolves outside the project, and the project still
+ * chose what runs and, through the name, its arguments. A path that cannot
+ * be followed counts as inside.
+ */
+export function pathEntersRoot(path: string, root: string): boolean {
+  try {
+    const realRoot = realpathSync(resolve(root));
+    let current = resolve(path);
+    for (let hop = 0; hop < MAX_LINK_HOPS; hop += 1) {
+      // The directory part is resolved, so the last name is the only link left to read.
+      const directory = realpathSync(dirname(current));
+      const entry = join(directory, basename(current));
+      if (isWithin(entry, realRoot)) return true;
+      if (!lstatSync(entry).isSymbolicLink()) return false;
+      current = resolve(directory, readlinkSync(entry));
+    }
+    return true;
+  } catch {
+    return true;
+  }
 }
 
 /** What a trust check saw, for the pre-spawn re-stat below. Size and the
@@ -116,7 +146,7 @@ export function resolveTrustedExecutable(
 
   if (
     forbiddenRoot !== undefined &&
-    isWithin(resolvedBinary, realpathSync(resolve(forbiddenRoot)))
+    (isWithin(resolvedBinary, realpathSync(resolve(forbiddenRoot))) || pathEntersRoot(binaryPath, forbiddenRoot))
   ) {
     // No record survives a refusal (review round 14, edges 13): the
     // identity is recorded only after every refusal has passed, so a

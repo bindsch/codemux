@@ -45,6 +45,24 @@ import { KimiDriverEvents } from "./kimi-driver-events.js";
 
 export type { KimiDriverOptions } from "./kimi-driver-io.js";
 
+/** A line of a moved session, for the machine and the caller, who know
+ * the session by the codemux id. Kimi answers under its own id for the
+ * copy, and only the resume hint names it (kimi-session.ts): the hint's
+ * session id, command and note are set to the codemux id. Every other
+ * line is returned as it is, whatever text it carries. */
+export function kimiLineForSession(line: string, native: string, known: string): string {
+  if (!line.includes(native)) return line;
+  let event: unknown;
+  try { event = JSON.parse(line); } catch { return line; }
+  if (event === null || typeof event !== "object" || Array.isArray(event)) return line;
+  const hint = event as Record<string, unknown>;
+  if (hint.role !== "meta" || hint.type !== "session.resume_hint" || hint.session_id !== native) return line;
+  const command = `kimi -r ${native}`, note = `To resume this session: ${command}`;
+  return JSON.stringify({ ...hint, session_id: known,
+    ...(hint.command === command ? { command: `kimi -r ${known}` } : {}),
+    ...(hint.content === note ? { content: `To resume this session: kimi -r ${known}` } : {}) });
+}
+
 export class KimiSessionDriver extends KimiDriverEvents {
 
   /** The CLI's resume claim succeeded: this process owns the record from
@@ -67,7 +85,8 @@ export class KimiSessionDriver extends KimiDriverEvents {
   /** One line from the open turn process's stdout. Never throws; the
    * machine decides whether the line is parsed at all. */
   handleHarnessLine(line: string): void {
-    this.deliver({ kind: "child_line", line });
+    const native = this.movedNativeId, known = this.state.sessionId;
+    this.deliver({ kind: "child_line", line: native !== null && known !== null ? kimiLineForSession(line, native, known) : line });
   }
 
   /** A tier-3 fatal from the process layer (non-UTF-8, line overflow, a

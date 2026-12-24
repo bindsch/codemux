@@ -67,13 +67,15 @@ for (const version of ["0.6.6", "0.6.7"] as const) {
       const command = ["/usr/bin/env", `HOME=${caller}`, binary];
       for (const mode of [{}, { strict: true }, { trust: "untrusted" as const }]) {
         const build = () => buildScodeCommand(command, cwd, "low", { ...opts, ...mode }, f.scode, f.env, allowRo);
-        if (!allowRo && ("strict" in mode || "trust" in mode)) {
-          expect(build).toThrow("writable executable grant");
+        // Without read-only grants the launch is refused at every trust
+        // level: the binary is never granted writable (review 20).
+        if (!allowRo) {
+          expect(build).toThrow(`the harness executable ${binary} is inside a blocked harness home`);
           continue;
         }
         const argv = build();
-        expect(values(argv, "--allow-ro")).toEqual(allowRo ? [binary] : []);
-        expect(values(argv, "--allow")).toEqual(allowRo ? [caller] : [caller, binary]);
+        expect(values(argv, "--allow-ro")).toEqual([binary]);
+        expect(values(argv, "--allow")).toEqual([caller]);
         expect(values(argv, "--block")).toContain(join(binary, "../.."));
       }
     });
@@ -83,25 +85,29 @@ for (const version of ["0.6.6", "0.6.7"] as const) {
     const f = fixture(version), binary = binaries[0]!;
     const opts = options(binary);
     const command = ["/usr/bin/env", `HOME=${caller}`, binary];
-    const session = await resolveSessionSandboxSpawn(command, f.env, {
-      sandboxed: true, autonomy: "low", sandboxOptions: opts,
-    }, cwd);
+    const plain = () => resolveSessionSandboxSpawn(command, f.env, { agentId: "codex", sandboxed: true, autonomy: "low", sandboxOptions: opts }, cwd);
+    if (version === "0.6.6") {
+      // Every launch path refuses instead of granting the binary writable.
+      await expect(plain()).rejects.toThrow("needs scode 0.6.7 or newer to grant it read-only");
+      await expect(runSandboxedWithStdin(command, null, cwd, f.env, "low", opts)).rejects.toThrow("needs scode 0.6.7 or newer");
+      await expect(runSandboxed(command, cwd, f.env, false, "low", opts)).rejects.toThrow("needs scode 0.6.7 or newer");
+      return;
+    }
+    const session = await plain();
     const result = await runSandboxedWithStdin(command, null, cwd, f.env, "low", opts);
     expect(result.exitCode).toBe(0);
     expect(readFileSync(f.argvFile, "utf8").trimEnd().split("\n")).toEqual(session.scodeCmd.slice(1));
     expect(await runSandboxed(command, cwd, f.env, false, "low", opts)).toBe(0);
     expect(readFileSync(f.argvFile, "utf8").trimEnd().split("\n")).toEqual(session.scodeCmd.slice(1));
-    expect(values(session.scodeCmd, version === "0.6.7" ? "--allow-ro" : "--allow")).toContain(binary);
+    expect(values(session.scodeCmd, "--allow-ro")).toContain(binary);
+    expect(values(session.scodeCmd, "--allow")).not.toContain(binary);
     const strict = { ...opts, strict: true };
     const calls = [
-      () => resolveSessionSandboxSpawn(command, f.env, { sandboxed: true, autonomy: "low", sandboxOptions: strict }, cwd),
+      () => resolveSessionSandboxSpawn(command, f.env, { agentId: "codex", sandboxed: true, autonomy: "low", sandboxOptions: strict }, cwd),
       () => runSandboxedWithStdin(command, null, cwd, f.env, "low", strict),
       () => runSandboxed(command, cwd, f.env, false, "low", strict),
     ];
-    for (const call of calls) {
-      if (version === "0.6.6") await expect(call()).rejects.toThrow("writable executable grant");
-      else await call();
-    }
+    for (const call of calls) await call();
   });
 
   test(`${version}: verify probes its resolved scode and handles nested wrapped executables`, async () => {
@@ -188,9 +194,9 @@ test("allow-ro never excuses a writable harness state or runtime grant covering 
       ...options(binary), ...policy, harnessStateDirs: [home],
     }, "scode", { HOME: home }, true)).toThrow("writable executable grant");
   }
-  // Read-only grants take OpenCode's install directory; without them it stays writable and refused.
+  // Read-only grants take OpenCode's install directory; without them the launch is refused.
   expect(() => buildScodeCommand([binary], cwd, "low", { agentId: "opencode", strict: true },
-    "scode", { HOME: home }, false)).toThrow("writable executable grant");
+    "scode", { HOME: home }, false)).toThrow("requires scode 0.6.7 or newer");
   const plain = buildScodeCommand([binary], cwd, "low", { agentId: "opencode", strict: true }, "scode", { HOME: home }, true);
   expect(values(plain, "--allow-ro")).toContain(join(home, ".opencode"));
   expect(values(plain, "--allow")).not.toContain(join(home, ".opencode"));

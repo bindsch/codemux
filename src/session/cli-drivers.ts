@@ -2,19 +2,15 @@
 // src/session/cli.ts owns the command, registry claims, and initial spawn.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { AiderAdapter } from "../adapters/aider.js";
+import { AiderAdapter, aiderRunStart } from "../adapters/aider.js";
 import type { BaseAdapter } from "../adapters/base.js";
 import { OpencodeAdapter } from "../adapters/opencode.js";
 import type { ProviderOverride } from "../provider-override.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
-import type {
-  AgentId,
-  AutonomyLevel,
-  ReasoningEffort,
-  RunRequest,
-} from "../types.js";
+import type { AgentId, AutonomyLevel, ReasoningEffort, RunRequest } from "../types.js";
+import { tallyMeter } from "./meter-tally.js";
 import { AiderSessionDriver } from "./aider-driver.js";
-import { AgySessionDriver } from "./agy-driver.js";
+import { AgySessionDriver } from "./agy-driver.js"; import { AgyAskSessionDriver } from "./agy-ask-driver.js"; import { agyAsks } from "./agy-ask-mode.js";
 import {
   AIDER_SESSION_ID_PATTERN,
   aiderSessionHistoryPath,
@@ -26,8 +22,8 @@ import { CodexSessionDriver } from "./codex-driver.js";
 import type { CodexSessionCatalog } from "./codex-catalog.js";
 import { codexSessionProviderHomePath } from "../codex-provider.js";
 import type { CodexSessionProviderHome } from "../codex-provider.js";
-import { KimiSessionDriver } from "./kimi-driver.js";
-import { OpenCodeSessionDriver } from "./opencode-driver.js";
+import { KimiAskSessionDriver } from "./kimi-ask-driver.js";
+import { OpenCodeAskSessionDriver } from "./opencode-ask-driver.js";
 import { ClaudeSessionDriver } from "./driver.js";
 import { buildSessionTurnSpawn } from "./turn-driver-spawn.js";
 import { createTurnAgentDriver, isTurnAgent } from "./turn-driver-launch.js";
@@ -38,6 +34,8 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 import type { ProjectSettingsSessionDir } from "../claude-project-config.js";
 import type { SessionDriver } from "./stdin-frame.js";
 import { isCallerHarnessHome } from "./harness-home.js";
+import { sessionOverlayFor } from "./capabilities.js";
+import type { SessionStreamSource } from "./meter.js";
 
 export function createSessionDriver({
   options,
@@ -64,7 +62,7 @@ export function createSessionDriver({
   sandboxNoNet,
   sandboxScrubEnv,
   sandboxBlock,
-  permissionTimeoutMs,
+  permissionTimeoutMs, sessionMeter,
   turnTimeoutMs,
   sessionTimeoutMs,
   shutdownGraceMs,
@@ -108,7 +106,7 @@ export function createSessionDriver({
   sandboxNoNet: boolean;
   sandboxScrubEnv: boolean;
   sandboxBlock: readonly string[];
-  permissionTimeoutMs: number;
+  permissionTimeoutMs: number; sessionMeter?: SessionStreamSource | null;
   turnTimeoutMs: number | null;
   sessionTimeoutMs: number | null;
   shutdownGraceMs: number;
@@ -171,6 +169,8 @@ export function createSessionDriver({
   // agents reuse the state and the keep-env helper through their own
   // builder-shaped closure (turn-driver-launch.ts).
   let turnAgentDriver: ReturnType<typeof createTurnAgentDriver>["driver"] | null = null;
+  // overlay.ts: queued input, derived file changes; the session's meter (session-meter.ts): usage and deltas on a provider override.
+  const meterTally = tallyMeter(sessionMeter), overlay = sessionOverlayFor(agentId, workdir, undefined, meterTally ?? sessionMeter), sink = overlay.sink;
   // A FRESH second-wave private home (turn-driver-launch.ts opens it),
   // returned so cli.ts removes it when the session aborts before its
   // spawn began (review m5). A resumed home is never abandoned, and
@@ -215,11 +215,11 @@ export function createSessionDriver({
       sandboxBlock,
       requestedAutonomy,
       sessionTimeoutMs,
-      turnTimeoutMs,
+      turnTimeoutMs, permissionTimeoutMs, meterTally,
       shutdownGraceMs,
       registryPath,
       harnessHome,
-      providerBaseUrl,
+      providerBaseUrl, sink,
       hermetic,
       callerHome: isCallerHarnessHome(sessionPrivateHome) ? sessionPrivateHome : null,
       buildSessionEnvironment,
@@ -250,12 +250,10 @@ export function createSessionDriver({
       sandboxBlock, sandboxStrict: sandboxOptions?.strict === true, sandboxNoLoginStore: sandboxOptions?.noLoginStore === true, sandboxLoginStore: sandboxOptions?.loginStore === true && !sandboxOptions.noLoginStore,
       passEnv: passthroughEnv,
       authorPrefix: Boolean(options.authorPrefix),
-      permissionTimeoutMs,
-      turnTimeoutMs,
-      sessionTimeoutMs,
+      permissionTimeoutMs, turnTimeoutMs, sessionTimeoutMs,
       registryPath,
       harnessHome,
-      providerBaseUrl,
+      providerBaseUrl, sink,
       // The override session's recorded home names the thread id —
       // the session-keyed path a resume computes — which the
       // harness only mints at thread/start, after the spawn.
@@ -276,7 +274,8 @@ export function createSessionDriver({
       privateHome: sessionPrivateHome,
     });
   } else if (agentId === "agy") {
-    driver = agyDriver = new AgySessionDriver({
+    driver = agyDriver = new AgyAskSessionDriver({ // `agy acp` at --auto low, where Antigravity asks the caller (unproven: agy-ask-driver.ts)
+      asks: agyAsks({ autonomy, denyPolicy: options.permissionPolicy === "deny", tools: options.tools as "none" | "default" | undefined, providerOverride: providerBaseUrl !== null }), permissionTimeoutMs,
       resumeConversationId: resumeId ?? null,
       autonomy,
       model,
@@ -284,7 +283,7 @@ export function createSessionDriver({
       cwd: workdir,
       hermetic,
       privateHome: sessionPrivateHome,
-      final: Boolean(options.final) && hermetic,
+      final: Boolean(options.final) && hermetic, projectSettings: experimentProjectSettings,
       sandboxed: Boolean(options.sandbox),
       sandboxTrust,
       sandboxNoNet,
@@ -292,14 +291,15 @@ export function createSessionDriver({
       sandboxBlock, sandboxStrict: sandboxOptions?.strict === true, sandboxNoLoginStore: sandboxOptions?.noLoginStore === true, sandboxLoginStore: sandboxOptions?.loginStore === true && !sandboxOptions.noLoginStore,
       passEnv: passthroughEnv,
       authorPrefix: Boolean(options.authorPrefix),
-      sessionTimeoutMs,
+      sessionTimeoutMs, turnTimeoutMs,
       registryPath,
       harnessHome,
-      providerBaseUrl,
+      providerBaseUrl, sink,
+      playwrightMcp: Boolean(options.enablePlaywrightMcp),
     });
   } else if (agentId === "opencode") {
-    driver = new OpenCodeSessionDriver({
-      permissionPolicy: options.permissionPolicy as "default" | "deny" | undefined,
+    driver = new OpenCodeAskSessionDriver({ // ACP turns at --auto low, where OpenCode asks the caller
+      permissionTimeoutMs, permissionPolicy: options.permissionPolicy as "default" | "deny" | undefined,
       resumeSessionId: resumeId ?? null,
       autonomy,
       // The resolved id, reported on session_started and recorded like
@@ -323,24 +323,23 @@ export function createSessionDriver({
       sandboxBlock, sandboxStrict: sandboxOptions?.strict === true, sandboxNoLoginStore: sandboxOptions?.noLoginStore === true, sandboxLoginStore: sandboxOptions?.loginStore === true && !sandboxOptions.noLoginStore,
       passEnv: passthroughEnv,
       authorPrefix: Boolean(options.authorPrefix),
-      sessionTimeoutMs,
-      turnTimeoutMs,
+      sessionTimeoutMs, turnTimeoutMs,
       privateHome: sessionPrivateHome,
       final: Boolean(options.final) && hermetic,
       tools: runLike.tools,
       playwrightMcp: enablePlaywrightMcp,
-      pathEnv: adapter.executionPathEnv(),
+      pathEnv: adapter.executionPathEnv(), routeConfig: () => adapter.defaultRouteConfig(runLike.model),
       registryPath,
       harnessHome,
-      providerBaseUrl,
+      providerBaseUrl, sink,
       spawnTurn,
       // The end path's bound on an in-flight turn spawn (review round
       // 110): the same --shutdown-grace that bounds the stop.
       spawnGraceMs: shutdownGraceMs,
     });
   } else if (agentId === "kimi") {
-    driver = new KimiSessionDriver({
-      tools: options.tools as "none" | "default" | undefined,
+    driver = new KimiAskSessionDriver({ // ACP turns at --auto low, where Kimi asks the caller
+      permissionTimeoutMs, tools: options.tools as "none" | "default" | undefined,
       turnTimeoutMs,
       playwrightMcp: enablePlaywrightMcp,
       playwrightPathEnv: adapter.executionPathEnv(),
@@ -370,7 +369,7 @@ export function createSessionDriver({
       sessionTimeoutMs,
       registryPath,
       harnessHome,
-      providerBaseUrl,
+      providerBaseUrl, sink,
       spawnTurn,
     });
   } else if (agentId === "aider") {
@@ -402,10 +401,10 @@ export function createSessionDriver({
       // (aider's ChatSummary runs through it); without one aider
       // picks its own default, exactly as the run path leaves it.
       weakModel: override !== null ? aiderWireModel : undefined,
-      maxOutputTokens: override?.maxOutputTokens,
+      maxOutputTokens: override?.maxOutputTokens, ownRouteLocal: () => adapter.ownRouteLocal(),
       effort,
       permissionPolicy: options.permissionPolicy as "default" | "deny" | undefined,
-      turnTimeoutMs,
+      turnTimeoutMs, permissionTimeoutMs,
       tools: options.tools as "none" | "default" | undefined,
       historyPath:
         isCallerHarnessHome(sessionPrivateHome)
@@ -435,8 +434,8 @@ export function createSessionDriver({
         aiderPrivateHome !== null
           ? settledPrivateHomePath(aiderPrivateHome.dir, aiderSessionId)
           : harnessHome,
-      providerBaseUrl,
-      spawnTurn,
+      providerBaseUrl, sink,
+      spawnTurn, runStart: () => aiderRunStart(runLike, adapter.executionPathEnv(), true),
       // The end path's bound on an in-flight turn spawn (review round
       // 110): the same --shutdown-grace that bounds the stop.
       spawnGraceMs: shutdownGraceMs,
@@ -457,12 +456,10 @@ export function createSessionDriver({
       passEnv: passthroughEnv,
       playwrightMcp: enablePlaywrightMcp,
       authorPrefix: Boolean(options.authorPrefix),
-      permissionTimeoutMs,
-      turnTimeoutMs,
-      sessionTimeoutMs,
+      permissionTimeoutMs, turnTimeoutMs, sessionTimeoutMs,
       registryPath,
       harnessHome,
-      providerBaseUrl,
+      providerBaseUrl, sink,
       hermetic,
       projectSettings: experimentProjectSettings,
       // The session-keyed private home both isolation modes share:
@@ -484,6 +481,7 @@ export function createSessionDriver({
     // command above or matched a branch already.
     throw new Error(`no session driver for '${agentId}'`);
   }
+  overlay.install(driver);
   return {
     driver,
     claudeDriver,

@@ -8,6 +8,7 @@
 
 import { CompleteError } from "./errors.js";
 import { blockObject, nativeBlock, nativeDelta } from "./anthropic-shape.js";
+import { maxTokens } from "./cumulative-usage.js";
 import { anthropicPriceKnown, hasNativeToolCharge, openAIUsage, usageFromAnthropic, type CompletionUsage } from "./usage.js";
 
 type Json = Record<string, unknown>;
@@ -124,8 +125,10 @@ export function fromAnthropicAnswer(answer: Json, created: number): TranslatedAn
  * With `includeUsage` the stream ends with OpenAI's usage chunk (empty
  * `choices`). `ping` produces nothing. Other events without an OpenAI
  * delta remain in empty-choice chunks, including `content_block_stop`
- * and `message_stop` without usage. A tool stop supplies `arguments: "{}"`
- * when the tool streamed no arguments.
+ * and `message_stop` without usage. A tool's `input` at its block start is
+ * held until the block stops: non-empty `input_json_delta` fragments
+ * replace it, as in Anthropic's own stream accumulation, and without them
+ * the stop supplies it as `arguments` (`"{}"` for an empty input).
  */
 export class AnthropicStreamTranslator {
   private id = "";
@@ -133,6 +136,8 @@ export class AnthropicStreamTranslator {
   private toolIndexByBlock = new Map<number, number>();
   /** Tool blocks that have streamed a non-empty argument fragment. */
   private toolsWithArguments = new Set<number>();
+  /** Each open tool block's `input` from its start event, serialized. */
+  private initialArguments = new Map<number, string>();
   private nativeToolBlocks = new Set<number>();
   private nextToolIndex = 0;
   usage: CompletionUsage = usageFromAnthropic({});
@@ -172,13 +177,17 @@ export class AnthropicStreamTranslator {
       this.priceKnown = false;
       return previous;
     };
-    this.usage = usageFromAnthropic({
+    const stated = usageFromAnthropic({
       ...raw,
       input_tokens: countOrPrior("input_tokens", prior.inputKnown === false ? undefined : prior.input),
       output_tokens: countOrPrior("output_tokens", prior.outputKnown === false ? undefined : prior.output),
       cache_read_input_tokens: countOrPrior("cache_read_input_tokens", prior.cacheRead),
       cache_creation_input_tokens: countOrPrior("cache_creation_input_tokens", prior.cacheWrite),
     });
+    // The counters of one message are cumulative: a later, smaller count
+    // never lowers one already read (cumulative-usage.ts). Before the first
+    // usage event every held count is zero.
+    this.usage = { ...stated, ...maxTokens(prior, stated) };
     if (this.usage.priceKnown === false) this.priceKnown = false;
     this.usageSeen = true;
   }
@@ -237,6 +246,8 @@ export class AnthropicStreamTranslator {
           validateTool(block);
           const index = this.nextToolIndex++;
           this.toolIndexByBlock.set(Number(event["index"]), index);
+          // Not sent here: later fragments would be appended to it.
+          this.initialArguments.set(index, JSON.stringify(block["input"]));
           return [this.chunk({
             tool_calls: [{ index, id: block["id"], type: "function", function: { name: block["name"], arguments: "" } }],
           })];
@@ -290,13 +301,13 @@ export class AnthropicStreamTranslator {
           usage: openAIUsage(this.usage),
         }];
       case "content_block_stop": {
-        // A tool call with no input streams no fragment; OpenAI sends "{}"
-        // for one, as the whole-answer path does, so the client can send
-        // the call back next turn.
+        // A tool call that streamed no fragment keeps the input its block
+        // started with, as the whole-answer path does: "{}" for an empty
+        // input, so the client can send the call back next turn.
         const index = this.toolIndexByBlock.get(Number(event["index"]));
         if (index === undefined || this.toolsWithArguments.has(index)) return [];
         this.toolsWithArguments.add(index);
-        return [this.chunk({ tool_calls: [{ index, function: { arguments: "{}" } }] })];
+        return [this.chunk({ tool_calls: [{ index, function: { arguments: this.initialArguments.get(index) ?? "{}" } }] })];
       }
       case "ping":
         return [];

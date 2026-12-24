@@ -45,12 +45,15 @@ test.each(["claude", "zai"] as const)("%s experiment retains its control-frame p
     .toThrow("control frame limit");
 });
 
-test("Kimi experiment retains its argv bound instead of the control-frame bound", () => {
+test("a Kimi experiment prompt past the argv bound is carried over kimi acp, not refused", () => {
+  // The run kept print mode and its 32768-byte argv bound until its evidence
+  // could be read from the ACP updates (2026-12-13, tests/experiment-kimi-acp.test.ts).
   const { request } = fixture("kimi");
   const prompt = "x".repeat(2 * 1024 * 1024);
   expect(() => validateExperimentRequest({ ...request, prompt })).not.toThrow();
-  expect(() => new KimiAdapter({}).validateRunRequest({ ...request, prompt }))
-    .toThrow("32768-byte safe limit");
+  const adapter = new KimiAdapter({});
+  expect(adapter.promptInArgv({ ...request, prompt })).toBe(false);
+  expect(() => adapter.validateRunRequest({ ...request, prompt })).not.toThrow();
 });
 
 test("native experiment exit 125 with bounded output is processed and verified", async () => {

@@ -1,0 +1,6 @@
+    __( O)>  ● new session · openai stand-in
+   \____)    20261224_49 · /work/project
+{"type":"message","message":{"id":"x","role":"assistant","created":1798109573,"content":[{"type":"toolRequest","id":"call_standin_1","toolCall":{"status":"success","value":{"name":"write","arguments":{"path":"alpha.txt","content":"alpha"}}},"_meta":{"goose.toolCall.providerIndex":0,"goose_extension":"developer"}}],"metadata":{"userVisible":true,"agentVisible":true,"inference":{"provider":"openai","requestedModel":"stand-in"}}}}
+{"type":"message","message":{"id":"msg_4ef85e2a-0617-4dc1-89e4-7133f24560a2","role":"user","created":1798109573,"content":[{"type":"toolResponse","id":"call_standin_1","toolResult":{"status":"success","value":{"resultType":"complete","content":[{"type":"text","text":"Created alpha.txt (1 lines)","annotations":{"priority":0}}],"isError":false}}}],"metadata":{"userVisible":true,"agentVisible":true}}}
+{"type":"message","message":{"id":"x","role":"assistant","created":1798109576,"content":[{"type":"text","text":"DO"}],"metadata":{"userVisible":true,"agentVisible":true,"inference":{"provider":"openai","requestedModel":"stand-in"}}}}
+{"type":"complete","total_tokens":16,"input_tokens":10,"output_tokens":6,"cache_read_input_tokens":0,"cache_write_input_tokens":0}

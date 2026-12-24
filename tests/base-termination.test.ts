@@ -214,8 +214,11 @@ describe("captured process execution", () => {
         spawn.mockRestore();
       }
       const result = await pending;
-      expect(result.exitCode).toBe(124);
-      expect(result.stderr).toContain("kept the output open");
+      // The parent exited 0 before the deadline, so the run keeps that
+      // status (review a30); it was reported as a timeout, 124, before.
+      expect(result.exitCode).toBe(0);
+      expect(result.timedOut).toBeUndefined();
+      expect(result.stderr).toContain("out of the runner's reach kept the output open after the agent exited");
       expect(performance.now() - started).toBeLessThan(6_000);
     } finally {
       await killDetachedFixture(untrack, pidFile, cwd);

@@ -16,6 +16,7 @@
 import { chmodSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CLAUDE_TOKEN_HOSTS, refreshGuardEnabled } from "./claude-refresh-guard.js";
 import { compareVersions } from "./harness-compatibility.js";
 import { providerNetEnvironment } from "./provider-net-env.js";
 import {
@@ -25,6 +26,7 @@ import {
   type ProviderNetProxy,
   type ProviderNetTarget,
 } from "./provider-net-proxy.js";
+import { effectiveLoginStoreGrant } from "./sandbox-login-policy.js";
 import type { SandboxOptions } from "./sandbox.js";
 import type { AgentId } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
@@ -63,10 +65,6 @@ const GOOGLE_FRONT_END =
   "that front end serves another service for a foreign Host header inside TLS, which the proxy cannot read (shown on " +
   "2026-12-06: www.google.com answered through oauth2.googleapis.com), so the proxy cannot keep the run to the provider";
 
-/** Harnesses without a list that take no provider override either: the
- * mode has no configuration for them. */
-const NO_PROVIDER_OVERRIDE: ReadonlySet<AgentId> = new Set<AgentId>(["agy"]);
-
 /** Why a harness has no list of its own. With a provider override the mode
  * works for each of them: the list is then the override's endpoint. */
 export const PROVIDER_NET_OVERRIDE_REASON: Readonly<Partial<Record<AgentId, string>>> = {
@@ -81,20 +79,23 @@ export const PROVIDER_NET_OVERRIDE_REASON: Readonly<Partial<Record<AgentId, stri
 /** The targets one launch may reach: a provider override's endpoint when
  * the adapter resolved one (it replaces the harness's own provider), else
  * the harness's own hosts. */
-export function providerNetTargets(agent: AgentId, overrideBaseUrl: string | undefined): ProviderNetTarget[] {
+export function providerNetTargets(agent: AgentId, overrideBaseUrl: string | readonly string[] | undefined): ProviderNetTarget[] {
   if (overrideBaseUrl !== undefined) {
-    const target = targetOfUrl(overrideBaseUrl);
-    if (target === null) {
+    // Several: the endpoints of a run whose own configuration sends its models to more than one (src/own-route.ts).
+    const targets = (typeof overrideBaseUrl === "string" ? [overrideBaseUrl] : overrideBaseUrl).map(targetOfUrl);
+    if (targets.length === 0 || targets.includes(null)) {
       throw new UsageRefusalError("--sandbox-provider-net cannot read a host from the provider override's base URL");
     }
-    return [target];
+    // The scheme is part of the key, as in the proxy's allow list: an http:// and an https:// endpoint
+    // on one host and port are two permissions, and dropping one refuses its requests (review 27).
+    const seen = new Set<string>();
+    const key = (target: ProviderNetTarget): string => `${target.plain === true ? "http" : "https"} ${target.host}:${target.port}`;
+    return (targets as ProviderNetTarget[]).filter((target) => !seen.has(key(target)) && seen.add(key(target)));
   }
   const hosts = PROVIDER_NET_HOSTS[agent];
   if (hosts === null) {
     const reason = `${agent} ${PROVIDER_NET_OVERRIDE_REASON[agent] ?? SEVERAL_PROVIDERS}`;
-    throw new UsageRefusalError(NO_PROVIDER_OVERRIDE.has(agent)
-      ? `--sandbox-provider-net is not available for ${agent}: ${reason}, and ${agent} takes no provider override`
-      : `--sandbox-provider-net needs a provider override for ${agent}: ${reason}`);
+    throw new UsageRefusalError(`--sandbox-provider-net needs a provider override for ${agent}: ${reason}`);
   }
   return hosts.map((host) => ({ host, port: 443 }));
 }
@@ -105,10 +106,23 @@ export function providerNetTargets(agent: AgentId, overrideBaseUrl: string | und
  * the override reaches the harness under the harness's own names. */
 export function withProviderNetTargets<T extends SandboxOptions | undefined>(
   sandboxOptions: T,
-  overrideBaseUrl: string | undefined
+  overrideBaseUrl: string | readonly string[] | undefined,
+  headless: { platform?: NodeJS.Platform; environment?: NodeJS.ProcessEnv } | false = false
 ): T {
   if (sandboxOptions?.providerNet !== true || sandboxOptions.agentId === undefined) return sandboxOptions;
-  return { ...sandboxOptions, providerNetTargets: providerNetTargets(sandboxOptions.agentId, overrideBaseUrl) };
+  let targets = providerNetTargets(sandboxOptions.agentId, overrideBaseUrl);
+  // A headless Claude launch with the login-store grant never refreshes
+  // the shared login (src/claude-refresh-guard.ts): the token hosts leave
+  // its list. With a token or key in the environment no refresh happens,
+  // so the hosts are not needed then either.
+  if (headless !== false && overrideBaseUrl === undefined && sandboxOptions.agentId === "claude" &&
+      (headless.platform ?? process.platform) === "darwin" &&
+      effectiveLoginStoreGrant({ sandboxed: true, loginStore: sandboxOptions.loginStore,
+        noLoginStore: sandboxOptions.noLoginStore, trust: sandboxOptions.trust }) &&
+      refreshGuardEnabled(headless.environment ?? process.env)) {
+    targets = targets.filter((target) => !CLAUDE_TOKEN_HOSTS.includes(target.host));
+  }
+  return { ...sandboxOptions, providerNetTargets: targets };
 }
 
 const proxies = new Map<string, Promise<ProviderNetProxy>>();

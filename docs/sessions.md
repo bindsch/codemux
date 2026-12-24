@@ -16,30 +16,125 @@ binary; it does not promise every optional capability or a working login.
 
 | Agent ID | Minimum version | Mid-turn user input | Steer | Interrupt / turn timeout | Permissions | Deltas | File changes | Usage stream |
 |---|---|---|---|---|---|---|---|---|
-| `claude` | 2.1.280 | rejected | no | yes | yes | yes | derived | no |
-| `zai` | 2.1.280 | rejected | no | yes | yes | yes | derived | no |
+| `claude` | 2.1.280 | queued | by interrupt | yes | yes | yes | derived | yes |
+| `zai` | 2.1.280 | queued | by interrupt | yes | yes | yes | derived | yes |
 | `codex` | 0.159.3 | queued | yes | yes | yes | yes | native | yes |
-| `agy` | 1.2.14 | rejected | no | no | no | no | no | no |
-| `opencode` | 1.18.18 | rejected | no | yes | no | no | no | no |
-| `aider` | 0.86.2 | rejected | no | yes | no | no | no | no |
-| `kimi` | 2.5.2 | rejected | no | yes | no | no | no | no |
-| `cursor` | 2026.11.05 | rejected | no | no | no | no | no | no |
-| `droid` | 0.221.0 | rejected | no | no | no | no | no | no |
-| `pi` | 0.85.1 | rejected | no | yes | no | no | no | no |
-| `qwen` | 0.24.0 | rejected | no | no | no | no | no | no |
-| `gemini` | 0.60.0 | rejected | no | yes | no | yes | no | no |
-| `copilot` | 1.0.85 | rejected | no | yes | no | no | no | no |
-| `goose` | 1.50.1 | rejected | no | no | no | no | no | no |
-| `cline` | 3.0.74 | rejected | no | yes | no | yes | no | no |
-| `openhands` | 1.16.0 | rejected | no | no | no | no | no | no |
+| `agy` | 1.2.14 | queued | by interrupt | yes | no | no | derived | no |
+| `opencode` | 1.18.18 | queued | by interrupt | yes | yes | override | derived | yes |
+| `aider` | 0.86.2 | queued | by interrupt | yes | yes | no | derived | override |
+| `kimi` | 2.5.2 | queued | by interrupt | yes | yes | override | derived | override |
+| `cursor` | 2026.11.05 | queued | by interrupt | yes | no | no | derived | no |
+| `droid` | 0.221.0 | queued | by interrupt | yes | yes | override | derived | override |
+| `pi` | 0.85.1 | queued | by interrupt | yes | yes | yes | derived | yes |
+| `qwen` | 0.24.0 | queued | by interrupt | yes | yes | override | derived | override |
+| `gemini` | 0.60.0 | queued | by interrupt | yes | yes | yes | derived | override |
+| `copilot` | 1.0.85 | queued | by interrupt | yes | yes | yes | derived | yes |
+| `goose` | 1.50.1 | queued | by interrupt | yes | yes | override | derived | override |
+| `cline` | 3.0.74 | queued | by interrupt | yes | yes | yes | derived | override |
+| `openhands` | 1.16.0 | queued | by interrupt | yes | yes | no | derived | override |
 
-All sixteen report `live_input: true` and `resume: true`. Read the capabilities on `session_started`; unsupported operations receive `input_rejected`. A first interrupted Kimi turn can continue only after its id is known or recovered from its private session index.
+All sixteen report `live_input: true` and `resume: true`. All sixteen queue a `user` line sent while a turn runs: codemux acknowledges it, echoes it as `user_message` without a turn id, and runs it as the next turn when the current one completes, whatever that turn's `finish` is. Codex holds the line itself; for the other fifteen codemux holds it, up to 256 lines or 32 MiB, and answers `busy` past that. End of input waits for the held lines. A `shutdown`, or a session that ends first, drops them with a `warning` that names their `input_seq`. `derived` file changes come from the tool calls on Claude and ZAI and from the working directory on the other thirteen: see [file changes](#file-changes). Read the capabilities on `session_started`; unsupported operations receive `input_rejected`. A first interrupted Kimi turn can continue only after its id is known or recovered from its private session index. Qwen, Goose, and OpenHands are interrupted by stopping the turn's process: the turn completes as `interrupted`, work in flight is lost with the process, and the next turn resumes the native session. OpenHands names a session only when a turn ends, so interrupting the first turn of a new OpenHands session ends that session; Goose prints its session id in a startup banner, and a first turn interrupted after the banner keeps its session; Goose runs an interrupted tool call again when the session continues. Droid is interrupted the same way; its stream names the session in an init event before the model is called, so a first turn interrupted after that event keeps its session. Antigravity keeps one process for the whole session and its input accepts user messages only, so an interrupt stops that process and starts another on the same conversation (`--conversation=<id>`); the turn completes as `interrupted` and work in flight is lost. The conversation id comes from the first result or, on a first turn, from the init event `agy` prints at start: a first turn interrupted before that event (about 20 seconds after a cold start) ends the session.
 ZAI uses the Claude binary. Cline opens one ACP connection (cli-v3.0.74 `cline --acp`) per caller input and reloads the native session with `session/load` between turns. Its per-turn usage is the change in the cumulative usage that `cline history --json` reports.
 
 Cursor, Droid, Pi, Qwen, Gemini, Copilot, Goose, and OpenHands run one process per caller input, as Aider, OpenCode, and Kimi do. The harness's own store or a codemux-owned history file carries state between turns. OpenHands supports caller-owned homes and hermetic sessions.
-Of those eight agents, Droid, Pi, Qwen, Gemini, Copilot, Goose, and OpenHands accept `--hermetic`; Cursor refuses it. The [hermetic section](#hermetic-sessions) describes private-home behavior.
+All eight agents accept `--hermetic`. The [hermetic section](#hermetic-sessions) describes private-home behavior.
 
 See [harness compatibility](harnesses.md) for harness-specific limits.
+
+## Steer
+
+A `steer` line changes the turn that is running. Codex takes the text into
+the running turn. For the other fifteen agents the Steer column reads
+`by interrupt` (`steer: "interrupt"` on `session_started`): codemux
+acknowledges the line, echoes it as `user_message` without a turn id,
+interrupts the running turn through the same path as an `interrupt` line,
+and runs the text as the next turn of the same conversation, ahead of
+every queued `user` line. The interrupted turn completes as
+`interrupted`.
+
+- What the interrupted turn had done, and how much of it the harness keeps
+  in the conversation, follows the harness's interrupt rule described
+  under the [agent matrix](#supported-agents): a harness whose turn is one process loses
+  the work in flight with that process.
+- Steer lines sent before the next turn starts join into one turn, in the
+  order sent, separated by a blank line. That turn carries the author of
+  the first one; each line keeps its own acknowledgement and echo.
+- Without a running turn a steer is refused with `no_active_turn`.
+- An `interrupt` that arrives after the turn's harness process has already
+  exited with its answer stops nothing: the turn completes with that answer
+  and its usage, not as `interrupted`.
+- If the driver refuses the interrupt, a `warning` says so and the text
+  runs when the running turn ends.
+- In the first turn of a session, codemux interrupts for a steer on Aider,
+  Claude, Goose, Pi and ZAI only. On the other agents an interrupted first
+  turn ends the session or leaves no stored conversation to resume, so a
+  steer sent in the first turn waits: its text runs as the next turn when
+  the first one completes. From the second turn on every agent is
+  interrupted.
+
+No live Antigravity or Cursor session has shown this yet, so the
+[harness table](harnesses.md) lists steer as a gap for both.
+
+## Deltas and the usage stream
+
+`assistant_delta` events carry the answer's text as it is generated on
+Claude, ZAI, Codex, Gemini, Cline, Pi (each RPC `message_update` text
+delta) and Copilot (each RPC `assistant.message_delta`). The other agents
+print whole messages, and their sessions emit `assistant_message` only.
+
+`override` in the table means: on a [provider override](provider-overrides.md)
+only. There codemux's provider meter stands between the harness and the
+override's endpoint for the whole session and reads each model response as
+it arrives. It emits the streamed text of a response as `assistant_delta`
+(Droid, Goose, Kimi, OpenCode, Qwen Code) and each response's token counts
+as one `usage` event (Aider, Cline, Droid, Gemini, Goose, Kimi, OpenHands,
+Qwen Code). Three limits apply:
+
+- Deltas come only from model requests that offer tools. A harness also
+  sends requests of its own (Goose and OpenCode ask for a session title),
+  and their text is not part of the answer. A `--tools none` session
+  therefore gets no deltas from the meter and reports `deltas: false`.
+- The meter is a loopback proxy. With `--sandbox-no-net`,
+  `--sandbox-provider-net` or `--sandbox-trust untrusted` it does not run,
+  and `session_started` reports both capabilities as the driver's own.
+- The deltas are the model's text as sent. `assistant_message` stays the
+  harness's own statement of the answer.
+
+The meter keeps no token cap and no spend limit in a session.
+
+`usage` events report token counts while a turn runs on Codex (its usage
+notifications), Claude and ZAI (one event per model request, from the
+partial message stream), Pi (one per assistant message), Copilot (one per
+`assistant.usage` event) and OpenCode (one per step). Each event is the
+usage of that one request or notification. `turn_completed.usage` is the
+turn's own figure: do not add the events to it.
+
+## File changes
+
+Every session reports the files a turn changed as `file_change` events.
+Codex reports them itself (`native`). Claude and ZAI derive them from the
+turn's own write and edit tool calls. For the other thirteen agents codemux
+compares the working directory with its state when the turn started, after
+a tool result (at most once a second) and before `turn_completed`, and
+reports each changed path once per turn with `derived: true` and an
+absolute path.
+
+The comparison is a walk of the working directory that lists and stats
+files and reads none: it skips `.git` and `node_modules`, does not follow a
+link to a directory, compares each file's kind, size and modification time,
+and stops at 20,000 files or 20,000 directories with a `warning`. A
+repository is walked like any other directory. codemux does not run git
+for it and honors no ignore file, because the scan runs outside the
+sandbox on files the harness can write, and git runs the commands a
+repository's configuration names (`core.fsmonitor`, filters). So a file
+that `.gitignore` lists is reported when it changes, a file that was
+already modified when the turn started is reported only when it changes
+again, and a commit made in the turn is reported through the files it
+changed.
+
+The comparison sees the directory, not the harness: a file another process
+changes there during the turn is reported too, and a change the harness
+makes outside the working directory is not.
 
 ## Start, finish a turn, and shut down
 
@@ -128,6 +223,16 @@ may be a symlink. System symlink ancestors are resolved. It contains at most
 1000 entries and 4 MiB. Resume claims ownership before spawning; an entry
 with a live owner cannot be resumed concurrently.
 
+Codemux versions can share one registry. A release reads a record with a
+key it does not know as a corrupt registry, and its next new session backs
+the file up as `live-sessions.json.corrupt-<time>` and starts an empty one.
+Since 2.2.0 the record keys are therefore fixed, and state a later release
+adds for a session goes in a separate file in the same directory
+(`session-native-ids.json`). Releases before 2.2.0 do not know
+`sandbox_provider_net`, which 2.2.0 writes for a session created with
+`--sandbox-provider-net`: do not share a registry that holds such a
+session with a release older than 2.2.0.
+
 A session created with `--sandbox-provider-net` (see [provider-only
 network](autonomy-and-sandboxing.md#provider-only-network)) resumes with it
 or with `--sandbox-no-net`; a session created with `--sandbox-no-net` cannot
@@ -142,12 +247,88 @@ path, or increase reach. Provider
 identity excludes URL query and fragment. Changing the model is not itself
 a resume refusal.
 
+The harness home of a plain session is the directory the harness process
+keeps its sessions in, as that process resolves it from the environment it
+receives: the XDG roots always, and a redirect such as
+`FACTORY_HOME_OVERRIDE`, `GOOSE_PATH_ROOT`, `OPENHANDS_PERSISTENCE_DIR`,
+`OPENHANDS_CONVERSATIONS_DIR`, `CLINE_DIR`, `CURSOR_CONFIG_DIR`,
+`GEMINI_CLI_HOME`, `QWEN_HOME`, `QWEN_RUNTIME_DIR`, or `PI_CODING_AGENT_DIR`
+only when `--pass-env` names it. For Goose this is its data directory
+(`$XDG_DATA_HOME/goose`, or `data` under `GOOSE_PATH_ROOT`), and for OpenHands
+its conversations directory. A resume whose redirect differs from the one the
+session was created with is refused, because the session id would be read
+from another store. A session refuses `--pass-env` for a variable that moves
+only a part of the store (`CLINE_DATA_DIR`, `CLINE_SANDBOX_DATA_DIR`,
+`CLINE_SESSION_DATA_DIR`, `CLINE_DB_DATA_DIR`, `CLINE_TASKS_DB_PATH`,
+`GOOSE_DATA_DIR`, `GOOSE_STATE_DIR`), and for a relative redirect other than
+Qwen's, which Qwen resolves against the working directory.
+
 For Claude, ZAI, and Codex, the reach order is
 `read-only < medium < high < low`: a low session's caller can approve more
 than a high session's fixed grants. Other agents use
 `read-only < low < medium < high`. Thus a Claude session created at high
 cannot resume at low. Trust can tighten from trusted to standard, but cannot
 loosen from standard to trusted.
+
+### Droid without a Factory login
+
+`droid exec -s <id>` fetches the session from Factory's service before the
+turn and accepts only a 404 answer (Droid 0.221.0). Without a Factory
+login that request fails, so no second turn could run. When the session's
+`.factory` directory has no `auth.json` and `FACTORY_API_KEY` is unset,
+which is the case for a provider override used without a Factory account,
+every resumed turn runs as `droid exec --fork <id>` instead. Droid copies
+the transcript on disk under a new id and runs the turn in the copy.
+
+The codemux session id does not change. Codemux records the newest copy's
+id in `session-native-ids.json` beside the registry, and the next turn or
+resume forks that copy. Each such turn leaves one more session file in
+Droid's store; codemux does not remove them. With a login every resumed
+turn is `exec -s`, as before. An older codemux resumes such a session from
+its first Droid id, without the turns made since.
+
+### Gemini CLI 0.60.0 and resumed sessions
+
+Gemini CLI 0.60.0 has two defects on `session/load`, the call every turn
+after the first and every resume makes. Both are Gemini's, and codemux
+works around them:
+
+- Before it loads the session, Gemini starts a new recording in the file
+  `session-<UTC minute>-<first 8 characters of the id>.jsonl`. In the clock
+  minute the session was created in, that file is the session's
+  transcript, so the load overwrites the history and then fails with
+  `No previous sessions found for this project.` Codemux waits until that
+  minute has passed before a load, up to 60 seconds, and says so in a
+  non-fatal `error` event. An interrupt sent during the wait takes effect
+  after it.
+- In a later minute the load leaves a file with no messages. At its next
+  start, Gemini's session cleanup deletes every file that shares those 8
+  characters with a file it cannot resume, which includes the transcript.
+  The second resume then finds no session. Codemux turns that cleanup off
+  (`general.sessionRetention.enabled: false`) in the settings it writes
+  for a session: hermetic sessions, strict sessions, and provider-override
+  sessions.
+
+A session that runs on the operator's own Gemini settings is not changed
+by codemux. There, a resume whose store holds such an empty file while the
+cleanup is on is refused before Gemini starts, with a message that names
+the setting to change; a session whose transcript is already gone is
+refused with a message that says so. The cleanup matches the 8 characters,
+not the session id, so a resume is refused the same way while any other
+file in the project ends in the session's 8 characters, `.json` or
+`.jsonl`: a file of another session whose id starts the same way, or one
+that names no session. Gemini would delete the transcript with that file
+once the file is broken or expired, and codemux does not predict when.
+A store that exists and that codemux
+cannot scan is refused the same way while the cleanup is on: an unreadable
+project list, chats directory, or session file, or more than 10,000 files
+with the session's 8 characters. Starting Gemini CLI yourself in the
+same project between two resumes still runs that cleanup.
+
+A failed `session/load` now reports Gemini's detail text, not only
+`Internal error`. After a load, Gemini replays the stored history as
+updates; codemux sends the prompt after the replay, so the replay is not
+part of the turn's answer.
 
 ### Moving a session to another directory
 
@@ -185,17 +366,117 @@ codemux session -a codex --resume "$SESSION_ID" --cwd /new/workspace --rebind-cw
 - Without `--resume` the flag is a usage error (exit 64). When the two
   directories are equal it does nothing.
 
-Codemux never rewrites a harness's own session store to make a move work.
-Claude, Z.AI, Codex, Copilot, Aider, OpenHands, OpenCode, Antigravity,
+Codemux never changes the content of an existing file of a harness's own
+session store to make a move work. The one file it renames is an older
+copy of the same session, in a directory the session moves back to (Pi
+and Qwen Code, below). Claude, Z.AI, Codex, Copilot, Aider, OpenHands, OpenCode, Antigravity,
 Droid, and Cline find a session by its id from any directory, so their
 sessions can move. Every resumed Droid turn names the session directory
 with `--cwd`, because Droid otherwise restores the directory its session
-file recorded. Cursor, Gemini, Qwen, Pi, Kimi, and Goose bind a
-session to the directory it was created in: for them `--rebind-cwd` is
-refused before anything starts, with exit 64, the token
-`session_path_bound`, and the reason. [Harness
-limitations](harnesses.md#harness-limitations) quotes the code of each
-harness that shows the binding.
+file recorded. Pi finds a session among the current directory's sessions
+only, so the first turn after a move passes `--fork <old session file>`
+with the same `--session-id`: Pi copies the history into the new
+directory under that id and leaves the old file as it was. Until a turn
+has made that copy, codemux keeps the old directory in
+`session-native-ids.json` beside the registry: if the first turn fails
+before Pi forks, or the session ends before a turn runs, the next turn or
+resume in the new directory forks from the old directory again. A turn is
+refused when neither directory holds the session's file, because Pi would
+start an empty session under the same id.
+
+A file of the session in the new directory does not by itself count as
+the moved session. After a move from A to B and a move back to A, A still
+holds the file the session left there, without the turns made in B. The
+recorded directory decides which file is the session. A file in the new
+directory is resumed as it is only when it holds every entry of the
+recorded directory's file. Any other is an older copy: codemux renames it
+beside itself to `<name>.jsonl.codemux-stale-<milliseconds>`, which Pi
+does not list, and Pi forks the recorded directory's file. The renamed
+file is not changed; renaming it back restores it.
+
+Goose and Gemini CLI keep a session in the directory it was created in,
+and each can copy one. On the first turn after a move codemux has the
+harness make that copy in the new directory, and the copy has a new id of
+the harness's own:
+
+- Goose: `goose session export`, then `goose session import` of that
+  document with the new directory as its working directory. The document
+  is written to a file (mode 0600) in a directory codemux creates (mode
+  0700) for the length of the import and removes afterward. That directory
+  is inside the session's private or caller-supplied home, or else inside
+  Goose's own data directory (`$XDG_DATA_HOME/goose`, by default
+  `~/.local/share/goose`), where Goose already stores the conversation. It
+  is never in the working directory.
+- Gemini CLI: `gemini --session-file <old session file> --list-sessions`,
+  run in the new directory. Gemini copies the user and model messages
+  into the new directory's project; info and error records are not
+  carried. With a signed-in account, listing may make one small model
+  request to summarize the previous session. The old session file is the
+  one file with the session's id that holds a message Gemini would
+  resume. The files a `session/load` left beside it, which hold only
+  metadata and the setup message, are not copied, as Gemini itself skips
+  them. The move is refused when two files with the id hold such
+  messages, or when one of several cannot be read.
+
+Qwen Code reads a session only from the current directory's project and
+has no export, no import, and no fork that crosses projects. On the first
+turn after a move codemux writes the copy itself: a new file
+`projects/<new directory name>/chats/<id>.jsonl` under the same session
+id, in the Qwen runtime directory the session already uses (the
+operator's, a strict session's own, or a `--harness-home` one).
+
+- The copy is the old file with one change: the top-level `cwd` of every
+  record that named the old directory is the new directory. Qwen checks
+  that field against the current directory; the records carry no hash.
+- The old file is read and never written. The side files
+  `<id>.runtime.json`, `<id>.worktree.json`, and `<id>.pr.json` are not
+  copied.
+- A different file already under that id in the new directory's project is
+  an older copy. This happens after a move back to a directory the
+  session was in before. Codemux renames that file beside itself to
+  `<id>.jsonl.codemux-stale-<milliseconds>`, which Qwen does not list, and
+  writes the new copy from the directory the session is in. The renamed
+  file is not changed; renaming it back restores it.
+
+The codemux session id does not change. Codemux keeps the harness's id of
+the copy, and the directory the harness has the session in, in
+`session-native-ids.json` beside the registry, and every later turn and
+resume addresses the harness by that id. The old native session is left as
+it was. If the copy fails, the session ends with an error that names the
+step, and the next resume in the new directory tries the copy again.
+
+The registry file itself is unchanged by a move: its records keep the shape
+the 2.2.0 release wrote, so an older codemux installed beside this one, or a
+downgrade, keeps reading the registry. An older codemux does not read
+`session-native-ids.json`. It resumes a moved Goose or Gemini session
+under the session's first native id, which is the copy the harness left in
+the old directory, so resume a moved session with this release or a later
+one. A moved Qwen session keeps its id, and the file records only its
+directory. A `session-native-ids.json` that cannot be read refuses the resume of
+a Goose, Gemini, Pi, Qwen, Kimi, or Droid session (exit 78) and affects no other harness.
+An invalid entry refuses only the resume of the session it belongs to; the
+entries of other sessions are read past it and kept as written.
+A file that cannot be read as a whole is covered [below](#a-native-session-file-that-cannot-be-read).
+
+Kimi Code resumes a session only in the workspace of the directory it was
+created in. On the first turn after a move codemux writes a copy modeled
+on `kimi fork`: a new session directory under a new Kimi id in the new
+directory's workspace, with `state.json` naming the new id and directory.
+The old session, `session_index.jsonl`, and `projects.json` are never
+written; the native-session file maps the codemux id to the new Kimi id.
+Earlier tool results in the copy still name old paths.
+
+Cursor opens a resumed chat only from `chats/<md5 of the current
+directory>/<id>` and has no export or import. On the first turn after the
+move codemux copies the chat directory into the new directory's hash under
+the same id: the store files as they are, and a `meta.json` that names the
+new directory. The old chat directory is not written. An older copy in a
+directory the session was in before is renamed beside itself
+(`<id>.codemux-stale-<milliseconds>`), so a move back never resumes it.
+A harness with no way to move a session would refuse `--rebind-cwd`
+before anything starts, with exit 64, the token
+`session_path_bound`, and the reason; no harness does today. [Harness
+limitations](harnesses.md#harness-limitations) quotes the code that shows the binding.
 
 A moved Cline session keeps its creation directory in Cline's history
 row. The resume that moves it reads usage from that row; later resumes
@@ -213,6 +494,40 @@ The registry prevents accidental replay under different settings. It is not
 an authorization boundary against other processes running as the same user.
 Launch flags always come from the current command, never from registry data.
 
+#### A native-session file that cannot be read
+
+A new session never fails on the file's content. When the file is not JSON,
+has another shape, or is too large, the next new session of one of these
+harnesses keeps it as `session-native-ids.json.corrupt-<milliseconds>` beside
+the registry and writes a new file. The entries of the old file are not lost
+silently: the new file's `unrecovered` key names the kept file and lists the id
+of every session the registry held at that moment, because any of them may
+have had an entry in it.
+
+```json
+{ "version": 1,
+  "unrecovered": { "files": ["session-native-ids.json.corrupt-1797077413119"], "sessions": ["<session id>", "..."] },
+  "sessions": {} }
+```
+
+A resume of a listed Goose, Gemini, Pi, Qwen, Kimi, or Droid session keeps
+failing (exit 78) with an error that names the kept file, until one of these
+happens:
+
+- You restore the session's entry. Copy it from the kept file into `sessions`
+  of `session-native-ids.json` under the session's id (`cwd`, and `native_id`
+  when the session had one). A session with an entry resumes, listed or not.
+- You remove the session's id from `unrecovered.sessions`. Do this for a
+  session that never moved: it had no entry, and it resumes under its first
+  id in its recorded directory. For a session that did move, this resumes the
+  copy the harness left in the old directory.
+- A new session starts under the same id, or the session leaves the registry.
+
+Codemux drops the `unrecovered` key when its list is empty. Other harnesses'
+sessions never read the file and are not affected. The session a write was
+made for is not listed: that write is its own entry, or its start as a new
+session.
+
 ## Options
 
 Common selection flags are `-a/--agent`, `-m/--model`, `--effort`, `--auto`,
@@ -229,13 +544,13 @@ are warned about and ignored.
 | `--rebind-cwd` | Off | With `--resume`: move the session to this command's `--cwd` when it differs from the recorded directory. See [Moving a session to another directory](#moving-a-session-to-another-directory) |
 | `--harness-home <dir>` | Off | Persistent caller-owned config and runtime home; every session agent (Cline, Copilot, Goose, and OpenHands require a provider override); absolute canonical path, no symlinks, incompatible with `--hermetic` |
 | `--timeout <seconds>` | none | Whole-session deadline; expiry ends with a nonzero exit |
-| `--turn-timeout <seconds>` | none | Claude/ZAI/Codex/Aider/OpenCode/Copilot/Gemini/Pi/Cline; first expiry interrupts, second expiry on that same turn ends the session. Kimi stops its turn child through the shutdown grace |
+| `--turn-timeout <seconds>` | none | Claude/ZAI/Codex/Aider/OpenCode/Copilot/Gemini/Pi/Cline; first expiry interrupts, second expiry on that same turn ends the session. Kimi stops its turn child through the shutdown grace. Qwen, Goose, OpenHands, Droid, and Cursor stop the turn's process. Antigravity restarts its process on the same conversation |
 | `--permission-timeout <seconds>` | 300 | Deny an unanswered permission request |
 | `--shutdown-grace <seconds>` | 30 | Grace before SIGTERM, then another grace before SIGKILL. Claude Code can take over 10 s to exit after a completed turn |
 | `--no-author-prefix` | prefix enabled | Preserve attribution events without prepending `[author] ` to harness text |
-| `--permission-policy <policy>` | `default` | `deny` immediately denies Claude/ZAI/Codex requests; Kimi/OpenCode/agy use native rules with `--hermetic`; OpenHands plants a PreToolUse hook that blocks every tool but `finish` and `think` in its hermetic home (refused with `--experiment-project-settings`). Aider sends negative stdin confirmations and suppresses yes-always grants. See [permissions](#permissions-and-attribution). Pass the flag again on resume; the registry does not store it |
-| `--hermetic` | Off | Accepted by Claude, ZAI, Codex, Agy, OpenCode, Aider, Kimi, Droid, Pi, Qwen, Gemini, Copilot, Goose, Cline, and OpenHands. Cline, Goose, and OpenHands require a provider override. Cursor refuses it. Private-home behavior and isolation conditions are described [below](#hermetic-sessions) |
-| `--experiment-project-settings` | Off; requires `--hermetic` | Hermetic plus the repository's own settings in place of the operator's (claude/zai; opencode keeps the project's config; openhands loads the working directory's `.openhands`); see [below](#hermetic-project-settings-sessions) |
+| `--permission-policy <policy>` | `default` | `deny` immediately denies Claude/ZAI/Codex requests, and Gemini, Cline and Copilot requests beside their native rules (Gemini's need `--hermetic`); Kimi/OpenCode/agy use native rules with `--hermetic`; OpenHands plants a PreToolUse hook that blocks every tool but `finish` and `think` in its hermetic home (refused with `--experiment-project-settings`). Aider sends negative stdin confirmations and suppresses yes-always grants. Pi loads a codemux extension that blocks every tool call, Goose runs every turn in chat mode, and Qwen and Droid remove their tools on every turn (Qwen with `--exclude-tools`, no `--mcp-config`, and an `--allowed-mcp-server-names` filter that no MCP server passes, so a deny session has no Playwright browser and no server from a caller-owned home; Droid with `--only-tools ToolSearch`), in plain and hermetic sessions. Cursor removes its tools the same way (`--allowed-tools reflect_tool_call`, the `--tools none` carrier, and no `--approve-mcps`). See [permissions](#permissions-and-attribution). Pass the flag again on resume; the registry does not store it |
+| `--hermetic` | Off | Accepted by Claude, ZAI, Codex, Agy, OpenCode, Aider, Kimi, Droid, Pi, Qwen, Gemini, Copilot, Goose, Cline, OpenHands, and Cursor. Cline requires a provider override; Goose and OpenHands require one or stored settings of their own, whose provider every turn carries into the private home as a hermetic run does. Private-home behavior and isolation conditions are described [below](#hermetic-sessions) |
+| `--experiment-project-settings` | Off; requires `--hermetic` | Hermetic plus the repository's own settings in place of the operator's (claude/zai; opencode keeps the project's config; openhands loads the working directory's `.openhands`; droid, goose, agy, pi, and qwen load the working directory's own project files); see [below](#hermetic-project-settings-sessions) |
 | `--final` | Off; requires an isolation mode | Remove a hermetic session's private home and transcript. A caller-owned `--harness-home` is always preserved |
 | `--sandbox-block <path>` | none | Repeatable; pass an extra scode `--block` for this session's children (absolute paths only), an operator-side extra on top of the project-settings blocks. Canonicalized once at flag parse (symlinks dereferenced, then deduplicated and sorted), and that same spelling is recorded and enforced by every child; a resume must carry every recorded block path and may add more |
 | `--print-sandbox` | Off; requires `--sandbox` | Available for Agy, Aider, Claude, Cline, Codex, Copilot, Cursor, Droid, Goose, Gemini, Kimi, OpenCode, OpenHands, Pi, Qwen, and ZAI. Print scode argv, one argument per line with control characters escaped (a newline prints as `\n`), and exit 0 without starting a session. Aider, Kimi, and OpenCode show a representative per-turn command with a prompt placeholder; Cline, Copilot, Cursor, Droid, Gemini, Goose, OpenHands, Pi, and Qwen print the representative first turn's command, since their session children spawn per turn. Fresh private homes and generated files use representative paths that need not exist. Previews create no directories or files, copy no credentials, modify no existing state, and run no stale-directory sweep; their finalizers are no-ops. The one exception is the macOS keychain link into a HOME that is not the account home, made before the harness `--version` probe ([isolation](isolation.md#private-homes-and-the-macos-default-keychain)). Resumed previews validate existing private homes and their parents without modifying them. Preview and credential-preflight grants never enter the policy used by real turns |
@@ -255,18 +570,76 @@ records nothing; a refused resume has already written its ownership claim to
 the registry (the claim precedes the gate), and the refusal releases it, so
 the record stays resumable for the next attempt.
 
-Aider and OpenCode accept `--tools default` and `--tools none` on every turn and resume. OpenCode requires hermetic mode without project settings for `none`. Copilot names an unavailable-tool sentinel that empties the registry, Gemini writes empty core tools into its per-turn settings, and Pi passes `--no-tools`; each is reapplied on every resumed turn and `default` restores discovery. Kimi binds an empty native allowlist on the first tools-none turn; resume restores it and refuses a different tool selection. Other session tool selections remain agent-specific. `--max-budget-usd` is refused for sessions; the spend limit applies to headless runs.
-`--hermetic` is accepted by Claude, ZAI, Codex, Agy, OpenCode, Aider, Kimi, Droid, Pi, Qwen, Gemini, Copilot, Goose, Cline, and OpenHands. Cursor refuses it with exit 64 because its state cannot be relocated to a session-lifetime private home.
+Aider and OpenCode accept `--tools default` and `--tools none` on every turn and resume. OpenCode requires hermetic mode without project settings for `none`. Copilot names an unavailable-tool sentinel that empties the registry, Gemini writes empty core tools into its per-turn settings, and Pi passes `--no-tools`; each is reapplied on every resumed turn and `default` restores discovery. Qwen sends the run path's `--exclude-tools` list on every turn. OpenHands requires hermetic mode for `none`: every turn rewrites the agent settings in the session's private persistence directory (no default tools, and a tool filter that matches nothing), and a `default` turn removes them; a tools-none turn whose event stream shows an action fails, as a run does. Antigravity requires hermetic mode for `none`: the session's process carries a deny rule for every action family in `--settings`, as a tools-none run does, and a resumed process carries the rules again. Kimi binds an empty native allowlist on the first tools-none turn; resume restores it and refuses a different tool selection. Other session tool selections remain agent-specific. `--max-budget-usd` on a session: see "Spend limit and provider token limits" below.
+`--hermetic` is accepted by Claude, ZAI, Codex, Agy, OpenCode, Aider, Kimi, Droid, Pi, Qwen, Gemini, Copilot, Goose, Cline, OpenHands, and Cursor. A Cursor session keeps the run path's private HOME under `~/.cursor/.codemux-hermetic/session-<id>`; the home holds the chat store and no login file, and every turn receives the saved session token in its environment ([isolation](isolation.md)).
 `--effort none` uses the native value where supported: Codex sends `effort: "none"`
-and Pi sends `--thinking off`. On other agents without a native `none`, codemux
-omits effort configuration. `--enable-playwright-mcp` is supported
-for Claude/ZAI/Cline/Codex/Kimi/OpenCode/Copilot/Gemini/Goose/Pi/Qwen, never combined with either
-isolation flag, and requires `--sandbox`; Claude, ZAI, Codex, Kimi, Gemini, Goose, Pi, and Qwen
-require `--auto low`, Copilot and Cline require `--auto medium` or `high`
-(low has no caller approval bridge), and OpenCode accepts any level.
+and Pi sends `--thinking off`. Claude and Z.AI send `--thinking disabled` on a verified model; on the rest they send no effort setting and print one warning line, as on run. Gemini and OpenHands sessions carry a level in a private settings file, as their runs do
+(Gemini: `modelConfigs.customOverrides`; OpenHands: the agent's `llm.reasoning_effort`). A plain session's turn builds the run's
+private directory for that turn. A session with a home of its own (hermetic, a strict Gemini session, `--harness-home`) gets the
+level written into that home before every turn, and a resume with another level, or with none, removes the earlier one. On other agents without a native `none`, codemux
+omits effort configuration. A Cursor session carries a level in the model id, as a Cursor run does (`--model grok-4.7 --effort low` passes `grok-4.7-low` on every turn). `--enable-playwright-mcp` is supported
+for Claude/ZAI/Cline/Codex/Kimi/OpenCode/Copilot/Cursor/Gemini/Goose/Pi/Qwen/Agy/OpenHands/Droid/Aider, never combined with either
+isolation flag except on OpenHands and Droid (which require `--hermetic`: each turn rewrites the server file in the session's private home, and a resumed session without the option removes it), and requires `--sandbox`; Claude, ZAI, Codex, Kimi, Gemini, Goose, Pi, Qwen, Agy, OpenHands, and Aider
+require `--auto low`, Copilot, Cline, and Droid require `--auto medium` or `high`
+(the server is not attached at low), Cursor requires `--auto high` (below it a headless Cursor turn rejects the tool call itself; each turn writes the server into a private file under `~/.cursor/.codemux` and removes it when the turn ends), and OpenCode accepts any level.
 A Claude or ZAI session runs the browser headless with an in-memory profile and
 gets the same socket and browser directory grants as a run ([cli](cli.md));
-the caller still answers every browser tool request.
+the caller still answers every browser tool request. On every agent a session turn follows the run's rule for the server's code-execution tools (`browser_run_code*`): at `read-only` and `low` codemux's MCP tool filter runs in front of the server and removes them, and at `medium` and `high` the server is attached with them ([cli](cli.md#shared-launch-options)).
+
+### Spend limit and provider token limits
+
+`--max-budget-usd <amount>` is a spend limit for the whole session. It covers
+every turn and every resume: codemux records what each session process spent
+in `session-spend/<session id>.json` beside the session registry, and a resume
+starts from that amount. Pass the flag again on each resume; a resume without
+it runs without a limit and adds nothing to the record. A resume whose recorded
+spend has reached the limit is refused (exit 64) until the limit is raised.
+A resume whose record exists and cannot be read, or is not codemux's shape,
+is refused too (exit 64): the message names the file to remove to count the
+session's spend from zero. A record that cannot be written when a session
+process ends is reported on stderr, and the next resume starts from the last
+recorded amount.
+
+A session process whose spend is not fully known marks the record, on every
+harness alike: codemux says so on stderr, and a later resume with
+`--max-budget-usd` is refused (exit 64), because what is left of a limit
+cannot be computed from an unknown spend. The session can be resumed without
+a limit. The spend is unknown when the provider meter stopped on a model
+response it could not price, when Claude Code ran a turn and ended without
+reporting a cost, when Pi's budget evidence holds a failure or a charge
+without a valid total, and when Cursor's chat record could not be read, names
+a model without a list price, or holds no model request for the turns that
+ran. A Cursor chat record that stops being readable keeps the spend codemux
+had already read from it.
+
+| Harness | How the limit is kept |
+|---|---|
+| Codex, OpenCode | codemux's [provider meter](provider-overrides.md#provider-meter), on the harness's own login and on a provider override |
+| Claude Code | The harness's own `--max-budget-usd`, which the session process applies as a run does. Each process gets what is left of the limit, and the cost it reports at its end is added to the record. A process that ran a turn and ended without reporting a cost leaves the spend unknown (above) |
+| Antigravity, Cline, Copilot, Droid, Gemini, Kimi, Qwen | The provider meter, on a provider override whose model has a price (stated, or in codemux's table). On the harness's own login the flag is refused (exit 64) |
+| Aider, Goose, OpenHands | The provider meter, on a provider override, and on the harness's own login where its own configuration names the endpoint, as on a run ([provider overrides](provider-overrides.md#provider-meter)). With any other provider the flag is refused (exit 64) with the cause |
+| Z.AI | The provider meter, in front of a provider override's endpoint or of Z.AI's own. Claude Code's own flag is not passed: it prices Anthropic's models only. On Z.AI's own key the model's price has to be stated (`CODEMUX_ZAI_PROVIDER_INPUT_USD_PER_MTOK` and `CODEMUX_ZAI_PROVIDER_OUTPUT_USD_PER_MTOK`) |
+| Pi, Cursor | Refused (exit 64) until a live run has shown the carrier. Each has one: Pi's budget extension loaded by every turn, and Cursor's chat record read while the session lives, which ends the session with an error event at the limit. `CODEMUX_TRY_UNPROVEN=1` in codemux's environment lets the session start with it |
+
+With the provider meter the rule at the limit is the one `codemux tui` has
+([cli](cli.md)). The response that takes the total to the limit is delivered,
+and every later model request is answered by the meter with an error, which the
+harness reports as a failed turn. A model response that cannot be priced stops
+the session's requests the same way. When the session process ends codemux
+prints one line on stderr with the number of model requests and the spend
+against the limit. A session with a meter is refused with `--sandbox-no-net`,
+`--sandbox-provider-net`, and `--sandbox-trust untrusted`, which leave no route
+to the meter.
+
+The session record keeps the operator's provider URL as the session's
+identity. Each session process starts its own meter on a new loopback port and
+hands the harness that address through the carrier the session already uses
+(environment, per-turn settings, launch arguments), so a resume finds the same
+record and the same Codex provider home whatever port the meter has.
+
+The same meter keeps the provider token limits a harness has no setting for,
+where a live session has shown it to: the output limit on Codex, OpenHands, and Antigravity, and the context limit on Aider, Droid, Gemini, OpenHands, and Antigravity. A model
+request above the context limit is answered with HTTP 400 and not sent; the harness reports it as a failed turn.
 
 ## Caller-owned session homes
 `--harness-home <dir>` selects one persistent directory across turns and session restarts. Pass the same path with `--resume <id>`; a changed path or missing transcript directory refuses resume. Codemux creates absent directories with mode 0700 and requires ownership by the invoking user. The directory must be separate from the working directory and all real harness stores. It must also neither contain nor lie inside one of scode's default-blocked paths, such as `~/Library`, `~/.ssh`, or `~/.config/gh`: a sandbox grant beneath one would reopen it. Symlinks and symlink ancestors are refused. Neither `--final` nor failed-launch cleanup removes it; the caller owns retention and cleanup.
@@ -295,16 +668,16 @@ All paths below are relative to `<dir>`. HOME, USERPROFILE, and XDG roots move i
 
 With scode, real harness stores are blocked and the caller directory receives writable state access. Resolved command executables installed inside a blocked store receive exact-file grants; their parent directories stay blocked. When the caller's `HOME` differs from the account home, scode blocks the account home wholesale, so an executable installed there receives the same exact-file grant.
 
-With scode 0.6.7 or newer, these grants use `--allow-ro`: read and execute access, never writes. Strict and untrusted executable checks accept them. Strict and untrusted also use exact-file read-only grants for resolved executables behind `env` wrappers outside system read roots, including nested wrappers. This removes the wrapped-executable limitation for agy and isolated OpenCode launches where their runtime dependencies are accessible. Writable harness state that covers executable code still causes a strict refusal; ordinary OpenCode's `.opencode` state grant is one example. Persistent sessions retain their separate refusal of untrusted mode because they need writable state.
+With scode 0.6.7 or newer, these grants use `--allow-ro`: read and execute access, never writes. Strict and untrusted executable checks accept them. Strict and untrusted also use exact-file read-only grants for resolved executables behind `env` wrappers outside system read roots, including nested wrappers. This removes the wrapped-executable limitation for agy and isolated OpenCode launches where their runtime dependencies are accessible. Writable harness state that covers executable code still causes a strict refusal. Persistent sessions retain their separate refusal of untrusted mode because they need writable state.
 
-With older scode, blocked-store executable grants remain writable `--allow` exceptions: the harness can rewrite its own executable. Strict and untrusted modes refuse these writable grants and wrapped executables outside system read roots. Caller-supplied blocks remain authoritative on both versions. `--print-sandbox`, where supported, shows the selected policy without creating the home. See [isolation](isolation.md#caller-owned-session-homes).
+With older scode, which has no read-only grant, a session whose harness executable is inside a blocked store is refused with exit 64 at every trust level: codemux never grants the executable writable. Strict and untrusted modes also refuse wrapped executables outside system read roots. Caller-supplied blocks remain authoritative on both versions. `--print-sandbox`, where supported, shows the selected policy without creating the home. See [isolation](isolation.md#caller-owned-session-homes).
 ## Hermetic sessions
 
 Session IDs must be single path components: separators, dot segments, whitespace, and NUL bytes are refused for every harness. Private-home operations check containment and the recorded parent's identity before accessing a child.
 
 `--hermetic` applies the harness's run isolation to session turns; see [isolation](isolation.md) for each harness's conditions and unresolved limits. Flag acceptance alone does not promise a session-lifetime private home.
 On macOS, every private home that becomes a child's HOME holds a `Library/Keychains` link to the account's keychain directory. A home made by a release before 2.0.7 gains the link when the session is resumed. See [private homes and the macOS default keychain](isolation.md#private-homes-and-the-macos-default-keychain).
-Fourteen agents keep a session-lifetime private home: Claude, ZAI, Codex, Kimi, Agy, Aider, OpenCode, Droid, Pi, Gemini, Copilot, Goose, Cline, and OpenHands. The home is reported on `session_started.private_home` and removed by `--final` or the two-day stale sweep. Qwen keeps none: its sessions live in the real data directory, and it reports `private_home: null`. A session cannot gain or lose hermetic mode on resume. A missing home on resume is refused as policy (exit 78), never silently remade, because its transcript would be gone.
+Fifteen agents keep a session-lifetime private home: Claude, ZAI, Codex, Kimi, Agy, Aider, OpenCode, Droid, Pi, Gemini, Copilot, Goose, Cline, OpenHands, and Cursor. The home is reported on `session_started.private_home` and removed by `--final` or the two-day stale sweep. Qwen keeps none: its sessions live in the real data directory, and it reports `private_home: null`. A Gemini session under `--sandbox-strict` keeps such a home without `--hermetic` too, because strict grants nothing under `~/.gemini`: the home inherits the operator's `settings.json` and receives an access-token-only copy of an OAuth login before every turn (see [strict filesystem access](isolation.md)). Its resume needs `--sandbox-strict` again and is refused when the home is gone. A sandboxed Qwen session under `--sandbox-strict` or with `--experiment-project-settings` is the exception to the first half: it runs from a private Qwen home under `.codemux-hermetic/strict-sessions/<id>`, and the home stays for a resume. Under `--experiment-project-settings` that home is without the operator's settings file, and the turns drop `--safe-mode`. A session cannot gain or lose hermetic mode on resume. A missing home on resume is refused as policy (exit 78), never silently remade, because its transcript would be gone.
 
 Per agent:
 
@@ -313,7 +686,7 @@ Per agent:
 - **kimi** runs each turn with `HOME` and `KIMI_CODE_HOME` pointed into its managed private home, sharing the credential directory and Kimi's `oauth` refresh-lock directory through links and retaining a filtered `config.toml` plus copies of `region` and `device_id`; the session store lives inside the home. Kimi's own refresh lock, shared through the `oauth` link, serializes token refresh with every other Kimi process; codemux holds no lock while a turn runs, so other Kimi launches start without waiting. A home created by 2.0.3 or earlier gains the `oauth` link on resume.
 - **agy** runs with HOME and XDG variables pointed into its managed private home, sharing the live native login through Keychain-path and file-token links while keeping configuration private. The first result supplies the conversation ID and triggers `session_started`. Its reported `private_home` is the final `session-<id>` path; the live child uses the temporary path until session settlement. The reported directory exists for caller configuration only after that settlement or on resume.
 - **opencode** keeps login and the native session database in private data/state directories across turns and resume. The login is a hard link to the real `auth.json`, which OpenCode rewrites in place, so a token refresh during the session reaches the real login. HOME, configuration, and cache remain fresh per turn. The first completed turn settles the private directory under the native session ID; later sandbox allowances follow that path. `--final` waits for child settlement before removal; failed removal keeps the session resumable. Project-settings mode adds the project's config and drops `--pure`.
-- **aider** keeps `history.md` in its session private home and redirects HOME on every turn. It requires a clean explicit working directory. `--final` removes the private home after child settlement. Interruption removes only the canceled turn's history delta; later turns retain completed history.
+- **aider** keeps `history.md` in its session private home and redirects HOME on every turn. In a working directory that holds Aider configuration, every turn starts through [codemux's entry point](isolation.md#aider-entry-point), which reads none of it; `--experiment-project-settings` passes the allowlisted `.aider.conf.yml` keys as flags, read again before each turn. With `--enable-playwright-mcp`, one tool loop and one sandboxed browser server serve all turns, so pages stay open between turns. `--final` removes the private home after child settlement. Interruption removes only the canceled turn's history delta; later turns retain completed history.
 - **droid** keeps a managed private home whose `.factory/auth.json` hard-links the real login. Each turn unsets the Factory override, disables self-update, and redirects HOME. A provider override rewrites the BYOK entry each turn. The first native session ID settles the home onto `session-<id>`.
 - **pi** keeps a home under `~/.pi/agent/.codemux-hermetic/` (a
   passed-through `PI_CODING_AGENT_DIR` redirects it) and points
@@ -327,17 +700,23 @@ Per agent:
 - **copilot** keeps a home under `~/.copilot/.codemux-hermetic/` holding
   the hard-linked `config.json` login; `COPILOT_HOME` never routes a
   session.
-- **goose** keeps an empty home under `~/.config/goose/.codemux-hermetic/`
-  on purpose: the operator's goose config carries the system prompt, so
-  nothing may ride into the private home — a hermetic goose session
-  therefore requires the provider override (exit 64 without it), and
-  each turn sets `GOOSE_PATH_ROOT` and the XDG trio at the home.
-- **openhands** keeps an empty home under `~/.openhands/.codemux-hermetic/` and requires the provider override (exit 64 without it), because the operator's `~/.openhands` holds the whole agent spec. Each turn sets `HOME`, `OPENHANDS_PERSISTENCE_DIR`, and `OPENHANDS_CONVERSATIONS_DIR` at the home, so the conversation store that `--resume` reads lives there; the first turn's Conversation ID settles the home onto `session-<id>`. The working directory must be explicit and hold no `.openhands`. `--permission-policy deny` writes a PreToolUse rule to the home's `.openhands/hooks.json`; a resume applies the policy its own command names.
-- **qwen** keeps no session-keyed home: safe mode is
+- **goose** keeps a home under `~/.config/goose/.codemux-hermetic/` that
+  never receives the operator's goose config, which carries the system
+  prompt. A hermetic goose session requires the provider override or
+  stored settings (exit 64 with neither). On stored settings each turn
+  carries Goose's provider, model, and endpoint in the environment and
+  the provider's one key entry into the home. Each turn sets
+  `GOOSE_PATH_ROOT` and the XDG trio at the home.
+- **openhands** keeps a home under `~/.openhands/.codemux-hermetic/` and requires the provider override or stored settings (exit 64 with neither), because the operator's `~/.openhands` holds the whole agent spec. On stored settings every turn plants the stored `llm` block in the home and nothing else of them. Each turn sets `HOME`, `OPENHANDS_PERSISTENCE_DIR`, and `OPENHANDS_CONVERSATIONS_DIR` at the home, so the conversation store that `--resume` reads lives there; the first turn's Conversation ID settles the home onto `session-<id>`. The working directory must be explicit and hold no `.openhands`. `--permission-policy deny` writes a PreToolUse rule to the home's `.openhands/hooks.json`; a resume applies the policy its own command names.
+- **qwen** keeps no session-keyed home for `--hermetic`: safe mode is
   the whole hermetic claim, the native sessions stay in the real data
-  directory, and `private_home` reports null.
+  directory, and `private_home` reports null. A sandboxed session under
+  `--sandbox-strict` or `--experiment-project-settings` is the exception,
+  with or without `--hermetic`: it runs from
+  `.codemux-hermetic/strict-sessions/<id>` under the Qwen home, which
+  holds its transcript and stays for later turns and `--resume`.
 
-`--final` removes the home when the session ends. On the claude family, agy, cline, opencode, droid, pi, gemini, copilot, goose, and openhands, the driver's end path retries a failed removal before stamping the record. If both attempts fail, it keeps the home, exits 1, and leaves the record resumable. Deferred homes settle onto the session-keyed name so the reported resume path exists (the project-settings section below spells this out).
+`--final` removes the home when the session ends. On the claude family, agy, cline, opencode, droid, pi, gemini, copilot, goose, and openhands, the driver's end path retries a failed removal before stamping the record. If both attempts fail, it keeps the home, exits 1, and leaves the record resumable. If the home was removed and the record could not be stamped, the session exits 1 on every agent. Deferred homes settle onto the session-keyed name so the reported resume path exists (the project-settings section below spells this out).
 On codex, kimi, and aider the CLI removes the home after the session's children settled; a fresh session's record keeps its resumable stamp (the harness's own id never reaches the CLI), so a later resume of it answers the missing-home refusal, exit 78.
 Without `--final`, the home persists for the next `--resume`, and the stale sweep removes it once it has been quiet for two days and its registry record is free: ended without a final stamp, gone, or an unended record whose owner process is dead. A session that ended normally or crashed and was never resumed therefore loses its home after two quiet days, and a later `--resume` answers the missing-home refusal, exit 78.
 The sweep retains a resumable home if its freshness scan cannot finish, including when it exceeds 4,096 entries or cannot read a subtree. A free registry record alone does not establish inactivity.
@@ -403,7 +782,7 @@ override sessions carry no operator login ([authentication](authentication.md)).
 
 On OpenHands the mode is the hermetic session without the clean-working-directory rule: every turn runs in the empty private home and loads the working directory's own `.openhands` (1.16.0 reads `{working_dir}/.openhands/hooks.json` before the home's). It requires scode and `--auto low`, and refuses `--permission-policy deny`, whose rule in the home that file would replace.
 
-Provider overrides via `CODEMUX_<AGENT>_PROVIDER_*` are supported on session spawns for Aider, Claude, Cline, Codex, Copilot, Droid, Goose, Gemini, Kimi, OpenCode, OpenHands, Pi, Qwen, and ZAI. Agy and Cursor sessions refuse overrides.
+Provider overrides via `CODEMUX_<AGENT>_PROVIDER_*` are supported on session spawns for Aider, Antigravity, Claude, Cline, Codex, Copilot, Droid, Goose, Gemini, Kimi, OpenCode, OpenHands, Pi, Qwen, and ZAI. Cursor sessions refuse overrides.
 The adapter validates overrides as on `run`; the selected provider must match on resume. Qwen requires a non-legacy binary. A Pi override session supports both plain and hermetic mode; plain mode preserves the native session directory while private provider settings are prepared per turn. A hermetic Goose session requires an override because its private home contains no operator configuration. See [CLI reference](cli.md).
 
 Claude/ZAI account redirects use `CLAUDE_CONFIG_DIR`, Codex uses `CODEX_HOME`,
@@ -427,17 +806,29 @@ and optional author. This event is the attribution record. The default
 The Permissions column means an ask channel, independent of native deny rules.
 `codemux autonomy` reports the same fact and the reason when no channel exists.
 `--permission-policy deny` uses ask channels for Claude/ZAI/Codex and native
-rules for hermetic Kimi/OpenCode/agy/OpenHands sessions. Aider answers native stdin confirmations negatively in plain and hermetic sessions.
+rules for hermetic Kimi/OpenCode/agy/OpenHands sessions, whose deny turns
+run in print mode. Gemini, Cline and
+Copilot have both: the policy answers every request they send, and their
+native rules stay as before (a hermetic policy file on Gemini, automatic
+approval off on Cline and Copilot). Aider answers native stdin confirmations negatively in plain and hermetic sessions. Pi blocks every tool call through an extension, Goose runs in chat mode, and Qwen and Droid remove their tools, in plain and hermetic sessions. The policy cannot be combined with `--enable-playwright-mcp` on any agent (exit 64): a deny session carries no MCP server.
 
 | Agent | Ask channel | `--permission-policy deny` |
 |---|---|---|
 | Claude/ZAI | `can_use_tool` requests over stdio | Immediate wire denial |
 | Codex | App-server command, file-change, and permission requests | Immediate wire denial |
-| Kimi | None: 2.5.2 `--prompt` forces auto mode; configured denies run first | Hermetic private `config.toml`, wildcard deny rule |
-| OpenCode | None: 1.19.5 `run` answers `permission.asked` itself, once with `--auto`, reject otherwise | Hermetic per-turn config; project-settings mode refused |
-| agy | None: 1.5.3 print mode soft-denies confirmations it cannot show | Hermetic private settings plus native `--settings` deny overlay |
-| OpenHands | None: 1.16.0 headless mode selects NeverConfirm | Hermetic home `.openhands/hooks.json` PreToolUse rule that exits 2 for every tool but `finish` and `think`; project-settings mode refused |
-| Aider | None: 0.86.2 confirmations are stdin yes/no prompts | Repeating negative stdin answers and `AIDER_YES_ALWAYS=false`; no `--yes-always` flag |
+| Gemini | ACP `session/request_permission`, sent where the approval mode asks (`--auto low`) | Immediate wire denial, and a hermetic private policy file (`--hermetic` required) |
+| Cline | ACP `session/request_permission`, sent where automatic approval is off (`--auto low` and `read-only`); at `low` codemux answers a read inside the working directory itself | Immediate wire denial; automatic approval off at every level |
+| Copilot | RPC `permission.requested` events, sent for what the session's grants leave open (`--auto low`: everything but reads) | Immediate wire denial; no automatic grants |
+| Kimi | ACP `session/request_permission` from `kimi acp`, which a turn at `--auto low` runs over (2.10.0): the manual mode asks before a shell command, and before a write or a web call where the session has a private Kimi home | Hermetic private `config.toml`, wildcard deny rule, in print mode, where `--prompt` forces auto mode and configured denies run first |
+| OpenCode | ACP `session/request_permission` from `opencode acp`, which a turn at `--auto low` runs over (1.19.5): OpenCode's own `permission.asked` questions, with `edit`, `bash`, `webfetch` and `websearch` set to ask | Hermetic per-turn config, in `run` mode, which answers `permission.asked` itself; project-settings mode refused |
+| agy | None in a default launch: print mode soft-denies confirmations it cannot show. An ACP driver for `agy acp` (1.6.3) exists and runs only with `CODEMUX_TRY_UNPROVEN=1`: no live session has shown a request | Hermetic private settings plus native `--settings` deny overlay |
+| OpenHands | ACP `session/request_permission` from `openhands acp`, which a turn at `--auto low` runs over (1.16.0): the always-ask mode asks before the agent's actions; codemux answers a request for reads inside the working directory itself | In headless mode, which selects NeverConfirm: hermetic home `.openhands/hooks.json` PreToolUse rule that exits 2 for every tool but `finish` and `think`; project-settings mode refused |
+| Pi | A codemux extension's `tool_call` handler asks through pi's RPC dialog (`extension_ui_request`), at `--auto low`, for every tool call but `read`, `grep`, `find` and `ls` | Extension `codemux-deny.js` in a directory of the session's own beside the session registry (`pi-deny/session-<random>/.codemux/`), granted to that session's sandbox alone, written again before every turn, and named with `--extension`: its `tool_call` handler blocks every tool call and gives the model the decline text |
+| Goose | ACP `session/request_permission` from `goose acp`, which a turn at `--auto low` runs over (1.50.1): the approve mode asks before every tool call; codemux answers `tree` inside the working directory itself | `GOOSE_MODE=chat` on every turn of `goose run`: Goose executes no tool in that mode |
+| Qwen | `can_use_tool` control requests on the stream-json input wire, which a turn at `--auto low` runs on (0.24.0) | `--exclude-tools` with every built-in tool on every turn, the `--tools none` carrier |
+| Droid | `droid.request_permission` requests on the JSON-RPC wire (`--input-format stream-jsonrpc`), which a turn at `--auto low` runs on (0.221.0) | `--only-tools ToolSearch` on every turn, the `--tools none` carrier: the model has no tool that could ask |
+| Cursor | None in a default launch: the headless loop answers interaction queries itself. An ACP driver for the hidden `cursor-agent acp` (2026.12.23) exists and runs only with `CODEMUX_TRY_UNPROVEN=1`: no live session has run it | `--allowed-tools reflect_tool_call` on every turn, the `--tools none` carrier; the Playwright server is not approved |
+| Aider | Aider's own yes/no confirmations (0.86.2), read from its output at `--auto low` and answered on its stdin | Repeating negative stdin answers and `AIDER_YES_ALWAYS=false`; no `--yes-always` flag |
 
 For a `permission_request`, send `permission_decision` with its `request_id`
 and one of its `options`. `permission_response` is an alias with the same
@@ -452,10 +843,194 @@ NUL or control characters except newline. Omission uses Claude's native
 rejection text. Denial events record the text sent. Codex has no wire
 denial text and rejects `message` and `updated_input` as `unsupported`.
 
-For Claude/ZAI/Codex, the deny policy emits `permission_request`, answers
-immediately, then emits `permission_denied`. It creates no pending request
-or timer. No `permission_resolved` follows; later answers get `unknown_request`.
-Codex omits `permission_denied.message` because its decline carries no text.
+Pi has no permission prompt of its own. At `--auto low` codemux loads an
+extension whose `tool_call` handler asks the caller, through the dialog
+pi's RPC mode offers extensions, before every tool call that is not one of
+pi's reading tools (`read`, `grep`, `find`, `ls`): `edit`, `write` and the
+shell tool ask, and so do the tools of the Playwright extension and any
+tool pi adds later. The turn offers pi's whole tool set at `low`. `tool` is pi's tool name and `input` its arguments. A
+deny gives the model the text pi sessions use for a declined call. The
+prompt is sent only after pi reports the extension loaded; a turn without
+it is not started. `read-only` keeps its tool list and asks nothing, and
+`medium` and `high` allow every tool. `message` and `updated_input` are
+rejected as `unsupported`.
+
+Qwen Code asks an outside program only in its SDK mode. A turn at
+`--auto low` (`--approval-mode default`) therefore runs with
+`--input-format stream-json --output-format stream-json`: codemux sends
+the SDK handshake and the prompt as input messages, answers each
+`can_use_tool` control request with the caller's decision, and closes the
+input when the result message arrives. `tool` is Qwen's tool name
+(`run_shell_command`, `write_file`) and `input` its arguments. Qwen
+cancels a request after ten minutes at most, so a longer
+`--permission-timeout` ends there. Turns at the other levels, `--tools
+none` turns and deny sessions keep the json wire and ask nothing.
+`message` and `updated_input` are rejected as `unsupported`.
+
+Aider has no request protocol. At `--auto low` a turn runs with
+`--no-fancy-input`, and codemux reads each of aider's own confirmations
+from the end of its output: `Create new file?` and `Allow edits to file
+that has not been added to the chat?` (`tool` `write` or `edit`,
+`input.path`), `Add URL to the chat?` (`fetch`, `input.url`) and `Run
+shell command?` (`shell`, `input.command`) go to the caller. `Add file to
+the chat?` inside the working directory is answered yes by codemux, and
+aider's other questions are answered no. A question is recognized only as
+the whole unterminated last line of the output, in aider's exact wording,
+after it has stayed the end of the output for 250 ms. A yes/no question
+outside aider's known list is not answered: the session emits a `warning`
+and the turn waits for an interrupt or `--turn-timeout`. A session never
+shows `Run shell command?`: codemux starts aider with
+`--no-suggest-shell-commands` at every level, so aider executes nothing.
+`message` and `updated_input` are rejected as `unsupported`. Turns at the
+other levels and deny sessions answer aider's confirmations themselves, as
+before.
+
+Droid asks an outside program only on its JSON-RPC wire. `droid exec` with
+the stream-json output, which every other turn runs, fixes its autonomy at
+spawn. A turn at `--auto low` therefore runs as `droid exec --input-format
+stream-jsonrpc --output-format stream-jsonrpc`: still one process per
+turn, with the same settings file and home. codemux opens the session with
+`droid.initialize_session` or reopens it with `droid.load_session`, sends
+the prompt as `droid.add_user_message`, and answers each
+`droid.request_permission` with the caller's decision (`proceed_once` or
+`cancel`). The session runs at Droid's autonomy level `off`, its normal
+mode: a file creation, an edit and a command ask, and its reading tools
+run by themselves. Droid's own `low` would allow file edits without a
+request. `tool` is Droid's tool name (`Create`, `Edit`, `Execute`) and
+`input` its arguments. A request that names several calls becomes one
+`permission_request` per call, and one deny declines the whole request.
+Droid ends its turn at a canceled request, so a denied turn can complete
+`failed` with the reason `empty answer`. `droid.load_session` reopens a
+session without a Factory login, so an asking turn makes no copy of the
+session, unlike a print turn ([Droid without a Factory
+login](#droid-without-a-factory-login)). `message` and `updated_input` are
+rejected as `unsupported`. Turns at the other levels, `--tools none` turns
+and deny sessions keep the stream-json wire and ask nothing.
+
+Antigravity and Cursor have an ACP server too (`agy acp`, and the hidden
+`cursor-agent acp`), and codemux has a driver for each. Neither has been
+shown by a live session: the test host's Antigravity account is at its
+quota limit, and Cursor is not installed there. Both drivers therefore run
+only when codemux's environment sets `CODEMUX_TRY_UNPROVEN=1`; without it
+a low session keeps the print mode, asks nothing, and reports
+`permissions: false`. With the variable:
+
+- An Antigravity session at `--auto low` runs one `agy acp` process, sets
+  the mode `default`, sends the model as `session/set_model`, and bridges
+  `session/request_permission`. A provider override, `--tools none` and
+  deny sessions keep the print mode, because `agy acp` takes no
+  `--settings`.
+- A Cursor turn at `--auto low` runs `cursor-agent --trust acp`,
+  authenticates with `cursor_login` (the stored login), and asks for
+  edits, shell commands, web calls, MCP tools and reads outside the
+  working directory. An ACP session is stored apart from the chats
+  `--resume` reads, so a session started this way continues only at `low`,
+  and `--rebind-cwd` is not offered.
+
+In both, codemux answers a read inside the working directory itself.
+
+Kimi, OpenCode, Goose and OpenHands ask an outside program only over ACP,
+the protocol their `acp` command serves. Their headless print mode, which a
+session turn otherwise runs, decides alone: Kimi's `--prompt` forces its
+auto mode, `opencode run` answers its own questions, OpenHands's headless
+mode confirms nothing, and `goose run` refuses a call its approve mode
+would ask about. A turn at `--auto low` therefore runs as one ACP
+connection: still one process per turn, the session reopened by its native
+id (`session/resume` where the harness offers it, else `session/load`), the
+prompt sent as `session/prompt`, and each `session/request_permission`
+answered with the caller's decision. The session's store is the one the
+print mode uses, so a session can be resumed at another level. What is
+asked follows [the asking rule](session-protocol.md#what-a-session-asks-at-low):
+
+- Goose (`GOOSE_MODE=approve`) asks about every tool call. codemux answers
+  its directory listing (`tree`) inside the working directory itself, and
+  the caller gets every other request. Goose reads files through its shell
+  tool, which asks.
+- OpenHands (always-ask) asks about the agent's pending actions in one
+  request. codemux answers it when every pending action is a `file_editor`
+  `view` inside the working directory or a thought. In every other request
+  `tool` is the first action's tool and `input` its arguments, or
+  `{ "actions": [...] }` when several wait.
+- Kimi (manual mode) asks about a shell command and whatever else that
+  mode holds for approval. In a session with a private Kimi home
+  (`--hermetic`, `--enable-playwright-mcp`, a strict sandbox) codemux adds
+  ask rules for `Write`, `Edit`, `Bash`, `WebSearch` and `FetchURL` to that
+  home's `config.toml`. A plain session runs in the operator's home, where
+  codemux writes no rule: there a file write inside a Git working directory
+  and a web call run without a request.
+- OpenCode (the `build` agent) allows edits and shell commands by itself.
+  The turn's environment carries `OPENCODE_PERMISSION` with `ask` for
+  `edit`, `bash`, `webfetch` and `websearch`. OpenCode's own rules still
+  ask for a tool reaching outside the working directory, reading an
+  environment file, or repeating a call. A rule the operator or the
+  project sets for one agent (`agent.<name>.permission`) still wins.
+
+`tool` is the tool's name where the harness gives one (`write`, `Bash`,
+`terminal`) and `input` is the harness's own request object; on Kimi and
+OpenCode a request that names no arguments carries those of the call's
+announcement as `rawInput`. The answer is one of the harness's own
+options: an allow approves that one call, never a permanent approval.
+`message` and `updated_input` are rejected as `unsupported`. OpenCode ends
+its turn at a rejected call, as its `run` mode does, so a denied turn can
+complete `failed` with the reason `empty answer`.
+
+Turns at the other levels, `--tools none` turns and deny sessions keep the
+print mode and ask nothing. Every other session at `--auto low` asks.
+
+A session with `--enable-playwright-mcp` runs over ACP too, and a call of
+the server's tools asks like any other call that reaches the network. The
+server reaches the ACP process the way each harness takes it: Kimi reads
+the `mcp.json` of the session's private home, OpenCode the turn's
+`OPENCODE_CONFIG_CONTENT` (with `playwright_*` set to ask), OpenHands the
+MCP file of its private home, and Goose, whose `acp` command has no
+`--with-extension`, gets it as `mcpServers` of `session/new` and
+`session/load`. Below `medium` the server's command is codemux's tool
+filter, as in print mode.
+
+A hermetic Kimi session in a project that has a `.kimi-code/skills` or
+`.agents/skills` directory asks too. `kimi acp` takes no `--skills-dir`,
+the option that keeps a project's skills out of a hermetic print turn. The
+sandbox of a hermetic turn hides `.kimi-code` and `.agents` from the turn's
+process instead, and Kimi skips a skill directory it cannot read.
+
+An ACP turn differs from a print turn in four ways:
+
+- Goose and OpenHands emit `tool_call` and `tool_result` events, which
+  their print mode does not. On Kimi and OpenCode codemux renders the ACP
+  turn in the print wire the driver reads, so their events are the print
+  mode's, and the `raw` of such an event is the rendered line, not an ACP
+  frame. A `permission_request` carries the ACP frame as `raw` on all four.
+- Usage: Kimi's is read from its wire log and OpenHands's from the saved
+  conversation, as in print mode. Goose's is read from its session store,
+  else it is the sum of the provider meter's readings on a provider
+  override. OpenCode's is read from its store's session totals and
+  reported as one `usage` event for the turn; without a readable store it
+  is the last model response's, the only one the ACP result names.
+- OpenHands reads no model settings from the environment over ACP
+  (1.16.0). A selected model or a provider override is written to the
+  `agent_settings.json` the ACP agent loads: in the hermetic session's
+  private home, else in a private persistence directory for the turn
+  (mode 0700, the file 0600), removed when the turn ends.
+- The prompt is bounded by the 1 MiB ACP frame on Goose and OpenHands,
+  not by the 32 KiB argument bound.
+
+On Gemini, Cline and Copilot the request's `tool` is the kind the harness
+names (`edit`, `execute`, `write`, `shell`), `input` is the harness's own
+request object, and `request_id` is `permission-<n>`, counted by codemux
+per session. The answer is one of the harness's own options: an allow
+approves that one call (never a permanent approval), and a deny rejects
+it. `message` and `updated_input` are rejected as `unsupported`. Copilot
+gets a fixed denial text with a rejection, because without one it ends the
+turn at the rejected call. A `read-only` session never grants: an allow is
+answered to the harness as a deny and rejected with
+`autonomy_escalation`. At `medium` and `high` these harnesses approve by
+themselves and send no request.
+
+For Claude/ZAI/Codex and for Gemini/Cline/Copilot, the deny policy emits
+`permission_request`, answers immediately, then emits `permission_denied`.
+It creates no pending request or timer. No `permission_resolved` follows;
+later answers get `unknown_request`. Codex, Gemini and Cline omit
+`permission_denied.message` because their decline carries no text.
 
 Claude/ZAI read-only approves no tool; medium allows scoped editing outside
 executable configuration; high grants editing and Bash; low lets the caller
@@ -549,7 +1124,7 @@ status, to at least 1. Every agent follows this rule.
 
 Kimi, OpenCode, and agy learn a fresh session's id from the first turn's output and record it beside the stream: the session never waits on the registry lock mid-turn. A session that ends with that record still unwritten — the lock stayed busy until the end — ends as a crash: the fatal error `cannot record the session in the registry` is the verdict, the exit is nonzero (1, or the signal's 143 when a signal ended it), the registry holds no entry, and the session is not resumable. A resumed session is tracked by the record the CLI claimed before the spawn, so the verdict applies to fresh sessions only. The same holds when the lock stays busy past the whole retry budget while a resumed session is live: the exhausted record is a lost refresh of a record that exists, so the session prints one stderr line naming the spent budget and the claim that stays the record, announces `session_started`, and keeps running.
 
-Child failures can preserve another nonzero code. A nonzero child exit or signal changes the final reason to `harness_failed`, except for the idle shutdown kill described above and the supported turn-interrupt cases below. A harness that exits nonzero on its own still fails. A caller must inspect both exit status and events. Malformed caller JSON receives a rejection and does not itself end a session.
+Child failures can preserve another nonzero code. A nonzero child exit or signal changes the final reason to `harness_failed`, except for the idle shutdown kill described above and the supported turn-interrupt cases below. A harness that exits nonzero on its own still fails. A Gemini turn whose process exits 0 before the stream's `result` event counts the same way: the turn is `failed`, and the session ends with `harness_failed` and exit code 1. A caller must inspect both exit status and events. Malformed caller JSON receives a rejection and does not itself end a session.
 
 Aider's stdout is a human transcript: non-JSON lines become `unknown`. Its assistant message is extracted from persistent history. History is checked before each turn, reads are bounded per turn, and the accumulated file has no codemux size cap. An explicit interrupt stops the turn child and removes only that turn's history delta after the child settles. The session can continue; its end event retains the raw signal. Other unanswered failed turns end the session because a resume would replay them. The test is what aider itself restores: a reply that is only a reasoning block counts as a reply, and a reply made only of `> `, `# `, or `#### ` lines does not, because aider writes its tool output and the user's text in those shapes and restores none of them as assistant text. Local analytics report native output tokens, which Aider may estimate, and known cost; input, cache, and total counts stay null. Aider refuses text beginning with `/` or `!`; Kimi refuses `/goal` followed by whitespace or end, and `!`; OpenCode refuses a message that is empty after trimming, which its wire exits 1 on. These checks apply after the author prefix. An OpenCode `error` event, and a Kimi roleless `{type:"error",message}` frame, fail their turn even when the turn's process exits 0 — the failed turn's reason is the error message — while the session itself continues with the next turn.
 

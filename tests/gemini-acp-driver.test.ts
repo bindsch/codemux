@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { assertSessionConformance } from "./helpers/session-conformance.js";
 
 const geminiAcpId = "11111111-1111-4111-8111-111111111111";
-function geminiAcpHarness(options: Partial<TurnAgentDriverOptions> & { turnTimeoutMs?: number; delayed?: boolean; failWrites?: boolean } = {}) {
+function geminiAcpHarness(options: Partial<TurnAgentDriverOptions> & { turnTimeoutMs?: number; delayed?: boolean; failWrites?: boolean; permissionPolicy?: "default" | "deny"; permissionTimeoutMs?: number } = {}) {
   const events: Record<string, any>[] = [];
   const commands: string[][] = [];
   const children: FakeTurnProcess[] = [];
@@ -175,6 +175,69 @@ describe("Gemini ACP uses the shared session lifecycle", () => {
     } }); await h.tick();
     expect(h.last()).toEqual({ jsonrpc: "2.0", id: 80, result: { outcome: { outcome: "selected", optionId: "no" } } });
     await h.complete(); expect(await h.end()).toBe(0);
+  });
+
+  test("a native permission request goes to the caller: allow selects allow_once, never the permanent option", async () => {
+    const h = geminiAcpHarness({ permissionPolicy: "default" }); h.user(); await h.tick(); await h.ready();
+    const ask = (rpc: number) => h.line({ jsonrpc: "2.0", id: rpc, method: "session/request_permission", params: {
+      sessionId: geminiAcpId, toolCall: { toolCallId: "t", kind: "edit", title: "Writing to alpha.txt" }, options: [
+        { optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" },
+      ],
+    } });
+    ask(80); await h.tick();
+    const request = h.events.find((e) => e.type === "permission_request")!;
+    expect(request).toMatchObject({ request_id: "permission-1", tool: "edit", input: { toolCallId: "t", kind: "edit", title: "Writing to alpha.txt" }, options: ["allow", "deny"] });
+    expect(JSON.parse(request.raw).method).toBe("session/request_permission");
+    // Nothing is answered until the caller decides; a wrong id and replacement arguments are refused.
+    expect(h.last().method).toBe("session/prompt");
+    h.send({ type: "permission_decision", request_id: "permission-9", decision: "allow" });
+    h.send({ type: "permission_decision", request_id: "permission-1", decision: "allow", updated_input: { path: "x" } });
+    h.send({ type: "permission_decision", request_id: "permission-1", decision: "deny", message: "no" });
+    h.send({ type: "permission_response", request_id: "permission-1", decision: "allow" }); await h.tick();
+    expect(h.events.filter((e) => e.type.startsWith("input_")).slice(1).map((e) => e.reason ?? "ok")).toEqual(["unknown_request", "unsupported", "unsupported", "ok"]);
+    expect(h.last()).toEqual({ jsonrpc: "2.0", id: 80, result: { outcome: { outcome: "selected", optionId: "once" } } });
+    expect(h.events.find((e) => e.type === "permission_resolved")).toMatchObject({ request_id: "permission-1", resolution: "allow" });
+    // A deny selects reject_once; an interrupt denies what is pending as superseded.
+    ask(81); await h.tick();
+    h.send({ type: "permission_decision", request_id: "permission-2", decision: "deny" }); await h.tick();
+    expect(h.last()).toEqual({ jsonrpc: "2.0", id: 81, result: { outcome: { outcome: "selected", optionId: "no" } } });
+    ask(82); await h.tick();
+    h.send({ type: "interrupt" }); await h.tick();
+    expect(h.events.filter((e) => e.type === "permission_resolved").map((e) => e.resolution)).toEqual(["allow", "deny", "superseded"]);
+    expect(h.children.at(-1)!.wrote.map((wire) => JSON.parse(wire)).find((frame) => frame.id === 82)).toEqual(
+      { jsonrpc: "2.0", id: 82, result: { outcome: { outcome: "selected", optionId: "no" } } });
+    await h.complete("cancelled"); // allow-british: native ACP enum
+    assertSessionConformance(h.events);
+    expect(await h.end()).toBe(0);
+  });
+
+  test("a read-only session never grants; the timeout denies; the deny policy answers for the caller", async () => {
+    const params = { sessionId: geminiAcpId, toolCall: { toolCallId: "t", kind: "execute" }, options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }] };
+    const readOnly = geminiAcpHarness({ permissionPolicy: "default", autonomy: "read-only" }); readOnly.user(); await readOnly.tick(); await readOnly.ready();
+    readOnly.line({ jsonrpc: "2.0", id: 80, method: "session/request_permission", params }); await readOnly.tick();
+    readOnly.send({ type: "permission_decision", request_id: "permission-1", decision: "allow" }); await readOnly.tick();
+    expect(readOnly.events.at(-1)).toMatchObject({ type: "input_rejected", reason: "autonomy_escalation" });
+    expect(readOnly.events.find((e) => e.type === "permission_resolved")).toMatchObject({ resolution: "deny" });
+    expect(readOnly.last().result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+    await readOnly.complete(); expect(await readOnly.end()).toBe(0);
+
+    const timed = geminiAcpHarness({ permissionPolicy: "default", permissionTimeoutMs: 20 }); timed.user(); await timed.tick(); await timed.ready();
+    timed.line({ jsonrpc: "2.0", id: 80, method: "session/request_permission", params });
+    await new Promise((done) => setTimeout(done, 60)); await timed.tick();
+    expect(timed.events.find((e) => e.type === "permission_resolved")).toMatchObject({ resolution: "timeout" });
+    expect(timed.last().result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+    timed.send({ type: "permission_decision", request_id: "permission-1", decision: "allow" }); await timed.tick();
+    expect(timed.events.at(-1)).toMatchObject({ type: "input_rejected", reason: "unknown_request" });
+    await timed.complete(); expect(await timed.end()).toBe(0);
+
+    const deny = geminiAcpHarness({ permissionPolicy: "deny" }); deny.user(); await deny.tick(); await deny.ready();
+    deny.line({ jsonrpc: "2.0", id: 80, method: "session/request_permission", params }); await deny.tick();
+    expect(deny.events.filter((e) => e.type.startsWith("permission_")).map((e) => e.type)).toEqual(["permission_request", "permission_denied"]);
+    // The ACP decline carries no text, so the record names none.
+    expect(deny.events.find((e) => e.type === "permission_denied")).toMatchObject({ request_id: "permission-1", tool: "execute" });
+    expect("message" in deny.events.find((e) => e.type === "permission_denied")!).toBe(false);
+    expect(deny.last().result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+    await deny.complete(); expect(await deny.end()).toBe(0);
   });
 
   test("resume restores native state and final removes the settled private home", async () => {

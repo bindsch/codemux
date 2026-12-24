@@ -19,6 +19,8 @@ export async function printKimiSessionSandbox(input: {
   buildSessionEnvironment: SessionEnvironmentBuilder; overrideActive: boolean;
   model: string | undefined; resumeId: string | undefined; enablePlaywrightMcp: boolean | undefined;
   workdir: string; requestedAutonomy: AutonomyLevel; sandboxOptions: SandboxOptions | undefined;
+  /** The session's turns run over ACP (acp-ask-mode.ts). */
+  asks?: boolean;
 }): Promise<string[]> {
   const { adapter, runLike, sessionPrivateHome: home, workdir } = input;
   const probe = input.buildSessionEnvironment(home === null ? undefined : kimiHermeticTurnContext(home));
@@ -27,13 +29,13 @@ export async function printKimiSessionSandbox(input: {
     callerHome: isCallerHarnessHome(home) ? home : undefined,
     harnessHome: kimiHarnessHome([...(runLike.passthroughEnv ?? [])]),
     hermetic: runLike.hermetic === true, projectSettings: runLike.experimentProjectSettings,
-    tools: runLike.tools });
+    tools: runLike.tools, asksIn: input.asks === true ? workdir : undefined });
   const mcp = buildPlaywrightSandboxMcp(true, { enabled: input.enablePlaywrightMcp,
-    pathEnv: adapter.executionPathEnv(), forbiddenRoot: workdir });
+    pathEnv: adapter.executionPathEnv(), forbiddenRoot: workdir, autonomy: runLike.autonomy });
   const policy = input.sandboxOptions === undefined ? undefined : withKeepEnvExemption(
     input.sandboxOptions, { ...adapter.getEnv(), ...probe.runEnv }, input.overrideActive);
   const { scodeCmd } = await resolveSessionSandboxSpawn(preview, probe.env, {
-    cwd: workdir, sandboxed: true, autonomy: input.requestedAutonomy, sandboxOptions: policy,
+    cwd: workdir, agentId: "kimi", sandboxed: true, autonomy: input.requestedAutonomy, sandboxOptions: policy,
     envOmissions: adapter.getEnvOmissions(), extraExecutableChecks: mcp.check ? [mcp.check] : [],
   }, workdir);
   process.stdout.write(`${scodeCmd.map(escapeArgvForPrint).join("\n")}\n`);

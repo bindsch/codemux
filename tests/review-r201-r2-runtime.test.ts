@@ -90,7 +90,9 @@ test("Pi releases inherited pipes after server exit so close cannot wait on a he
 
 test.each(["answer", "x".repeat(MAX_CAPTURE_BYTES / 2 + 1)])("Copilot plain experiment returns a bounded answer without JSON duplication (%#. case)", (answer) => {
   const result = new CopilotAdapter({}).processRunResult({ success: true, exitCode: 0, stderr: "",
-    stdout: JSON.stringify({ type: "assistant.message", data: { content: answer } }) + "\n" },
+    // The experiment capture ends in the result line (copilot-experiment-run.ts); an answer needs it.
+    stdout: JSON.stringify({ type: "assistant.message", data: { content: answer } }) + "\n" +
+      JSON.stringify({ type: "result", exitCode: 0, sessionId: "synthetic" }) + "\n" },
   { agent: "copilot", prompt: "p" }, { experimentCopilot: { usage: emptyUsage(),
     recordingPath: "recording", capturedOutput: "wire" } } as unknown as RunContext);
   expect(result.success).toBe(true);
@@ -124,7 +126,7 @@ test("sandboxed Codex cost interruption cleans the launch and writes its interru
       order.push("cleanup");
     }),
     spyOn(runtime, "runSandboxedWithStdin").mockImplementation(async (...args) => {
-      args[14]?.(command, [], args[5]);
+      args[14]?.(command, [], args[5], ["scode", "--", ...command]);
       return { success: true, exitCode: 0, stdout: "answer", stderr: "" };
     }),
     spyOn(cost, "collectCodexNativeCost").mockImplementation(async (_raw, _request, _context, binding) => {

@@ -111,15 +111,13 @@ describe("hermetic runs: opencode", () => {
     expect(assignment(cmd, "XDG_CONFIG_HOME")).toBe(join(home, ".config"));
   });
 
-  test("--tools none denies every tool through the environment on hermetic runs; plain runs refuse it", () => {
+  test("--tools none denies every tool through the environment on hermetic runs", () => {
     const { adapter } = opencodeAdapter();
     // Regression (h2 review): a plain run's operator config can override the
-    // deny per agent — verified live at 1.18.18, where an
+    // global deny per agent — verified live at 1.18.18, where an
     // `agent.build.permission = {"bash": "allow"}` entry put bash back in the
-    // model's request under `OPENCODE_PERMISSION={"*":"deny"}` — so the
-    // capability refuses everywhere it cannot be guaranteed.
-    expect(() => adapter.buildRunCommand({ agent: "opencode", prompt: "p", tools: "none" }))
-      .toThrow("requires --hermetic");
+    // model's request under `OPENCODE_PERMISSION={"*":"deny"}`. A plain run
+    // therefore adds an agent of its own (tests/opencode-plain-no-tools.test.ts).
     const request: RunRequest = { agent: "opencode", prompt: "p", hermetic: true, tools: "none" };
     const hermetic = adapter.buildRunCommand(request, prepare(adapter, request));
     expect(assignment(hermetic, "OPENCODE_PERMISSION")).toBe('{"*":"deny"}');
@@ -145,7 +143,7 @@ describe("hermetic runs: opencode", () => {
       expect(() => adapter.validateRunRequest({ agent: "opencode", prompt: "p", cwd, hermetic: true, tools: "none" }))
         .not.toThrow();
       expect(() => adapter.validateRunRequest({ agent: "opencode", prompt: "p", cwd, tools: "none" }))
-        .toThrow("requires --hermetic");
+        .not.toThrow();
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

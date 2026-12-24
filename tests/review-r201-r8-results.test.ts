@@ -52,7 +52,7 @@ test("Qwen capture counts unfinished tool-call bytes until the completed line ca
     expect(fold.keptBytes!()).toBe(Math.min(start + 1024 * 1024, line.length));
   }
   expect(fold.keptBytes!()).toBeGreaterThan(16 * 1024 * 1024);
-  fold.push('\n{"type":"result","subtype":"success","result":"Done"}\n');
+  fold.push('\n{"type":"result","subtype":"success","is_error":false,"result":"Done"}\n');
   expect(fold.keptBytes!()).toBeLessThan(1024);
   const captured = fold.finish();
   expect(captured.length).toBeLessThan(1024);

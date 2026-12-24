@@ -16,6 +16,7 @@
 
 import type { TurnAgentProfile } from "./turn-driver-core.js";
 import type { GeminiTurnSettings } from "./gemini-settings.js";
+import { GEMINI_COPY_MOVE } from "./gemini-rebind.js";
 import {
   buildGeminiSessionCommand,
   geminiSessionCapabilities,
@@ -24,6 +25,7 @@ import {
 
 export const GEMINI_DRIVER_PROFILE: TurnAgentProfile = {
   agent: "gemini",
+  copyMove: GEMINI_COPY_MOVE,
   capabilities: geminiSessionCapabilities(),
   identity: "minted",
   promptCarrier: "stdin",
@@ -36,12 +38,14 @@ export const GEMINI_DRIVER_PROFILE: TurnAgentProfile = {
       sessionId: input.sessionId,
       firstTurn: input.firstTurn,
       autonomy: input.autonomy,
+      sandboxed: input.sandboxed,
       model: input.model,
       prompt: input.text,
       hermeticHome: settings.geminiHome ?? input.hermeticHome ?? undefined,
       policyPath: settings.geminiPolicyPath,
     });
   },
+  streamEndsWithResult: true,
   parseStreamLine: (line, knownSessionId) => {
     const parsed = parseGeminiStreamLine(line, { knownSessionId });
     switch (parsed.kind) {

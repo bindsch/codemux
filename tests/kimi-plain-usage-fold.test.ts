@@ -160,9 +160,10 @@ describe("Kimi plain runs stream through a bounded fold", () => {
       // result, the other a kept line's shed tool_calls payload.
       expect(folded).not.toContain(marker);
       expect(sink.droppedMarkerEvidence()).toContain(marker);
-      // Both sheds are recorded: the tool line's and the tool_calls
-      // field's, bounded to the match and its context.
-      expect(sink.droppedMarkerEvidence().split(marker)).toHaveLength(3);
+      // One entry per distinct marker, bounded to the match and its
+      // context: the second shed of the same marker adds none, so repeats
+      // cannot use up the room another marker needs (review 29).
+      expect(sink.droppedMarkerEvidence().split(marker)).toHaveLength(2);
       // The evidence is not charged to the capture bound.
       const plain = new KimiPlainFold();
       streamThrough(plain, line({ role: "assistant", content: "OK" }) + line(kimiResumeHint()));

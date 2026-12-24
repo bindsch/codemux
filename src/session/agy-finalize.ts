@@ -15,7 +15,7 @@ import {
   drainFailureMessage,
   harnessFailed,
   shutdownRequested,
-  type SessionChildOutcome,
+  type SessionChildOutcome, type SessionProcess,
 } from "./process.js";
 import { buildEvent, buildSessionStarted } from "./protocol.js";
 import {
@@ -185,10 +185,9 @@ export abstract class AgyFinalize extends AgyDriverIo {
         sandbox_no_login_store: this.options.sandboxNoLoginStore === true,
         sandbox_login_store: this.options.sandboxLoginStore === true && !this.options.sandboxNoLoginStore,
         pass_env: [...this.options.passEnv],
-        // Agy sessions do not support --enable-playwright-mcp (src/mcp.ts).
-        playwright_mcp: false,
+        playwright_mcp: this.options.playwrightMcp === true,
         provider_base_url: this.options.providerBaseUrl,
-        project_settings: false,
+        project_settings: this.options.projectSettings === true,
       },
       () => this.settled,
       (outcome) => {
@@ -236,6 +235,9 @@ export abstract class AgyFinalize extends AgyDriverIo {
    * drains until the child settles, and `session_ended` is the last
    * event on the stream. */
   private shutdownWasRequested = false;
+  /** The child the end path drains while an interrupt's restart is under way (agy-interrupt.ts), else null.
+   * The process the interrupt stopped is `expectedExit`: its exit was requested and is no harness failure. */
+  protected restartedChild(): Promise<SessionProcess | null> | null { return null; }
 
   protected override async finish(reason: SessionEndReason, exitCode: number): Promise<void> {
     this.shutdownWasRequested ||= shutdownRequested(reason);
@@ -259,6 +261,8 @@ export abstract class AgyFinalize extends AgyDriverIo {
     // fire-once latch, not the default disposition, or codemux dies
     // mid-drain and the tree it was about to kill survives it.
     let proc = this.proc;
+    const restarted = this.restartedChild();
+    if (restarted !== null) proc = await restarted;
     if (proc === null) {
       // An end path that began while the CLI's spawn was still pending —
       // a signal during the spawn's async preflight — has no child yet.
@@ -299,7 +303,7 @@ export abstract class AgyFinalize extends AgyDriverIo {
     const killWarning = shutdownKillWarning("agy", childOutcome, proc?.stopSignals,
       reason, this.fsm.activeTurn !== null, this.endExitCode);
     if (killWarning) { reason = "shutdown"; this.out.enqueue(buildEvent(++this.seq, this.sessionIdOrEmpty(), "warning", null, { message: killWarning })); }
-    const drainFailureCode = !killWarning && harnessFailed(childOutcome)
+    const drainFailureCode = !killWarning && harnessFailed(childOutcome) && proc !== this.expectedExit
       ? childOutcome!.code ?? 1
       : null;
     if (drainFailureCode !== null) {
@@ -472,7 +476,7 @@ export abstract class AgyFinalize extends AgyDriverIo {
         // removal that failed both attempts kept the home and the record
         // non-final, so the base verdict's promise is real (round 14).
         resumable: resumable && settledHome && !(this.options.final === true && finalRemoved),
-      }, killWarning !== null),
+      }, killWarning !== null || (proc !== null && proc === this.expectedExit)),
       { terminal: true }
     );
     // Exit-code honesty: `session_ended` is the one event the caller

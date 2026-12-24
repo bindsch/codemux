@@ -62,7 +62,15 @@ exit 7`,
     // The adapter validator refuses the request ahead of the
     // availability gates, so minimalPath reaches it: a dropped limit
     // would run uncapped under a caller who set one.
-    for (const agent of ["codex", "kimi", "opencode", "agy", "cursor", "droid", "goose"]) {
+    // Codex keeps the limit through codemux's default-route meter on a run
+    // (tests/default-route-meter.test.ts). OpenCode does too, but only with
+    // a known provider, which this bare environment does not have. Agy keeps
+    // the limit on its own login through the request-record monitor
+    // (tests/agy-spend-monitor.test.ts). Cursor keeps it through codemux's
+    // monitor of its usage frames (tests/cursor-spend.test.ts).
+    // Kimi keeps it on its own login from its session record, and refuses it
+    // without a price when the run is prepared (tests/kimi-spend.test.ts).
+    for (const agent of ["opencode", "droid", "goose"]) {
       const { stderr, exitCode } = await runCli(
         ["run", "-a", agent, "-p", "test", "--max-budget-usd", "5"],
         { PATH: minimalPath() }
@@ -74,27 +82,39 @@ exit 7`,
     }
   });
 
-  test("tui refuses the flag with 64", async () => {
-    // Claude Code applies the spend limit to --print runs only, so the
-    // interactive command refuses it by name instead of letting commander
-    // answer a generic parse error (exit 1).
+  test("tui refuses the flag with 64 where no meter can keep it", async () => {
+    // Pi applies the spend limit to a run. The TUI's carrier
+    // (src/tui-budget.ts) has no live run yet, so the command still refuses
+    // the flag by name. Claude Code's carrier is proven and takes the flag.
     const { stderr, exitCode } = await runCli(
-      ["tui", "-a", "claude", "--max-budget-usd", "5"],
+      ["tui", "-a", "pi", "--max-budget-usd", "5"],
       { PATH: minimalPath() }
     );
     expect(exitCode).toBe(64);
-    expect(stderr).toContain("--max-budget-usd is not supported on tui");
-    expect(stderr).toContain("headless runs only");
+    expect(stderr).toContain("--max-budget-usd is not supported on tui for pi");
+    expect(stderr).toContain("set CODEMUX_TRY_UNPROVEN=1 to try it");
+    const claude = await runCli(["tui", "-a", "claude", "--max-budget-usd", "5", "--print-sandbox"], { PATH: minimalPath() });
+    expect(claude.stderr).not.toContain("--max-budget-usd is not supported on tui for claude");
+    // A harness the provider meter serves refuses it on its own login only (session-limits lane).
+    const own = await runCli(["tui", "-a", "aider", "--max-budget-usd", "5"], { PATH: minimalPath() });
+    expect(own.exitCode).toBe(64);
+    expect(own.stderr).toContain("--max-budget-usd on tui needs a provider override for aider");
   });
 
-  test("session refuses the flag with 64", async () => {
+  test("check takes --max-budget-usd only with --tui", async () => {
+    const { stderr, exitCode } = await runCli(["check", "-a", "claude", "--max-budget-usd", "5"], { PATH: minimalPath() });
+    expect(exitCode).toBe(64);
+    expect(stderr).toContain("check --max-budget-usd requires --tui");
+  });
+
+  test("a pi session refuses the flag with 64 (claude keeps it: tests/session-budget-carriers.test.ts)", async () => {
     const { stderr, exitCode } = await runCli(
-      ["session", "-a", "claude", "--max-budget-usd", "5"],
+      ["session", "-a", "pi", "--max-budget-usd", "5"],
       { PATH: minimalPath() }
     );
     expect(exitCode).toBe(64);
-    expect(stderr).toContain("--max-budget-usd is not supported for sessions");
-    expect(stderr).toContain("headless runs only");
+    expect(stderr).toContain("--max-budget-usd is not supported on a session for pi");
+    expect(stderr).toContain("set CODEMUX_TRY_UNPROVEN=1 to try it");
   });
 
   test("the amount reaches the harness exactly as written: at most ten integer digits (review round 274)", () => {

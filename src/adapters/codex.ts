@@ -28,6 +28,7 @@ import {
   writeCodexProviderConfigInto,
 } from "../codex-provider.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
+import { codexTuiDaemonArgs } from "../codex-tui-daemon.js";
 import { codexPlaywrightMcpOverrides } from "../codex-playwright-mcp.js";
 import { codexNoToolsCatalogArgs, codexNoToolsCatalogBody, needsCodexNoToolsCatalog, prepareCodexNoToolsCatalog } from "../codex-no-tools.js";
 import type { ExecutableCheck } from "../executable-security.js";
@@ -98,11 +99,11 @@ export class CodexAdapter extends CodexPolicy {
     // MCP carrier codex has (codex-playwright-mcp.ts); the shared build
     // attaches nothing unless the request is sandboxed and enabled.
     const playwright = codexPlaywrightMcpOverrides(request.sandboxed, {
-      enabled: request.enablePlaywrightMcp,
+      enabled: request.enablePlaywrightMcp, autonomy: request.autonomy,
       forbiddenRoot: request.cwd ?? process.cwd(),
       pathEnv: this.executionPathEnv(),
     });
-    cmd.push(...playwright.overrides);
+    cmd.push(...playwright.overrides, ...(override === null && !request.experimentMcp ? this.defaultRouteFlags(request) : []));
     if (context !== undefined) context.playwrightMcpCheck = playwright.check;
 
     const model = request.experimentMcp
@@ -465,30 +466,27 @@ export class CodexAdapter extends CodexPolicy {
     cwd?: string,
     nestedChecks?: ExecutableCheck[]
   ): string[] {
-    const cmd = ["codex"];
     // On an override launch the model rides the config.toml, never -m (the run path's rule).
-    if (model && this.validatedProvider() === null) {
-      cmd.push("-m", model);
-    }
+    const cmd = ["codex", ...codexTuiDaemonArgs(this.tuiHarnessVersion)];
+    if (model && this.validatedProvider() === null) cmd.push("-m", model);
     if (sandboxed) {
       // codemux is already enforcing scode sandbox boundaries.
       cmd.push("--dangerously-bypass-approvals-and-sandbox");
     } else if (autonomy) {
       cmd.push(...this.mapAutonomy(autonomy));
     }
-    if (effort) {
-      cmd.push(...this.mapEffort(effort));
-    }
+    if (effort) cmd.push(...this.mapEffort(effort));
     // The Playwright server rides the same -c override the run path
     // passes (codex-playwright-mcp.ts): interactive codex reads the same
     // mcp_servers config. The check rides nestedChecks for the spawn's
     // re-stat (the claude TUI's rule).
     const playwright = codexPlaywrightMcpOverrides(sandboxed, {
-      enabled: enablePlaywrightMcp,
+      enabled: enablePlaywrightMcp, autonomy,
       forbiddenRoot: cwd ?? process.cwd(),
       pathEnv: this.executionPathEnv(),
     });
-    cmd.push(...playwright.overrides);
+    // The default-route meter of a TUI launch with a spend limit (tui-meter.ts); nothing on any other launch.
+    cmd.push(...playwright.overrides, ...(this.validatedProvider() === null ? this.defaultRouteFlags({ agent: "codex", prompt: "", cwd }) : []));
     if (playwright.check !== null) nestedChecks?.push(playwright.check);
     return cmd;
   }

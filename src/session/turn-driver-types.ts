@@ -85,12 +85,24 @@ export type TurnAgentStreamEvent =
  * child environment and need no argv. */
 export interface TurnProviderExtras {
   sessionDir?: string;
+  /** pi: the agent directory whose sessions a moved session is forked from. */
+  nativeAgentDir?: string;
   mcpExtensionPath?: string;
+  /** pi: the extension that blocks every tool call (--permission-policy deny). */
+  denyExtensionPath?: string;
+  /** pi: the extension that keeps the session's spend limit (src/pi-launch-budget.ts). */
+  budgetExtensionPath?: string;
+  /** qwen: --permission-policy deny removes every built-in tool on the turn. */
+  denyPolicy?: boolean;
   providerSettingsPath?: string;
   providerModelId?: string;
   geminiHome?: string;
   geminiPolicyPath?: string;
   qwenPlaywrightPath?: string;
+  /** openhands: the private persistence directory a plain turn's `--effort` rides (the run's own carrier). */
+  openhandsPersistenceDir?: string;
+  /** openhands: the session's meter stands in front of the stored endpoint, delivered by LLM_BASE_URL (src/own-route.ts). */
+  openhandsOwnRoute?: boolean;
 }
 
 /** What one turn's command is built from. */
@@ -99,7 +111,16 @@ export interface TurnCommandInput {
   onSettled?: (cleanup: () => void) => void;
   tools?: ToolSelection;
   sessionDir?: string;
+  /** pi: the agent directory whose sessions a moved session is forked from. */
+  nativeAgentDir?: string;
+  /** Set by the driver on every turn: whether a `--rebind-cwd` move of the
+   * session is still to be made (turn-driver-move.ts). Absent on a command
+   * built outside a session. */
+  movePending?: boolean;
   mcpExtensionPath?: string;
+  denyExtensionPath?: string;
+  budgetExtensionPath?: string;
+  denyPolicy?: boolean;
   /** The prompt, author prefix applied — the stdin payload or the argv
    * tail. */
   text: string;
@@ -114,6 +135,13 @@ export interface TurnCommandInput {
   /** The session private home's directory, when the session is hermetic
    * and the agent's wire relocates through it; null otherwise. */
   hermeticHome: string | null;
+  /** The harness state home of the session (the registry's `harness_home`). */
+  harnessHome?: string;
+  /** The turn runs inside scode. A harness with a sandbox of its own
+   * (Cursor) turns that one off, as its run path does. */
+  sandboxed?: boolean;
+  /** `--experiment-project-settings`: the turn loads the project's files. */
+  projectSettings?: boolean;
   /** Persistent caller root; does not disable native customization. */
   callerHome?: string;
   autonomy: AutonomyLevel;
@@ -126,6 +154,8 @@ export interface TurnCommandInput {
   providerSettingsPath?: string;
   providerModelId?: string;
   geminiHome?: string;
+  openhandsPersistenceDir?: string;
+  openhandsOwnRoute?: boolean;
   geminiPolicyPath?: string;
   qwenPlaywrightPath?: string;
   /** The sandbox-scoped Playwright server reapply (goose's per-turn
@@ -151,8 +181,33 @@ export interface TurnAgentProfile {
    * parseStreamLine is set: the line-stream wire (gemini) parses per
    * line and emits as the turn runs; the whole-stdout wires parse once
    * at the turn's exit. */
-  parseTurnOutput?(stdout: string, knownSessionId: string | null): TurnAgentTurnVerdict;
+  parseTurnOutput?(stdout: string, knownSessionId: string | null, turn?: { tools?: ToolSelection }): TurnAgentTurnVerdict;
+  /** The session id a turn printed before it was stopped, when the
+   * harness names it ahead of its result (goose's startup banner). */
+  interruptedSessionId?(stdout: string): string | null;
+  /** Set by a harness whose resumed turn can run as a fork of the session
+   * under a new id of the harness's own (Droid's `exec --fork`): the id the
+   * turn's output names when the turn just built was such a fork, else
+   * null. The driver then addresses the harness by that id and records it
+   * (src/session/turn-driver-move.ts). */
+  forkedSessionId?(stdout: string): string | null;
+  /** `--rebind-cwd` as a copy under a new native id (turn-driver-move.ts). */
+  copyMove?: import("./turn-driver-move.js").TurnCopyMove;
+  /** Set by a harness that makes a `--rebind-cwd` move inside a turn of
+   * its own (Pi's `--fork`): whether the new directory now holds the
+   * session. The driver then records the move as made. */
+  moveLanded?(sessionId: string, cwd: string): boolean;
   parseStreamLine?(line: string, knownSessionId: string): TurnAgentStreamEvent;
+  /** Set by a whole-stdout wire whose lines name answer text or one model
+   * request's usage while the turn runs: what this line tells, emitted at
+   * once as `assistant_delta` or `usage`. The buffer still decides the
+   * turn's answer, usage and verdict at its exit. */
+  peekLine?(line: string): { delta: string } | { usage: ResultUsageBlock } | null;
+  /** Set by a line-stream wire whose every turn ends with a `result`
+   * event (gemini's stream-json). A turn whose process exits 0 without
+   * that event is then a failed turn: the stream was cut short, and its
+   * text is not a whole answer. */
+  streamEndsWithResult?: boolean;
 }
 
 /** The shared engine's options — the opencode driver's options record
@@ -192,6 +247,9 @@ export interface TurnAgentDriverOptions {
   sessionTimeoutMs: number | null;
   registryPath: string | null;
   registryStartBudget?: { attempts: number; retryMs: number };
+  /** Tests only: a shorter lock budget for the end stamp. Unset, the end
+   * stamp keeps the registry's full budget, as every other driver's does. */
+  registryEndBudget?: { attempts: number; retryMs: number };
   /** The harness state home recorded for this session (§4.8) — the
    * plain-session home; a hermetic session records its settled private
    * home instead (the record and the announcement below). */
@@ -216,6 +274,10 @@ export interface TurnAgentDriverOptions {
    * only a removal that settled removed makes the resumable verdict say
    * false (the claude/agy rule). */
   final: boolean;
+  /** Session state outside `privateHome` that --final removes with it:
+   * a strict qwen session's own home (src/qwen-strict-home.ts). The same
+   * contract as SessionPrivateHome.remove. */
+  finalStateHome?: { readonly dir: string; remove(): boolean } | null;
   projectSettings?: boolean;
   playwrightMcp?: boolean;
   sink?: (line: string) => Promise<void> | void;

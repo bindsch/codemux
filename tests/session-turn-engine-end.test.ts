@@ -240,6 +240,7 @@ describe("the registry record arms", () => {
         options: {
           registryPath,
           registryStartBudget: { attempts: 2, retryMs: 20 },
+          registryEndBudget: { attempts: 2, retryMs: 20 },
           resumeSessionId: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
           spawnTurn: async () => proc,
         },

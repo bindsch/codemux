@@ -26,6 +26,7 @@ import {
   type VersionVerdict,
 } from "./harness-health.js";
 import { providerOverrideEnvNames, readProviderOverride } from "./provider-override.js";
+import { runProviderOverrideIssue } from "./provider-meter/launch.js";
 import { remedyFor } from "./doctor-remedies.js";
 import {
   notInstalledRow,
@@ -123,7 +124,8 @@ const overrideLine = (adapter: BaseAdapter): { line: string | null; invalid: str
       .filter((field) => override[field] !== undefined);
     // The adapter's own rule (a token cap it cannot carry, an unsupported
     // override): what the launch would refuse, the row refuses (review 45).
-    const issue = adapter.providerOverrideIssue();
+    // Judged as a run would: with the caps its provider meter carries.
+    const issue = runProviderOverrideIssue(adapter);
     if (issue !== null) return { line: `present (${fields.join(", ")}; refused)`, invalid: issue };
     // Field names only: a value never enters a row.
     return { line: `present (${fields.join(", ")})`, invalid: null };

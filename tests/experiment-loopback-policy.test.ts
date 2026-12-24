@@ -27,12 +27,15 @@ describe("experiment loopback policy", () => {
   });
 
   test("a new table entry without a prefix inherits the refusals (m2)", () => {
-    const table = EXPERIMENT_MCP_HARNESSES as Partial<Record<AgentId, readonly string[]>>;
-    expect(table.cursor).toBeUndefined();
-    table.cursor = [];
+    // Every real harness is in the table now, so the new entry is a name no harness has.
+    const table = EXPERIMENT_MCP_HARNESSES as Record<string, readonly string[]>;
+    const added = "synthetic-harness" as AgentId;
+    expect(table[added]).toBeUndefined();
+    expect(() => assertExperimentLoopbackPolicy({ agent: added, sandboxNoNet: true })).not.toThrow();
+    table[added] = [];
     try {
-      expect(() => assertExperimentLoopbackPolicy({ agent: "cursor", sandboxNoNet: true })).toThrow("refuses --sandbox-no-net");
-    } finally { delete table.cursor; }
+      expect(() => assertExperimentLoopbackPolicy({ agent: added, sandboxNoNet: true })).toThrow("refuses --sandbox-no-net");
+    } finally { delete table[added]; }
   });
 
   test.each(RELAY_HOSTS.flatMap((agent) => [[agent, "noNet"], [agent, "trust"]] as const))(

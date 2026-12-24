@@ -36,7 +36,8 @@ export abstract class AiderTurns extends AiderDriverCore {
   }
 
   protected interruptTurn(): void {
-    if (this.finished || this.fsm.state !== "turn_active" || this.turnInterrupted) return;
+    // After the harness exited, an interrupt would only discard its stored answer.
+    if (this.finished || this.fsm.state !== "turn_active" || this.turnInterrupted || this.turnLeaderExited) return;
     this.turnInterrupted = true;
     this.clearTurnTimer();
     this.turnProc?.requestStop();
@@ -249,6 +250,7 @@ export abstract class AiderTurns extends AiderDriverCore {
   /** Assign the next codemux turn id and open it in the FSM. */
   protected submitTurn(): string | null {
     this.turnInterrupted = false;
+    this.turnLeaderExited = false;
     this.turnAnalyticsReady = false;
     this.turnCounter += 1;
     const turnId = `t${this.turnCounter}`;

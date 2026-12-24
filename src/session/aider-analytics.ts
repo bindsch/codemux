@@ -13,12 +13,14 @@ export const aiderSessionAnalyticsPath = (historyPath: string): string =>
 export function prepareAiderSessionAnalytics(historyPath: string): string {
   assertAiderHistoryForTurn(historyPath);
   const path = aiderSessionAnalyticsPath(historyPath);
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 ||
+    // One link only: a hard link to another file of this user, planted by
+    // an earlier turn's child, would have the truncation empty that file.
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600 ||
       (typeof process.getuid === "function" && stat.uid !== process.getuid())) {
-      throw new Error("aider analytics must be an owned regular file with mode 0600");
+      throw new Error("aider analytics must be an owned regular file with mode 0600 and a single link");
     }
     ftruncateSync(fd, 0);
   } finally { closeSync(fd); }

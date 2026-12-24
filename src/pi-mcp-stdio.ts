@@ -22,6 +22,11 @@ export function createPiMcpStdioTransport(
   const maxBytes = 1024 * 1024;
   const maxPendingRequests = 256;
   const maxCanceledRequests = 256;
+  // No request stays pending without end (review 24). The bounds are the
+  // tool loop's (tool-loop/mcp-stdio.ts), written here as numbers because
+  // this function is serialized into the extension without imports.
+  const handshakeTimeoutMs = 60_000;
+  const callTimeoutMs = 10 * 60_000;
   const close = (): Promise<void> => closing ??= new Promise((resolve) => {
     if (processClosed) { resolve(); return; }
     closed = true;
@@ -44,6 +49,9 @@ export function createPiMcpStdioTransport(
   child.on("error", reject);
   input.on("error", reject);
   child.stdout.on("error", reject);
+  // A server that closes its output can answer nothing more, even while
+  // its process stays alive: every pending request is rejected.
+  child.stdout.on("end", () => { if (!closed) reject(new Error("pi MCP server closed its output")); });
   child.on("exit", () => {
     reject(new Error("pi MCP server exited"));
     // Once the server exits, inherited pipes held by helpers cannot carry
@@ -100,7 +108,16 @@ export function createPiMcpStdioTransport(
       if (pending.size >= maxPendingRequests) return Promise.reject(new Error("pi MCP too many pending requests"));
       const id = ++nextId;
       return new Promise((resolve, fail) => {
-        const cleanup = () => signal?.removeEventListener("abort", abort);
+        const limit = method === "tools/call" ? callTimeoutMs : handshakeTimeoutMs;
+        const timer = setTimeout(() => {
+          if (!pending.delete(id)) return;
+          cleanup();
+          canceled.add(id);
+          if (canceled.size > maxCanceledRequests) canceled.delete(canceled.values().next().value!);
+          fail(new Error(`pi MCP server did not answer ${method} within ${limit} ms`));
+          void write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } }).catch(reject); // allow-british: native MCP method
+        }, limit);
+        const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); };
         const abort = () => {
           if (!pending.delete(id)) return;
           cleanup();

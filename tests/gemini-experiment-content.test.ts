@@ -60,6 +60,30 @@ describe("Gemini native experiment evidence", () => {
       }
     }
   });
+  test("an API response logged outside its span joins the one unanswered request of its role and prompt", () => {
+    // Live on 2026-12-12, Gemini CLI 0.60.0 on Linux: api_request carried
+    // the generator span's context and api_response carried none, so two
+    // responses shared the key "undefined/undefined" and the run failed
+    // with "Gemini telemetry repeats an API response".
+    const spanless = (record: JsonObject) => { const { spanContext: _dropped, ...rest } = record; return rest; };
+    const source = geminiSource(), telemetry = geminiTelemetry();
+    telemetry[3] = spanless(telemetry[3]!);
+    telemetry.push({ ...telemetry[1], _spanContext: { traceId: "trace", spanId: "second" } },
+      { ...telemetry[2], spanContext: { traceId: "trace", spanId: "second" } }, spanless(telemetry[3]!));
+    verifyGeminiExperimentEvidence(source, telemetry, geminiStdout());
+    expect(source.records.filter((r) => r.kind === "tool_result_delivered")).toHaveLength(1);
+    expect(source.records.filter((r) => r.kind === "gemini_generator_request")).toHaveLength(2);
+  });
+  test("a span-less API response with no request, or with two unanswered requests, fails", () => {
+    const spanless = (record: JsonObject) => { const { spanContext: _dropped, ...rest } = record; return rest; };
+    const orphan = geminiTelemetry();
+    orphan.push(spanless(orphan[3]!));
+    expect(() => verifyGeminiExperimentEvidence(geminiSource(), orphan, geminiStdout())).toThrow("no unique unanswered request");
+    const base = geminiTelemetry();
+    const ambiguous = [base[0]!, base[1]!, { ...base[1], _spanContext: { traceId: "trace", spanId: "second" } }, base[2]!,
+      { ...base[2], spanContext: { traceId: "trace", spanId: "second" } }, spanless(base[3]!)];
+    expect(() => verifyGeminiExperimentEvidence(geminiSource(), ambiguous, geminiStdout())).toThrow("no unique unanswered request");
+  });
   test("pins native naming, schema insertion, collisions and unmodified server properties", () => {
     expect(geminiExperimentToolName("mcp_test", "a/b")).toBe("mcp_test_a_b");
     expect(geminiExperimentToolName("test", "x".repeat(100))).toHaveLength(63);

@@ -7,6 +7,7 @@ import {
   reportedTokenCount,
   safeTokenSum,
 } from "./common.js";
+import { costIsHarnessEstimate, markHarnessEstimate } from "../cost-source.js";
 import { answerBlockFields, withTruncationNotice, type AnswerTranscript } from "../answer-complete.js";
 import { parseGooseTranscript, type GooseTranscript } from "../goose-answer.js";
 
@@ -36,9 +37,14 @@ import { parseGooseTranscript, type GooseTranscript } from "../goose-answer.js";
  * The full MessageUsage struct carries ten fields (1.50.1 embedded
  * strings, read 2026-11-09): inputTokens, outputTokens, totalTokens,
  * cacheReadTokens, cacheWriteTokens, cost, costSource, elapsedMs,
- * timeToFirstTokenMs, isCompaction. The `cost` value rides the ledger's
+ * timeToFirstTokenMs, isCompaction. The `cost` value is the block's
  * cost_usd when the report carries one; `costSource` names its provenance
  * (the CostSource enum's two values, provider_reported and estimated).
+ * A cost whose `costSource` is anything but `provider_reported` is goose's
+ * own estimate: the block then carries `cost_source: "harness-estimate"`,
+ * and the ledger never counts the figure as billed (src/cost-source.ts).
+ * A cost without a `costSource` (a report older than the field) makes no
+ * statement and is classified by the ledger's rule for the agent.
  *
  * The served model rides the message's metadata: MessageMetadata carries
  * an `inference` object of the InferenceMetadata struct's four fields —
@@ -114,6 +120,12 @@ function normalizeGooseUsage(reported: Record<string, unknown>): ResultUsageBloc
   // MessageUsage's `cost` field (its costSource names the provenance:
   // provider_reported or estimated); absent stays null, never zero.
   usage.cost_usd = reportedCount(reported.cost) ?? reportedCount(reported.cost_usd);
+  const source = reported.costSource ?? reported.cost_source;
+  // Only `provider_reported` is a charge. Any other stated provenance,
+  // `estimated` or a value this parser does not know, is not billed.
+  if (usage.cost_usd !== null && source !== undefined && source !== null && source !== "provider_reported") {
+    markHarnessEstimate(usage);
+  }
   return usage;
 }
 
@@ -185,13 +197,17 @@ function transcriptInfo(read: GooseTranscript): GooseEnvelopeInfo {
 
 function sumGooseUsage(a: ResultUsageBlock, b: ResultUsageBlock): ResultUsageBlock {
   const add = (x: number | null, y: number | null): number | null => x === null || y === null ? null : safeTokenSum(x, y);
-  return {
+  const cost_usd = a.cost_usd === null || b.cost_usd === null ? null : reportedCount(a.cost_usd + b.cost_usd);
+  const sum: ResultUsageBlock = {
     input_tokens: add(a.input_tokens, b.input_tokens),
     output_tokens: add(a.output_tokens, b.output_tokens),
     cached_input_tokens: add(a.cached_input_tokens, b.cached_input_tokens),
     total_tokens: add(a.total_tokens, b.total_tokens),
-    cost_usd: a.cost_usd === null || b.cost_usd === null ? null : reportedCount(a.cost_usd + b.cost_usd),
+    cost_usd,
   };
+  // A sum with one estimated part is an estimate.
+  if (cost_usd !== null && (costIsHarnessEstimate(a) || costIsHarnessEstimate(b))) markHarnessEstimate(sum);
+  return sum;
 }
 
 export function parseGooseResultEnvelope(stdout: string): GooseEnvelopeInfo | null {

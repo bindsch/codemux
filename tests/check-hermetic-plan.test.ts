@@ -190,12 +190,12 @@ test.each([...pairedAgents])("%s rejects a clean control that proves no channel 
   });
 });
 
-test("Qwen refuses with exit 64 before version, availability, planting, or launch", async () => {
+test("Qwen with --session refuses with exit 64 before version, availability, planting, or launch", async () => {
   await synthetic(async (scope) => {
-    const result = await runCheck(scope, "qwen");
+    const result = await runCheck(scope, "qwen", false, ["--session"]);
     expect(result.code).toBe(64);
-    expect(result.errors).toContain("--safe-mode");
-    expect(result.errors).toContain("no control run exists");
+    expect(result.errors).toContain("check --hermetic --session cannot run for qwen");
+    expect(result.errors).toContain("QWEN_SYSTEM_MD");
     expect(result.version).not.toHaveBeenCalled();
     expect(result.launch).not.toHaveBeenCalled();
     expect(scope.availability).toHaveLength(0);

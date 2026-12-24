@@ -159,9 +159,10 @@ const COLUMNS: readonly Column[] = [
   { header: "DUR(MS)", align: "right", value: (r) => r.duration_ms.toLocaleString("en-US") },
 ];
 
-function printTable(records: readonly CallRecord[]): void {
+export function printTable(records: readonly CallRecord[]): void {
   const widths = COLUMNS.map((column) =>
-    Math.max(column.header.length, ...records.map((r) => column.value(r).length))
+    // A loop, not a spread: one argument per record passes the engine's argument limit on a long ledger (review 29).
+    records.reduce((width, r) => Math.max(width, column.value(r).length), column.header.length)
   );
   const renderRow = (cells: readonly string[]) =>
     COLUMNS.map((column, index) =>
@@ -388,9 +389,12 @@ export function registerCallsCommand(
       const cutoff = since;
       let malformed: number;
       try {
-        const passesFilters = (record: CallRecord): boolean => {
+        // The agent and label filters name the calls in scope. `--kind`
+        // is applied apart from them: under `--kind session` the turns
+        // are not listed, but they still decide which closings the
+        // window keeps.
+        const inScope = (record: CallRecord): boolean => {
           if (agent !== undefined && record.agent !== agent) return false;
-          if (kind !== undefined && record.kind !== kind) return false;
           if (labels !== null) {
             for (const [key, value] of Object.entries(labels)) {
               if (
@@ -403,6 +407,8 @@ export function registerCallsCommand(
           }
           return true;
         };
+        const passesFilters = (record: CallRecord): boolean =>
+          (kind === undefined || record.kind === kind) && inScope(record);
         const sessionsWithTurnsInside = new Set<string>();
         // The first pass pins the ledger's identity — device, inode, and
         // the byte its read stopped at — and the second carries the pin:
@@ -421,7 +427,7 @@ export function registerCallsCommand(
           // (round 23, edges 4).
           pinned = streamCallLog(path, (entry) => {
             const record = entry.record;
-            if (record === null || !passesFilters(record)) return;
+            if (record === null || !inScope(record)) return;
             collectSessionWithTurn(record, cutoff, sessionsWithTurnsInside);
           }).identity;
         }
@@ -430,11 +436,10 @@ export function registerCallsCommand(
         // closing comes after its turn in append order (round 26, edges 3).
         const stream = streamCallLog(path, (entry) => {
           const record = entry.record;
-          if (record === null || !passesFilters(record)) return;
-          if (cutoff !== null) {
-            collectSessionWithTurn(record, cutoff, sessionsWithTurnsInside);
-            if (!windowKeeps(record, cutoff, sessionsWithTurnsInside)) return;
-          }
+          if (record === null || !inScope(record)) return;
+          if (cutoff !== null) collectSessionWithTurn(record, cutoff, sessionsWithTurnsInside);
+          if (!passesFilters(record)) return;
+          if (cutoff !== null && !windowKeeps(record, cutoff, sessionsWithTurnsInside)) return;
           listing.push({ record, line: keepLine ? entry.line : null });
           totals?.add(record);
         }, pinned === undefined ? {} : { endAt: pinned.size, identity: pinned });

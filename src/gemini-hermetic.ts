@@ -28,6 +28,8 @@
  * an API-key provider override the home carries no login at all.
  */
 
+import { writeGeminiAccessOnlyLogin } from "./gemini-access-login.js";
+import { geminiUsesOAuthLogin } from "./gemini-settings.js";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
 import { runDirectoryPrefix } from "./run-directory-owner.js";
 import { prepareRunDirParent } from "./hermetic-home.js";
@@ -35,7 +37,7 @@ import { recordTrustedParent, removeUnderTrustedParentOrThrow, reportingHook } f
 import { trackPrivateDir, untrackPrivateDir } from "./private-dir-signals.js";
 import { writeOwnedSync } from "./fs-durable.js";
 import { join } from "node:path";
-import { geminiSettingsWithOutputLimit, inheritGeminiSettings } from "./gemini-settings.js";
+import { geminiSettingsWithEffort, geminiSettingsWithOutputLimit, inheritGeminiSettings, geminiSettingsWithApiKeyAuth, type GeminiEffort } from "./gemini-settings.js";
 import type { GeminiMcpServer } from "./gemini-mcp.js";
 
 export interface GeminiHermeticHome {
@@ -72,7 +74,22 @@ export function createGeminiHermeticHome(
     printOnly?: boolean;
     loginLinks?: GeminiLoginLinks;
     preserveCustomization?: boolean;
+    /** False under a strict sandbox: inherit the settings file only. */
+    operatorLinks?: boolean;
     outputLimit?: { model: string; tokens: number };
+    /** `--effort`: thinking overrides in the settings (gemini-settings.ts). */
+    effort?: { level: GeminiEffort; model?: string };
+    /** A provider override is active: the settings select API-key
+     * authentication. Gemini 0.60.0 derives the type `gateway` from
+     * GOOGLE_GEMINI_BASE_URL when no type is selected, and its headless
+     * validation (packages/cli/src/config/auth.ts, validateAuthMethod)
+     * rejects that type with "Invalid auth method selected."; an inherited
+     * OAuth selection would send the run to the account, not the override.
+     * API-key authentication reads the same base URL variable. */
+    providerAuth?: boolean;
+    /** The environment the launch's authentication method is read from
+     * when the settings select none (geminiUsesOAuthLogin). */
+    environment?: NodeJS.ProcessEnv;
     mcpServers?: Record<string, GeminiMcpServer>;
   } = {}
 ): GeminiHermeticHome {
@@ -103,11 +120,12 @@ export function createGeminiHermeticHome(
     mkdirSync(geminiDir, { mode: 0o700 });
     chmodSync(geminiDir, 0o700);
     let settings: Record<string, unknown> = options.preserveCustomization
-      ? inheritGeminiSettings(sourceGeminiDir, geminiDir, false) : {};
+      ? inheritGeminiSettings(sourceGeminiDir, geminiDir, false, options.operatorLinks !== false) : {};
     if (options.toolsNone === true) settings.tools = { core: [], exclude: ["*"] };
     if (options.outputLimit !== undefined) {
       settings = geminiSettingsWithOutputLimit(settings, options.outputLimit.model, options.outputLimit.tokens);
     }
+    if (options.effort !== undefined) settings = geminiSettingsWithEffort(settings, options.effort.level, options.effort.model);
     if (options.mcpServers !== undefined && Object.keys(options.mcpServers).length > 0) {
       const original = settings.mcpServers;
       settings.mcpServers = {
@@ -115,10 +133,18 @@ export function createGeminiHermeticHome(
         ...options.mcpServers,
       };
     }
+    if (options.providerAuth === true) settings = geminiSettingsWithApiKeyAuth(settings);
     if (Object.keys(settings).length > 0 || options.preserveCustomization) {
       writeOwnedSync(join(geminiDir, "settings.json"), JSON.stringify(settings), 0o600);
     }
-    if (!options.preserveCustomization && !options.apiKeyAuth) {
+    // A strict launch's home is writable from inside the sandbox: it gets
+    // an access-token-only copy, never a link to the operator's login,
+    // and only when the launch authenticates with that login. An operator
+    // on API-key authentication may still hold an old, expired OAuth
+    // file, which must not refuse the launch.
+    if (options.operatorLinks === false && !options.apiKeyAuth) {
+      if (geminiUsesOAuthLogin(settings, options.environment ?? {})) writeGeminiAccessOnlyLogin(sourceGeminiDir, geminiDir);
+    } else if (!options.preserveCustomization && !options.apiKeyAuth) {
       for (const name of GEMINI_LOGIN_FILES) {
         const source = join(sourceGeminiDir, name);
         let stat;

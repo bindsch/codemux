@@ -59,8 +59,9 @@ export function prepareAgySessionRunHome(adapter: BaseAdapter, request: RunReque
       }
       applyAgyIsolationSandboxBlocks(sandboxOptions,
         { realStateRoot: join(operatorHome, ".gemini"), privateHome: home });
-      const shared = sharedStateGrants(operatorHome, request.autonomy === "medium",
-        sandboxOptions.callerBlockPaths ?? []);
+      const playwright = request.enablePlaywrightMcp === true;
+      const shared = sharedStateGrants(operatorHome, request.autonomy === "medium" || playwright,
+        sandboxOptions.callerBlockPaths ?? [], playwright);
       assertNoCallerBlockOverStateDirs(sandboxOptions.callerBlockPaths ?? [], shared);
       sandboxOptions.harnessStateDirs = [...(sandboxOptions.harnessStateDirs ?? []), ...shared];
     }
@@ -88,9 +89,9 @@ export function prepareAgySessionRunHome(adapter: BaseAdapter, request: RunReque
  * caller's block stays in force; a caller block inside a shared directory
  * cannot be honored beneath its allow and is refused by the caller. */
 function sharedStateGrants(operatorHome: string, privateSettings: boolean,
-  callerBlockPaths: readonly string[]): string[] {
+  callerBlockPaths: readonly string[], privateMcpConfig = false): string[] {
   const conversations = join(operatorHome, AGY_CONVERSATIONS);
-  const sources = agySharedStateEntries(operatorHome, privateSettings).map((entry) => entry.source);
+  const sources = agySharedStateEntries(operatorHome, privateSettings, privateMcpConfig).map((entry) => entry.source);
   if (!sources.includes(conversations)) sources.push(conversations);
   const blocks = callerBlockPaths.map(canonicalSandboxBlockPath);
   return sources.filter((source) => {

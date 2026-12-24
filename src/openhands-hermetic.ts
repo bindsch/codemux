@@ -6,7 +6,9 @@
  * `.openhands/` (setup.py's HookConfig.load reads
  * `{working_dir}/.openhands/hooks.json` at 1.16.0, read 2026-11-09).
  * A private HOME closes the home channel; the working-directory channel
- * is closed by the clean-working-directory rule (src/clean-cwd.ts).
+ * is closed by the clean-working-directory rule, and the public skill
+ * repository, which a fresh HOME would download, by a planted empty cache
+ * (both in src/openhands-skills.ts).
  *
  * The HOME assignment rides INSIDE the sandbox command
  * (`env HOME=<private> openhands ...`), never the run environment: scode
@@ -21,6 +23,7 @@
  */
 
 import { linkAccountKeychain } from "./darwin-keychain-home.js";
+import { plantOpenhandsNoPublicSkills } from "./openhands-skills.js";
 import { chmodSync, mkdtempSync } from "node:fs";
 import { runDirectoryPrefix } from "./run-directory-owner.js";
 import { prepareRunDirParent } from "./hermetic-home.js";
@@ -51,7 +54,8 @@ export function createOpenhandsHermeticHome(sourceOpenhandsDir: string, printOnl
   const hook = reportingHook(finalize);
   process.once("exit", hook);
   trackPrivateDir(hook);
-  // The child's HOME is this home (darwin-keychain-home.ts).
-  try { linkAccountKeychain(home); } catch (error) { finalize(); throw error; }
+  // The child's HOME is this home (darwin-keychain-home.ts). The planted
+  // cache keeps the public skill repository out (src/openhands-skills.ts).
+  try { linkAccountKeychain(home); plantOpenhandsNoPublicSkills(home); } catch (error) { finalize(); throw error; }
   return { home, finalize };
 }

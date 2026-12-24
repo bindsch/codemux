@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ResultUsageBlock } from "./types.js";
 import { emptyUsage, reportedCount } from "./result-envelope/common.js";
 import { readUtf8FileBounded } from "./file-io.js";
+import { isLengthStop } from "./answer-complete.js";
 
 export const MAX_KIMI_WIRE_BYTES = 16 * 1024 * 1024;
 const MAX_WORKSPACES = 10_000;
@@ -34,6 +35,26 @@ export function findKimiWireLog(brandHome: string, sessionId: string): string {
   });
   if (found.length !== 1) throw new Error(`kimi wire log ${found.length ? "is ambiguous" : "is missing"}: ${pattern}`);
   return found[0]!;
+}
+
+/** Whether the last model step of the main agent ended on the output
+ * limit. Kimi Code's stream-json names no stop reason; its wire log does:
+ * each `step.end` loop event carries `finishReason` (`max_tokens` for a
+ * provider `length` stop; read live on 2.10.0, 2026-12-23). A log that
+ * cannot be read as JSON lines reports false: the usage reader has already
+ * failed the run for that. */
+export function kimiWireLengthStop(path: string): boolean {
+  let last: unknown;
+  for (const line of readBoundedKimiFile(path, MAX_KIMI_WIRE_BYTES).split(/\r?\n/)) {
+    if (!line.includes('"step.end"')) continue;
+    let record: unknown;
+    try { record = JSON.parse(line); } catch { return false; }
+    const typed = record as { type?: unknown; agentId?: unknown; event?: { type?: unknown; finishReason?: unknown } } | null;
+    if (typed?.type !== "context.append_loop_event" || typed.event?.type !== "step.end") continue;
+    if (typed.agentId !== undefined && typed.agentId !== "main") continue;
+    last = typed.event.finishReason;
+  }
+  return isLengthStop(last);
 }
 
 export function kimiWireUsage(path: string): ResultUsageBlock {

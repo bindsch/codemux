@@ -8,6 +8,7 @@
 // scripts/ starts a process without these functions, unless the file is
 // in that test's list of fixed, non-harness system tools.
 import { guardChildKeychainHomes } from "./darwin-keychain-home.js";
+import { registerChildEnvironment } from "./run-secrets.js";
 
 type GuardedOptions = { env?: Record<string, string | undefined>; cwd?: string } | undefined;
 
@@ -16,6 +17,8 @@ function check(args: readonly unknown[]): void {
   const command = Array.isArray(first) ? first as readonly string[] : (first as { cmd: readonly string[] }).cmd;
   const options = (Array.isArray(first) ? args[1] : first) as GuardedOptions;
   guardChildKeychainHomes(command, options?.env, options?.cwd, {}, true);
+  // Every credential variable the child starts with is known to the launch's redactor (src/run-secrets.ts).
+  registerChildEnvironment(options?.env);
 }
 
 /** `Bun.spawn` after the keychain-home check. */

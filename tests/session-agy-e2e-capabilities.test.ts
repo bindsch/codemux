@@ -14,7 +14,8 @@ describe("agy session e2e - honest false capabilities", () => {
     const session = await startSession();
     send(session.driver, { type: "user", text: "scenario:basic one" });
     await waitFor(session.events, of("turn_completed"), "turn_completed");
-    // The honest matrix refuses each unsupported input type outright.
+    // The honest matrix refuses each unsupported input type outright. An
+    // interrupt with no open turn is accepted and does nothing.
     send(session.driver, { type: "steer", text: "go west" });
     send(session.driver, { type: "interrupt" });
     send(session.driver, {
@@ -25,14 +26,13 @@ describe("agy session e2e - honest false capabilities", () => {
     const rejections = await waitFor(
       session.events,
       (events) =>
-        events.filter((event) => event.type === "input_rejected").length >= 3
+        events.filter((event) => event.type === "input_rejected").length >= 2
           ? events.filter((event) => event.type === "input_rejected")
           : undefined,
-      "the three rejections"
+      "the two rejections"
     );
     expect(rejections.map((event) => [event.input_seq, event.reason])).toEqual([
       [2, "unsupported"],
-      [3, "unsupported"],
       [4, "unsupported"],
     ]);
     send(session.driver, { type: "shutdown" });

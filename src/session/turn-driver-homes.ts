@@ -4,12 +4,14 @@
  * home (src/session/private-home.ts) — the parent it lives under, the
  * initial content its run path's hermetic home carries, and the env(1)
  * assignments a hermetic turn's argv wraps in — plus the plain-session
- * state root the registry records. Each recipe mirrors the agent's run
+ * store the registry records. Each recipe mirrors the agent's run
  * path (src/droid-hermetic.ts, gemini-hermetic.ts, copilot-hermetic.ts,
  * goose-hermetic.ts, pi-provider.ts) so session turns and hermetic runs
  * cannot drift.
  */
 
+import { GOOSE_NO_CONTEXT_FILES } from "../goose-hermetic.js";
+import { gooseOwnConfigured } from "../own-route-goose.js";
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
 import { linkSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { chmodSync } from "node:fs";
@@ -18,6 +20,8 @@ import type { RunContext } from "../adapters/base.js";
 import { loginHome } from "../harness-health.js";
 import { openClineSessionHome } from "./cline-settings.js";
 import { PARENT_DIR_NAME } from "../hermetic-home.js";
+import { populateCursorPrivateHome } from "../cursor-hermetic.js";
+import { CURSOR_SESSION_ID_PATTERN } from "./cursor-session.js";
 import {
   readProviderOverride,
   requireProviderOverride,
@@ -27,6 +31,7 @@ import {
   DROID_HERMETIC_ENV_ASSIGNMENTS,
   DROID_HERMETIC_ENV_OMISSIONS,
 } from "../droid-hermetic.js";
+import { brandStateRoot, piAgentDir, sessionStoreRoot } from "../harness-state-roots.js";
 import {
   PI_AGENT_DIR_ENV,
   piProviderBareModel,
@@ -37,6 +42,7 @@ import { UsageRefusalError } from "../validation.js";
 import { COPILOT_SESSION_ID_PATTERN } from "./copilot-session.js";
 import { DROID_SESSION_ID_PATTERN } from "./droid-session.js";
 import { GEMINI_SESSION_ID_PATTERN } from "./gemini-session.js";
+import { populateGeminiStrictSessionHome } from "./gemini-strict-home.js";
 import { GOOSE_SESSION_ID_PATTERN } from "./goose-session.js";
 import { scopedResumePattern } from "./scoped-id.js";
 import { PI_SESSION_ID_PATTERN } from "./pi-session.js";
@@ -65,46 +71,41 @@ export function turnSessionProviderOverride(
 }
 
 /**
- * The real state root a session runs against when it is not hermetic
- * (§4.5): the directory the registry records as harness_home and every
- * resume guard compares. Each arm mirrors its adapter's own resolver —
- * droid's brand home `~/.factory`, pi's agent directory (a passed-through
- * PI_CODING_AGENT_DIR honored when absolute, the adapter's rule), qwen's
- * brand home (QWEN_HOME-aware), gemini's `~/.gemini`, copilot's
- * `~/.copilot`, goose's `~/.config/goose`, cursor's `~/.cursor`. GEMINI
- *_CLI_HOME and COPILOT_HOME never route a session: their adapters refuse
- * the pass-through outright (isolation owns the variable), so there is no
- * redirect to honor.
+ * The brand root codemux keeps a session's private homes and its own
+ * files under. Each arm is the adapter's own resolver
+ * (src/harness-state-roots.ts): pi's agent directory (a passed-through
+ * absolute PI_CODING_AGENT_DIR honored), qwen's brand home (QWEN_HOME
+ * aware), and the default brand directory of the others. Every path
+ * derived from it reaches the harness as an absolute path. It is NOT the
+ * directory a plain session's resume guard compares: that is the store
+ * the child itself resolves (turnAgentSessionStore).
  */
 export function turnAgentStateRoot(
   agent: TurnAgentId,
   passthroughEnv: readonly string[]
 ): string {
   const home = loginHome(process.env);
-  switch (agent) {
-    case "cline": return join(home, ".cline");
-    case "cursor":
-      return join(home, ".cursor");
-    case "droid":
-      return join(home, ".factory");
-    case "pi": {
-      const configured = process.env[PI_AGENT_DIR_ENV];
-      if (passthroughEnv.includes(PI_AGENT_DIR_ENV) && configured !== undefined) {
-        return configured;
-      }
-      return join(home, ".pi", "agent");
-    }
-    case "qwen":
-      return qwenBrandHome(process.env);
-    case "gemini":
-      return join(home, ".gemini");
-    case "copilot":
-      return join(home, ".copilot");
-    case "goose":
-      return join(home, ".config", "goose");
-    case "openhands":
-      return join(home, ".openhands");
-  }
+  if (agent === "pi") return piAgentDir(undefined, { ...process.env, HOME: home }, passthroughEnv);
+  if (agent === "qwen") return qwenBrandHome(process.env);
+  return brandStateRoot(agent, home);
+}
+
+/**
+ * The store a PLAIN session's harness process reads and writes its
+ * sessions in (§4.5): the directory the registry records as harness_home
+ * and every resume guard compares. It follows every redirect the child
+ * receives (FACTORY_HOME_OVERRIDE, GOOSE_PATH_ROOT, XDG_DATA_HOME, the
+ * OpenHands persistence variables, and the others of
+ * src/harness-state-roots.ts), so a redirect that changes between two
+ * invocations changes the value and the resume is refused instead of
+ * reading another store.
+ */
+export function turnAgentSessionStore(
+  agent: TurnAgentId,
+  passthroughEnv: readonly string[],
+  cwd?: string
+): string {
+  return sessionStoreRoot(agent, process.env, passthroughEnv, cwd);
 }
 
 /** The login-link fallback the run paths share (src/droid-hermetic.ts):
@@ -232,6 +233,9 @@ export interface TurnAgentPrivateHomeInput {
   override: (ProviderOverride & { baseUrl: string; apiKey: string }) | null;
   /** The session's resolved --model, when one applies. */
   model: string | undefined;
+  /** A strict Gemini session that is not hermetic: it takes a home with
+   * the run path's strict content (gemini-strict-home.ts). */
+  geminiStrict?: boolean;
   /** The command's --permission-policy (openhands plants its native
    * deny rule in the home); absent means default. */
   permissionPolicy?: "default" | "deny";
@@ -239,9 +243,7 @@ export interface TurnAgentPrivateHomeInput {
 
 /**
  * Opens the hermetic session's private home — or answers null where the
- * agent keeps none: cursor (not hermetic-capable; the CLI refuses
- * --hermetic before this runs, and the null keeps the contract honest)
- * and qwen (safe mode is the whole hermetic claim; there is no
+ * agent keeps none: qwen (safe mode is the whole hermetic claim; there is no
  * session-keyed state to relocate — the opencode rule). Every other
  * agent opens under its real state root's `.codemux-hermetic`, with the
  * run path's content and the resume pattern of its session module.
@@ -249,7 +251,8 @@ export interface TurnAgentPrivateHomeInput {
 export function openTurnAgentPrivateHome(
   input: TurnAgentPrivateHomeInput
 ): SessionPrivateHome | null {
-  if (!input.hermetic) return null;
+  const geminiStrict = input.agent === "gemini" && input.geminiStrict === true && !input.hermetic;
+  if (!input.hermetic && !geminiStrict) return null;
   const stateRoot = turnAgentStateRoot(input.agent, input.passthroughEnv);
   const resume = input.resumeSessionId !== null;
   // The deferred identities (droid, goose) name no id at spawn: the home
@@ -269,7 +272,16 @@ export function openTurnAgentPrivateHome(
         permissionPolicy: input.permissionPolicy ?? "default",
       });
     case "cursor":
-      return null;
+      // The run path's private HOME with its `.cursor` state root; the
+      // login rides each turn's environment (src/cursor-hermetic.ts).
+      return openSessionPrivateHome({
+        parent: join(stateRoot, PARENT_DIR_NAME),
+        sessionId: knownId ?? undefined,
+        resume,
+        idPattern: CURSOR_SESSION_ID_PATTERN,
+        blockedPaths: [],
+        populate: populateCursorPrivateHome,
+      });
     case "qwen":
       return null;
     case "droid":
@@ -303,8 +315,9 @@ export function openTurnAgentPrivateHome(
         resume,
         idPattern: GEMINI_SESSION_ID_PATTERN,
         blockedPaths: [],
-        populate: (dir) =>
-          populateGeminiSessionHome(dir, stateRoot, input.override !== null),
+        populate: (dir) => geminiStrict
+          ? populateGeminiStrictSessionHome(dir, stateRoot, input.override !== null)
+          : populateGeminiSessionHome(dir, stateRoot, input.override !== null),
       });
     case "copilot":
       return openSessionPrivateHome({
@@ -318,9 +331,10 @@ export function openTurnAgentPrivateHome(
     case "goose": {
       // The run path's refusal (adapters/goose.ts): nothing can ride
       // into an empty private home, so the override is the provider.
-      if (input.override === null) {
+      // Without one, every turn carries the provider Goose's own configuration selects (goose-session-own.ts).
+      if (input.override === null && !gooseOwnConfigured(process.env)) {
         throw new UsageRefusalError(
-          "goose --hermetic requires the provider override: its config file carries the operator's system prompt, so no configuration can ride into the private home (set CODEMUX_GOOSE_PROVIDER_BASE_URL and CODEMUX_GOOSE_PROVIDER_API_KEY)"
+          "goose --hermetic requires the provider override or stored settings: the private home carries the provider that Goose's config.yaml selects, and it selects none (set CODEMUX_GOOSE_PROVIDER_BASE_URL and CODEMUX_GOOSE_PROVIDER_API_KEY, or configure a provider in Goose)"
         );
       }
       return openSessionPrivateHome({
@@ -360,12 +374,16 @@ export function piSessionHermeticAssignments(home: string): string[] {
  * (src/goose-hermetic.ts): GOOSE_PATH_ROOT moves every goose directory
  * under the session home; the XDG trio stays for the libraries that
  * read it directly. */
-export function gooseSessionHermeticAssignments(home: string): string[] {
+export function gooseSessionHermeticAssignments(home: string, projectSettings = false): string[] {
   return [
     `GOOSE_PATH_ROOT=${home}`,
     `XDG_CONFIG_HOME=${join(home, "config")}`,
     `XDG_DATA_HOME=${join(home, "share")}`,
     `XDG_CACHE_HOME=${join(home, "cache")}`,
+    // No .goosehints or AGENTS.md of the working directory, as on the run
+    // path; --experiment-project-settings loads them, so it leaves the
+    // variable out, as the run path does.
+    ...(projectSettings ? [] : [GOOSE_NO_CONTEXT_FILES]),
   ];
 }
 
@@ -385,7 +403,9 @@ export function gooseSessionHermeticAssignments(home: string): string[] {
  */
 export function turnAgentHermeticTurnContext(
   agent: TurnAgentId,
-  home: Pick<SessionPrivateHome, "dir">
+  home: Pick<SessionPrivateHome, "dir">,
+  /** A print-only preview: no credential is read for it. */
+  preview = false
 ): RunContext {
   switch (agent) {
     case "droid":
@@ -442,11 +462,13 @@ export function turnAgentHermeticTurnContext(
           finalize: () => {},
         },
       };
-    case "cline": // Cline settings are rebuilt by its per-turn launch arm.
     case "cursor":
+      // A preview reads no login (src/cursor-hermetic.ts).
+      return { cursorHermeticHome: { get home(): string { return home.dir; }, ...(preview ? { preview: true } : {}), finalize: () => {} } };
+    case "cline": // Cline settings are rebuilt by its per-turn launch arm.
     case "qwen":
     case "openhands":
-      // cursor and qwen keep no session home; openhands carries its
+      // qwen keeps no session home; openhands carries its
       // redirect on the turn argv alone (openhandsSessionEnvPrefix), and
       // its getRunEnv reads no context field: nothing to synthesize.
       return {};

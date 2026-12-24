@@ -1,5 +1,6 @@
 /** The AST refusal scanner shared by the parity refusal tests: finds every
- * UsageRefusalError/usageError/refuse call site in a source file and extracts
+ * UsageRefusalError/usageError/refuse call site in a source file, every
+ * `throw new Error`, and every returned or collected issue string, and extracts
  * its message text, following identifiers, string concatenation, template
  * expressions, and same-repo imports, so comments, multiline concatenation,
  * and imported refusal constants cannot fool the scan. */
@@ -43,19 +44,58 @@ function messageText(node: ts.Node, file: string, seen = new Set<string>()): str
   return "*";
 }
 
-export interface RefusalSite { file: string; line: number; message: string; conditions: string; agentBound: boolean }
+export interface RefusalSite { file: string; line: number; message: string; conditions: string; agentBound: boolean; kind: "refusal" | "error" | "issue" }
+
+const REFUSAL_CALL = /^(UsageRefusalError|usageError|refuse)$/;
+/** A function whose returned string is a refusal the caller prints:
+ * `...Refusal`, `...Issue`, `...Problem` (also in the plural). */
+const ISSUE_FUNCTION = /(Refusal|Issue|Problem)s?$/;
+const ISSUE_LIST = /^(issues|problems|refusals)\.push$/;
+
+function enclosingFunctionName(node: ts.Node): string | null {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (ts.isFunctionDeclaration(parent) || ts.isMethodDeclaration(parent)) return parent.name?.getText() ?? null;
+    if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) {
+      return ts.isVariableDeclaration(parent.parent) ? parent.parent.name.getText() : null;
+    }
+  }
+  return null;
+}
+
+/** The message node and kind of a refusal at `node`, if it is one:
+ * a UsageRefusalError/usageError/refuse call, `throw new Error(...)`, a
+ * string pushed onto an issue list, or a string a `...Refusal`/`...Issue`/
+ * `...Problem` function returns. */
+function refusalAt(node: ts.Node, tree: ts.SourceFile): { argument: ts.Node; kind: RefusalSite["kind"] } | null {
+  if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
+    const callee = node.expression.getText(tree);
+    const argument = node.arguments?.[0];
+    if (!argument) return null;
+    if (REFUSAL_CALL.test(callee)) return { argument, kind: "refusal" };
+    if (callee === "Error" && ts.isNewExpression(node) && ts.isThrowStatement(node.parent)) return { argument, kind: "error" };
+    if (ISSUE_LIST.test(callee)) return { argument, kind: "issue" };
+    return null;
+  }
+  if (ts.isReturnStatement(node) && node.expression && (ts.isStringLiteralLike(node.expression) || ts.isTemplateExpression(node.expression) ||
+      (ts.isBinaryExpression(node.expression) && node.expression.operatorToken.kind === ts.SyntaxKind.PlusToken))) {
+    const name = enclosingFunctionName(node);
+    if (name !== null && ISSUE_FUNCTION.test(name)) return { argument: node.expression, kind: "issue" };
+  }
+  return null;
+}
 
 export function refusalSites(file: string, tree = syntax(file)): RefusalSite[] {
   const sites: RefusalSite[] = [];
   const visit = (node: ts.Node): void => {
-    if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && /^(UsageRefusalError|usageError|refuse)$/.test(node.expression.getText(tree))) {
-      const argument = node.arguments?.[0];
-      if (argument) {
+    const hit = refusalAt(node, tree);
+    if (hit !== null) {
+      const { argument, kind } = hit;
+      {
         const conditions: string[] = [];
         for (let parent = node.parent; parent; parent = parent.parent) {
           if (ts.isIfStatement(parent)) conditions.push(parent.expression.getText(tree));
         }
-        sites.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1,
+        sites.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1, kind,
           message: messageText(argument, file), conditions: conditions.join(" "),
           agentBound: /\$\{(?:adapter\.id|this\.id|agentId|agent|request\.agent|guards\.agent)(?:\}|\.)/.test(argument.getText(tree)) });
       }

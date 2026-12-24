@@ -11,7 +11,7 @@ import { readRegistry } from "../src/session/registry.js";
 import {
   cleanups,
   fakeRecord,
-  messageArg,
+  deliveredPrompt,
   of,
   send,
   startSession,
@@ -46,7 +46,7 @@ describe("aider session e2e - lifecycle", () => {
       user_during_turn: false,
       steer: false,
       interrupt: true,
-      permissions: false,
+      permissions: true,
       deltas: false,
       file_changes: false,
       usage_stream: false,
@@ -88,7 +88,7 @@ describe("aider session e2e - lifecycle", () => {
     // blocks, no EOF while the child lived (the repeating carrier,
     // review round 153).
     expect(readFileSync(session.historyPath, "utf8")).toContain("#### scenario:basic one");
-    expect(messageArg(session, 0)).toBe("--message=scenario:basic one");
+    expect(deliveredPrompt(session, 0)).toBe("scenario:basic one");
     const stdin = fakeRecord(session, "stdin.jsonl")[0];
     expect(stdin?.eof).toBe(false);
     expect(stdin?.bytes % 128).toBe(0);
@@ -235,11 +235,11 @@ describe("aider session e2e - lifecycle", () => {
     expect(ended.resumable).toBe(false);
   });
 
-  test("the author prefix rides the argv prompt", async () => {
+  test("the author prefix rides the prompt file", async () => {
     const session = await startSession();
     send(session.driver, { type: "user", text: "scenario:basic hi", author: "ana" });
     await waitFor(session.events, of("turn_completed"), "turn_completed");
-    expect(messageArg(session, 0)).toBe("--message=[ana] scenario:basic hi");
+    expect(deliveredPrompt(session, 0)).toBe("[ana] scenario:basic hi");
     send(session.driver, { type: "shutdown" });
     expect(await session.code).toBe(0);
   });

@@ -9,11 +9,15 @@ import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import type { AgentId, AutonomyLevel } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
-import { assertStrictExecutables, containsPath, needsWrappedExecutableGrant, strictCommandPaths, StrictSandboxRefusalError } from "./sandbox-command.js";
+import { isCredentialEnvName } from "./credential-env-names.js";
+import { assertStrictExecutables, containsPath, hiddenFromLinuxSandbox, needsWrappedExecutableGrant, strictCommandPaths, StrictSandboxRefusalError } from "./sandbox-command.js";
+import { installDirectories, namedResourceFiles } from "./sandbox-runtime-grants.js";
 import { strictRuntimeGrantArguments } from "./sandbox-runtime-arguments.js";
-import { assertNoCallerBlockOverStateDirs } from "./sandbox-block-conflicts.js";
+import { operatorReadOnlyArguments } from "./sandbox-operator-grants.js";
+import { assertInstructionBlocksHold, assertNoCallerBlockOverStateDirs } from "./sandbox-block-conflicts.js";
 export { assertNoCallerBlockOverStateDirs };
 import { playwrightSandboxGrants } from "./playwright-sandbox.js";
+import { toolFilterFiles } from "./playwright-code-filter.js";
 import { providerNetEnvironment } from "./provider-net-env.js";
 // From the format module, which owns the rule, rather than the registry
 // barrel: sandbox.ts sits below the session layer and imports only this
@@ -86,10 +90,31 @@ export interface SandboxOptions {
    * the Playwright MCP server (src/playwright-sandbox.ts). The scode argv
    * then allows it and the browser install directory. */
   playwrightSocketDir?: string;
+  /** The launch attaches the Playwright MCP server (`--enable-playwright-mcp`).
+   * Below `medium` the server starts behind codemux's tool filter, whose
+   * files the scode argv grants read-only where the sandbox hides them
+   * (src/playwright-code-filter.ts). */
+  playwrightMcp?: boolean;
+  /** The operator's configured read-only paths (`sandboxAllowRo`). */
+  allowReadOnlyPaths?: readonly string[];
+  /** The launch runs without the operator's customization (`--hermetic`,
+   * an experiment, a caller-owned harness home): it takes none of the
+   * operator's read-only paths, which could hold instruction files. */
+  noOperatorGrants?: boolean;
   /** Caller blocks captured before appending launcher isolation blocks. */
   callerBlockPaths?: readonly string[];
   /** Operator stores blocked by --harness-home, distinct from caller policy. */
   harnessHomeBlockedPaths?: readonly string[];
+  /** The project instruction files a hermetic launch hides, each also in
+   * `blockPaths` (src/hermetic-shadow.ts); checked against the writable grants. */
+  instructionBlockPaths?: readonly string[];
+}
+
+/** Whether the sandbox denies files by default: `--sandbox-strict`, or the
+ * `untrusted` trust preset, which implies it. A launch that needs a
+ * directory in such a sandbox must grant it by path. */
+export function sandboxIsStrict(options: Pick<SandboxOptions, "strict" | "trust"> | undefined, trust?: ScodeTrustLevel): boolean {
+  return options?.strict === true || options?.trust === "untrusted" || trust === "untrusted";
 }
 
 export function mapAutonomyToScodeFsMode(autonomy?: AutonomyLevel): ScodeFsMode {
@@ -246,9 +271,12 @@ export function buildScodeCommand(
     scodeCmd.push(grant.flag, grant.path);
   }
   // A harness can be installed inside its own operator store. Reopen only
-  // the resolved executable files, never their containing config directory.
-  // Older scode needs a writable exception, which strict mode refuses.
-  const strict = options?.strict || trust === "untrusted";
+  // the resolved executable files, never their containing config directory,
+  // and only read-only. A scode without read-only grants (before 0.6.7,
+  // possible on Linux, whose floor is lower) refuses the launch: a writable
+  // grant would let the run replace the harness binary the operator runs
+  // next outside the sandbox.
+  const strict = sandboxIsStrict({ strict: options?.strict, trust });
   if (options?.harnessHomeBlockedPaths?.length || allowReadOnlyExecutables) {
     const stores = [...(options?.harnessHomeBlockedPaths ?? []), ...scodeAccountHomeBlock(environment)].map(canonicalSandboxBlockPath);
     const blocks = blockedPaths.map(canonicalSandboxBlockPath);
@@ -262,7 +290,28 @@ export function buildScodeCommand(
       // uv prefix beside HOME) would not exist inside the sandbox.
       const wrapped = allowReadOnlyExecutables && (strict || platform === "linux") && index > 0 &&
         needsWrappedExecutableGrant(path, blocks);
-      if (!blockedStore && !wrapped) continue;
+      // The leading command gets no exemption on Linux outside strict: an
+      // install beside HOME (a bun or npm prefix on another volume) is
+      // absent from the sandbox, with the package directory it loads.
+      const hidden = allowReadOnlyExecutables && platform === "linux" && !strict && index === 0 &&
+        hiddenFromLinuxSandbox(path, [home, cwd]);
+      // The install a harness loads code from needs the same wherever the
+      // executable itself is: a Node harness's package directory, a Python
+      // harness's environment and base interpreter (a uv-managed Python
+      // beside HOME, seen live on 2026-12-09 with OpenHands).
+      if (allowReadOnlyExecutables && platform === "linux" && !strict) {
+        for (const directory of installDirectories(options?.agentId, path)) {
+          // Never HOME, a directory that holds it, or the root, as for the strict grants.
+          if (directory === "/" || containsPath(directory, canonicalSandboxBlockPath(home))) continue;
+          // Nor a directory inside a blocked operator store: only the executable file is reopened there.
+          if (stores.some((store) => containsPath(store, directory) || containsPath(directory, store))) continue;
+          if (!hiddenFromLinuxSandbox(directory, [home, cwd]) || readOnlyGrants.includes(directory) ||
+              blocks.some((block) => containsPath(block, directory) || containsPath(directory, block))) continue;
+          readOnlyGrants.push(directory);
+          scodeCmd.push("--allow-ro", directory);
+        }
+      }
+      if (!blockedStore && !wrapped && !hidden) continue;
       // Session turns map only StrictSandboxRefusalError to exit 64.
       try {
         assertNoCallerBlockOverStateDirs(options?.callerBlockPaths ?? blockedPaths, [path]);
@@ -273,17 +322,53 @@ export function buildScodeCommand(
         if (error instanceof UsageRefusalError) throw new StrictSandboxRefusalError(error.message);
         throw error;
       }
-      const target = allowReadOnlyExecutables ? readOnlyGrants : grants;
-      if (target.includes(path)) continue;
-      target.push(path);
-      scodeCmd.push(allowReadOnlyExecutables ? "--allow-ro" : "--allow", path);
+      if (!allowReadOnlyExecutables) {
+        throw new StrictSandboxRefusalError(`the harness executable ${path} is inside a blocked harness home; ` +
+          "the sandbox needs scode 0.6.7 or newer to grant it read-only, and codemux never grants it writable");
+      }
+      if (readOnlyGrants.includes(path)) continue;
+      readOnlyGrants.push(path);
+      scodeCmd.push("--allow-ro", path);
     }
+  }
+  // A codemux install beside HOME is as hidden on Linux as a harness
+  // install: the resource files a launch names get the same grant (seen
+  // live on 2026-12-09: "aider: error: Unable to open config file").
+  if (allowReadOnlyExecutables && platform === "linux" && !strict) {
+    for (const file of namedResourceFiles(command)) {
+      if (!hiddenFromLinuxSandbox(file, [home, cwd]) || readOnlyGrants.includes(file) ||
+          blockedPaths.map(canonicalSandboxBlockPath).some((block) => containsPath(block, file))) continue;
+      readOnlyGrants.push(file);
+      scodeCmd.push("--allow-ro", file);
+    }
+  }
+  // The Playwright tool filter's own files, where the sandbox hides them:
+  // under strict, and on Linux for a codemux or runtime install outside
+  // HOME, the project and the system roots (src/playwright-code-filter.ts).
+  // Without them the filter cannot start and the launch has no browser.
+  for (const file of options?.playwrightMcp && allowReadOnlyExecutables && trust !== "untrusted" ? toolFilterFiles() : []) {
+    if (readOnlyGrants.includes(file) || !(strict || (platform === "linux" && hiddenFromLinuxSandbox(file, [home, cwd])))) continue;
+    readOnlyGrants.push(file);
+    scodeCmd.push("--allow-ro", file);
+  }
+  // The operator's read-only paths. An untrusted launch takes none: its
+  // profile denies the operator's own programs on purpose. A launch
+  // without the operator's customization never has the list set
+  // (noOperatorGrants); under a private HOME the account home also counts
+  // as blocked.
+  if (trust !== "untrusted") {
+    scodeCmd.push(...operatorReadOnlyArguments(options?.allowReadOnlyPaths ?? [],
+      [...blockedPaths, ...(options?.harnessHomeBlockedPaths ?? []), ...scodeAccountHomeBlock(environment)],
+      environment, allowReadOnlyExecutables, grants, readOnlyGrants));
   }
   if (options?.strict && trust !== "untrusted") {
     const added = strictRuntimeGrantArguments(options, command, environment, cwd, blockedPaths, allowReadOnlyExecutables, grants, readOnlyGrants);
     scodeCmd.push(...added);
   }
   if (strict) assertStrictExecutables(command, blockedPaths, grants, readOnlyGrants);
+  // After every writable grant is known: the Playwright socket directory
+  // and the strict runtime grants are added above.
+  assertInstructionBlocksHold(options?.instructionBlockPaths ?? [], grants);
 
   scodeCmd.push("--", ...command);
 
@@ -293,8 +378,9 @@ export function buildScodeCommand(
 /** Whether an environment name is a credential codemux itself injected:
  * the claude family's gateway token (`ANTHROPIC_AUTH_TOKEN`, zai's fixed
  * gateway above all — injected with no provider override to name it — and
- * claude's override) or any provider key (`*_API_KEY`, the codex, kimi,
- * and other override spellings). Under a scrub (--sandbox-scrub-env, or
+ * claude's override), any provider key (`*_API_KEY`, the codex, kimi,
+ * and other override spellings), or a name in the per-harness table of
+ * src/credential-env-names.ts, where the rule lives. Under a scrub (--sandbox-scrub-env, or
  * scode's untrusted trust preset implying it) such a name cannot ride
  * the ambient environment (the scrub strips that too), so the
  * exemption is the only way the child keeps its credential — the
@@ -302,9 +388,7 @@ export function buildScodeCommand(
  * `CLAUDE_SECURESTORAGE_CONFIG_DIR` is not one: it selects which Keychain
  * item Claude reads and carries no secret, so it never makes the
  * exemption required (review round 5). */
-export function isCredentialEnvName(name: string): boolean {
-  return name === "ANTHROPIC_AUTH_TOKEN" || name.endsWith("_API_KEY");
-}
+export { isCredentialEnvName };
 
 /** Claude's login selector on macOS. Under untrusted trust the login store
  * is never granted, so the selector has nothing to select: it is neither

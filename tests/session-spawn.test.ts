@@ -78,7 +78,7 @@ describe("spawnSessionChild scode parity", () => {
         childEnv,
         {
           cwd: workDir,
-          sandboxed: true,
+          agentId: "codex", sandboxed: true,
           autonomy: "medium",
           sandboxOptions,
           graceMs: 500,
@@ -197,7 +197,7 @@ describe("spawnSessionChild scode parity", () => {
         { PATH: `${binDir}:/usr/bin:/bin`, HOME: dir },
         {
           cwd: workDir,
-          sandboxed: true,
+          agentId: "codex", sandboxed: true,
           autonomy: "high",
           graceMs: 500,
         },

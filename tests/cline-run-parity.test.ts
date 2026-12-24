@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ClineAdapter } from "../src/adapters/cline.js";
 import { clineProvider, clineProviderFile, createClineConfig, populateClineConfig } from "../src/cline-config.js";
 import { validateClineProjectSettings } from "../src/cline-project-settings.js";
 import { prepareClineTuiLaunch } from "../src/cline-tui.js";
+import { runCapturedCommand } from "../src/process-runner.js";
 import type { SandboxOptions } from "../src/sandbox.js";
 
 let root: string;
@@ -67,7 +69,8 @@ describe("Cline provider and hermetic configuration", () => {
     try {
       const settings = JSON.parse(readFileSync(adapter.getRunEnv(request, context).CLINE_MCP_SETTINGS_PATH!, "utf8"));
       expect(settings.mcpServers.existing.command).toBe("fixture");
-      expect(settings.mcpServers.playwright.command).toBe(binary);
+      // The request states no level: codemux's tool filter is in front of the pinned binary.
+      expect(ownServerEntry(settings.mcpServers.playwright)).toMatchObject({ command: binary, args: [], filtered: true });
       expect(context.playwrightMcpCheck).not.toBeNull();
     } finally { adapter.cleanupRunSync(context); }
   });
@@ -258,17 +261,22 @@ describe("Cline provider and hermetic configuration", () => {
       const command = adapter.resolveExecutionCommand(adapter.buildRunCommand(request, context), request.cwd);
       expect(adapter.promptInArgv(request)).toBe(false);
       expect(command).not.toContain(request.prompt);
-      const child = Bun.spawn(command, { cwd: request.cwd, env: adapter.buildExecutionEnv(adapter.getRunEnv(request, context)),
-        stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-      child.stdin.write(adapter.getStdinInput(request));
-      child.stdin.end();
-      const stdout = await new Response(child.stdout).text();
-      const stderr = await new Response(child.stderr).text();
-      const exitCode = await child.exited;
-      expect(exitCode).toBe(0);
-      const result = adapter.processRunResult({ stdout, stderr, exitCode, success: true }, request);
+      const launch = (stdinFifo: boolean) => runCapturedCommand(command, { cwd: request.cwd,
+        env: adapter.buildExecutionEnv(adapter.getRunEnv(request, context)) as Record<string, string>,
+        stdinInput: adapter.getStdinInput(request), stdinFifo, timeoutMs: 30_000 });
+      // The runner's carrier, as the adapter asks for it: a real pipe.
+      expect(adapter.stdinNeedsPipe(request)).toBe(true);
+      const raw = await launch(adapter.stdinNeedsPipe(request));
+      expect(raw.exitCode).toBe(0);
+      const result = adapter.processRunResult(raw, request);
       expect(JSON.parse(result.stdout).text).toBe(request.prompt);
       expect(result.usage?.cost_usd).toBe(0.25);
+      // Bun's default socket stdin is what Cline 3.0.74 ignores: the run
+      // then has only the blank argv prompt (the failure seen live).
+      const ignored = await launch(false);
+      expect(ignored.exitCode).toBe(1);
+      expect(ignored.stdout).toContain('"message":"prompt cannot be empty"');
+      expect(adapter.processRunResult(ignored, request).success).toBe(false);
     } finally { adapter.cleanupRunSync(context); }
   });
 });

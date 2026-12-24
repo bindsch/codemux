@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ownServerEntry } from "./helpers/playwright-entry.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -58,6 +59,10 @@ describe("Gemini session settings integration seam", () => {
       const input = { request: { ...REQUEST, enablePlaywrightMcp: true }, prepared: {}, privateHome: home, override: null };
       expect(() => prepareGeminiSessionSettings(input)).toThrow(/require an executable check/);
       prepareGeminiSessionSettings({ ...input, prepared: { playwrightMcpCheck: { path: "/trusted/playwright" } as ExecutableCheck } });
+      // The request states no level: codemux's tool filter is in front of the server, and the entry excludes the code tools.
+      expect(ownServerEntry(JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf8")).mcpServers.playwright)).toEqual(
+        { command: "/trusted/playwright", args: [], excludeTools: ["browser_run_code_unsafe", "browser_run_code"], filtered: true });
+      prepareGeminiSessionSettings({ ...input, request: { ...input.request, autonomy: "high" }, prepared: { playwrightMcpCheck: { path: "/trusted/playwright" } as ExecutableCheck } });
       expect(JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf8")).mcpServers).toEqual({
         playwright: { command: "/trusted/playwright", args: [] },
       });

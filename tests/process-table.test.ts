@@ -168,3 +168,20 @@ describe("the shared pid liveness probe", () => {
     }
   });
 });
+
+// 2026-12-11: at load 300 on macOS ps missed the one-second bound on every run,
+// so no run could walk its process tree and interrupted descendants survived.
+test("a ps read killed by its timeout is tried once more with the longer bound", async () => {
+  const { readPsTable } = await import("../src/process-table.js");
+  const bounds: number[] = [];
+  const listing = "  501     1   501 S    Fri Dec 11 10:00:00 2026\n";
+  const table = readPsTable(new Map(), (timeout) => {
+    bounds.push(timeout);
+    return bounds.length === 1 ? { exitCode: null } : { exitCode: 0, stdout: listing };
+  });
+  expect(bounds).toEqual([1_000, 5_000]);
+  expect(table.get(501)?.ppid).toBe(1);
+  const once: number[] = [];
+  readPsTable(new Map(), (timeout) => { once.push(timeout); return { exitCode: 0, stdout: listing }; });
+  expect(once).toEqual([1_000]);
+});

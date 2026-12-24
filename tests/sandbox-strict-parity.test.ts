@@ -29,7 +29,7 @@ const fixtureBinary = (version: string) =>
 // 0.6.7. A macOS launch requires 0.6.11, so that refusal is reachable only
 // off macOS; on macOS the same previews print with exact-file grants.
 const OLD_SCODE = process.platform !== "darwin";
-const SCODE_VERSION = OLD_SCODE ? "0.6.0" : "0.6.11";
+const SCODE_VERSION = OLD_SCODE ? "0.6.0" : "0.7.1"; // a strict TUI on macOS needs 0.7.1
 
 describe.each([...AGENT_IDS])("%s strict sandbox parity", (agent) => {
   test.each(["run", "session", "tui", "check"] as const)("%s prints --strict with existing policy intact", async (mode) => {
@@ -47,7 +47,10 @@ describe.each([...AGENT_IDS])("%s strict sandbox parity", (agent) => {
       const result = mode === "session"
         ? await runSessionCommand(flags, binaries, { env, scodeVersion: SCODE_VERSION })
         : await runCli([mode, ...flags, ...(mode === "run" ? ["-p", "unused preview"] : [])], { ...fake.env, ...env });
-      if (OLD_SCODE && ((agent === "agy" && mode !== "tui") || (agent === "cline" && mode === "session"))) {
+      // Gemini runs and checks, and every Kimi mode, start from a private home under strict, through env.
+      // A strict OpenCode launch names its own cache and state through env (review 20).
+      if (OLD_SCODE && (agent === "opencode" || (agent === "agy" && mode !== "tui") || (agent === "cline" && mode === "session") || agent === "kimi" ||
+          (agent === "gemini" && (mode === "run" || mode === "check")))) {
         expect(result.exitCode, result.stderr).toBe(64);
         expect(result.stderr).toContain("strict sandbox cannot read env-wrapped executable");
         expect(result.stderr).not.toContain("harness state directory");

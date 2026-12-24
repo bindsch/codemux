@@ -8,8 +8,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AiderAdapter } from "../src/adapters/aider.js";
+import { CursorAdapter } from "../src/adapters/cursor.js";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
-import { PLAYWRIGHT_MCP_AGENT_LIST } from "../src/mcp.js";
 import { PiAdapter } from "../src/adapters/pi.js";
 import { QwenAdapter } from "../src/adapters/qwen.js";
 import type { RunRequest } from "../src/types.js";
@@ -22,21 +22,22 @@ describe("OpencodeAdapter", () => {
     expect(adapter.binaryName).toBe("opencode");
   });
 
-  test("the shared validators refuse the Playwright option for an agent with no carrier", () => {
-    // Review round 147: only claude and zai have a command builder that can
-    // attach the Playwright MCP server. An adapter outside that list refuses
-    // the option instead of accepting a launch the server never rides; the
-    // sandbox refusal fires first, exactly as for a supporting agent.
-    // OpenCode joined the list; aider has no MCP client, so it stands in.
-    const aider = new AiderAdapter();
-    expect(() => aider.validateRunRequest({
-      agent: "aider", prompt: "t", enablePlaywrightMcp: true,
+  test("the shared validators apply the sandbox rule, and the adapters their own Playwright rules", () => {
+    // Every agent has a carrier for the server, so no agent is refused by
+    // name. The sandbox refusal fires first; then Cursor requires --auto
+    // high on run and refuses the TUI.
+    const cursor = new CursorAdapter();
+    expect(() => cursor.validateRunRequest({
+      agent: "cursor", prompt: "t", enablePlaywrightMcp: true,
     })).toThrow("--enable-playwright-mcp requires --sandbox");
-    expect(() => aider.validateRunRequest({
-      agent: "aider", prompt: "t", sandboxed: true, enablePlaywrightMcp: true,
-    })).toThrow(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
-    expect(() => aider.validateTuiRequest(undefined, undefined, undefined, undefined, [], true))
-      .toThrow(`--enable-playwright-mcp is supported only by ${PLAYWRIGHT_MCP_AGENT_LIST}`);
+    expect(() => cursor.validateRunRequest({
+      agent: "cursor", prompt: "t", sandboxed: true, enablePlaywrightMcp: true,
+    })).toThrow("cursor --enable-playwright-mcp requires --auto high");
+    expect(() => cursor.validateTuiRequest(undefined, undefined, undefined, undefined, [], true))
+      .toThrow("cursor --enable-playwright-mcp is available on run and session only");
+    // Aider's carrier is codemux's tool loop, which the TUI does not start.
+    expect(() => new AiderAdapter().validateTuiRequest(undefined, undefined, undefined, undefined, [], true))
+      .toThrow("aider --enable-playwright-mcp is available on run and session only");
   });
 
   test("capabilities are correct", () => {
@@ -289,6 +290,9 @@ describe("QwenAdapter", () => {
       "--safe-mode",
       "--model",
       "qwen3-coder-plus",
+      // Web fetch and search below high (tests/qwen-web-access.test.ts).
+      "--allowed-tools",
+      "web_search,web_fetch",
       "--output-format",
       "stream-json",
       "--approval-mode",

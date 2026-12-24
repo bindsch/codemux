@@ -76,9 +76,11 @@
  *   it below so session turns and runs cannot drift.
  */
 
+import { piCommandAsks } from "./pi-ask.js";
 import { sessionIdPattern } from "./id-pattern.js";
 import { featureFloor } from "../harness-contracts.js";
 import { parsePiResultEnvelope } from "../result-envelope/pi.js";
+import { malformedFrameText } from "../stream-frame-lines.js";
 import { emptyUsage } from "../result-envelope.js";
 import type { AutonomyLevel, ReasoningEffort, ResultUsageBlock, ToolSelection } from "../types.js";
 import type { SessionCapabilities } from "./protocol.js";
@@ -104,13 +106,11 @@ export const PI_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-
  * permission round-trip (--no-approve leaves the project untrusted and
  * the json wire's event vocabulary — message_start, message_update,
  * message_end, agent_start, agent_end, agent_settled, custom_message —
- * has no permission request frame), no file-change frames, and usage
- * arrives on assistant message_end events only, so it rides the per-turn
- * completion (the agy/claude contract), not a stream. The wire does
- * carry message_update frames (toJsonEvent keeps their usage and delta
- * events), but the turn-per-process contract delivers one folded
- * completion per input; a later driver that surfaces those frames flips
- * deltas, and this module does not promise it.
+ * has no permission request frame), no file-change frames. Deltas and
+ * the usage stream are true: the driver emits each `message_update`
+ * text delta as `assistant_delta` and each assistant `message_end`
+ * usage as one `usage` event (pi-driver.ts `peekLine`), while the turn's
+ * completion still carries the folded answer and usage.
  */
 export function piSessionCapabilities(): SessionCapabilities {
   return {
@@ -118,10 +118,10 @@ export function piSessionCapabilities(): SessionCapabilities {
     user_during_turn: false,
     steer: false,
     interrupt: true,
-    permissions: false,
-    deltas: false,
+    permissions: true,
+    deltas: true,
     file_changes: false,
-    usage_stream: false,
+    usage_stream: true,
     resume: true,
   };
 }
@@ -153,12 +153,17 @@ export function piSessionEffortFlags(level: ReasoningEffort): string[] {
 }
 
 export interface PiSessionCommand {
+  /** `--experiment-project-settings`: trust the project and keep its context files. */
+  projectSettings?: boolean;
   /** The codemux-minted session id. Every turn carries it: pi opens the
    * existing project session with that exact id or creates it, so the
    * fresh turn and the resumed turn are the same command. A malformed id
    * makes pi itself exit 1 at flag validation (assertValidSessionId),
    * which fails the turn loudly. */
   sessionId: string;
+  /** A session file to copy into this directory under `sessionId` first
+   * (src/session/pi-rebind.ts): the one turn that moves a session. */
+  forkFrom?: string;
   /** The session's autonomy level; every turn's process carries its
    * flags, exactly as a run's do. */
   autonomy: AutonomyLevel;
@@ -171,6 +176,10 @@ export interface PiSessionCommand {
   /** Reapplied on every launch, including a resumed native session. */
   tools?: ToolSelection;
   mcpExtensionPath?: string;
+  /** The extension that blocks every tool call (--permission-policy deny). */
+  denyExtensionPath?: string;
+  /** The extension that keeps the session's spend limit (src/pi-launch-budget.ts). */
+  budgetExtensionPath?: string;
   /** The --thinking level, when one applies. */
   effort?: ReasoningEffort;
   /** True for a HERMETIC session turn: adds --no-context-files, the run
@@ -199,10 +208,15 @@ export function buildPiSessionCommand(command: PiSessionCommand): string[] {
     command.hermeticEnvAssignments === undefined
       ? ["pi"]
       : ["env", ...command.hermeticEnvAssignments, "pi"];
-  argv.push("--print", "--no-approve");
+  argv.push("--print", command.projectSettings === true ? "--approve" : "--no-approve");
   argv.push("--mode", "json");
+  if (command.forkFrom !== undefined) argv.push("--fork", command.forkFrom);
   argv.push("--session-id", command.sessionId);
   if (command.mcpExtensionPath !== undefined) argv.push("--extension", command.mcpExtensionPath);
+  // --permission-policy deny: the extension blocks every tool call (pi-deny.ts).
+  // --auto low without it: the extension asks the caller (pi-ask.ts).
+  if (command.denyExtensionPath !== undefined) argv.push("--extension", command.denyExtensionPath);
+  if (command.budgetExtensionPath !== undefined) argv.push("--extension", command.budgetExtensionPath);
   if (command.sessionDir !== undefined) {
     argv.push("--session-dir", command.sessionDir);
   }
@@ -210,13 +224,16 @@ export function buildPiSessionCommand(command: PiSessionCommand): string[] {
   if (model !== undefined) {
     argv.push("--model", model);
   }
-  if (command.hermetic) {
+  if (command.hermetic && command.projectSettings !== true) {
     argv.push("--no-context-files");
   }
   if (command.tools === "none") {
     // sdk.js prefers options.tools over noTools. Never pair an autonomy
     // allowlist with --no-tools: that would silently restore the tools.
     argv.push("--no-extensions", "--no-tools");
+  } else if (command.autonomy === "low" && piCommandAsks(argv)) {
+    // The whole tool set is offered; the extension asks for what the level does not allow by itself.
+    argv.push("--no-extensions");
   } else if (command.mcpExtensionPath !== undefined) {
     const excluded = command.autonomy === "read-only" ? "bash,powershell,edit,write"
       : command.autonomy === "low" ? "bash,powershell" : null;
@@ -291,7 +308,13 @@ export function parsePiSessionTurn(
     usage: parsed.usage,
     servedModel: parsed.servedModel,
     stopReason: parsed.stopReason,
-    errorText: parsed.errorText,
+    // A line that is not a frame fails the turn: the driver reads errorText.
+    // So does a final message that did not end an answer (no stopReason,
+    // or one such as "toolUse"), the rule the run parser applies (review
+    // 25); "error" and "aborted" keep their own verdict in the driver.
+    errorText: parsed.errorText ?? (parsed.malformedLine !== null ? malformedFrameText(parsed.malformedLine)
+      : parsed.stopReason === "error" || parsed.stopReason === "aborted" ? null
+      : parsed.stopDefect === null ? null : `Pi printed ${parsed.stopDefect}`),
     sessionId,
     noSessionId: sessionId === null,
     wrongSession:

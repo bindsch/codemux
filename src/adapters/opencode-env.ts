@@ -95,8 +95,10 @@ export const OPENCODE_HERMETIC_ENV = (
 // review): with `"agent": {"build": {"permission": {"bash": "allow"}}}`,
 // a `--tools none` run's request carried the bash tool. No environment
 // variable spells per-agent or mode permissions and a codemux-written
-// config layer still merges before the mode fold, so plain runs refuse the
-// capability; the login's remote configuration is refused the same way
+// config layer still merges before the mode fold, so a plain run adds a
+// fresh agent of its own whose rule denies every tool (no other layer can
+// name it; opencode-launch-config.ts); the login's remote configuration,
+// which could set rules for every agent, is refused
 // (opencode-remote-config.ts, h3 review). Admin-managed settings — the
 // machine administrator's layer, `/Library/Application Support/opencode`,
 // `/etc/opencode`, MDM plists — can also append and cannot be refused;
@@ -109,6 +111,7 @@ export const hermeticRemoteConfigRefusal = (carrier: string): string =>
   `opencode --hermetic is refused while the login carries remote configuration: ${carrier}; ` +
   "agent permissions from it would override the --tools none deny (docs/isolation.md)";
 
-/** Why a plain (non-hermetic) run refuses `--tools none`. */
-export const PLAIN_NO_TOOLS_REFUSAL =
-  "opencode --tools none requires --hermetic: the operator's opencode config can override the permission deny per agent";
+/** A plain (non-hermetic) `--tools none` run, which adds its own agent to
+ * the global deny (src/opencode-launch-config.ts). */
+export const plainNoTools = (request: { tools?: string; hermetic?: boolean; experimentMcp?: unknown }): boolean =>
+  request.tools === "none" && !request.hermetic && request.experimentMcp === undefined;

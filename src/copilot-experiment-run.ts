@@ -8,6 +8,7 @@ import type { ResultUsageBlock } from "./types.js";
 import { CopilotRpcControl, type CopilotRpcSessionConfig } from "./session/copilot-rpc-control.js";
 import { CopilotExperimentEvidence, assertCopilotExperimentResult, copilotExperimentObject } from "./copilot-experiment-evidence.js";
 import { CopilotExperimentHttp } from "./copilot-experiment-http.js";
+import { finalizeAll } from "./run-finalizers.js";
 
 export type CopilotExperimentRelay = Pick<ExperimentHttpRelay, "token" | "url" | "spec" | "recordingPath" | "calls" | "toolDefinitions" |
   "record" | "failureError" | "resolveCallId" | "validateResult" | "onFailure" | "start" | "finish" | "fail" | "terminateProtocol" | "close" | "closeSync">;
@@ -74,6 +75,11 @@ export class CopilotExperimentRun implements StdoutSink {
 
   private async begin(rpc: CopilotRpcControl): Promise<void> {
     const control = this.relay.spec.control === true;
+    // Copilot 1.0.85 refuses llmInference.setProvider once a session exists
+    // ("Cannot set LLM inference provider while sessions are active"), so
+    // the interception is registered before session.create.
+    const registered = copilotExperimentObject(await rpc.request("llmInference.setProvider", {}));
+    if (registered.success !== true) throw new ExperimentFailure(Code.Protocol, "Copilot runtime did not register inference interception");
     await rpc.open(false, { ...this.config, hooks: true, availableTools: ["mcp:*"], excludedTools: [],
       toolFilterPrecedence: "available", enableConfigDiscovery: control, enableFileHooks: false, enableSkills: false,
       enableOnDemandInstructionDiscovery: control, pluginDirectories: [], skillDirectories: [], instructionDirectories: control ? [this.config.configDir] : [],
@@ -84,8 +90,6 @@ export class CopilotExperimentRun implements StdoutSink {
     await rpc.request("session.tools.initializeAndValidate", { sessionId: this.sessionId });
     const metadata = copilotExperimentObject(await rpc.request("session.tools.getCurrentMetadata", { sessionId: this.sessionId }));
     this.evidence.catalog(metadata.tools);
-    const registered = copilotExperimentObject(await rpc.request("llmInference.setProvider", {}));
-    if (registered.success !== true) throw new ExperimentFailure(Code.Protocol, "Copilot runtime did not register inference interception");
     await rpc.send(this.prompt);
   }
 
@@ -123,7 +127,7 @@ export class CopilotExperimentRun implements StdoutSink {
     return this.capture;
   }
   terminateProtocol(): void { this.interrupted = true; this.http?.close(); this.relay.terminateProtocol(); }
-  closeProtocol(): void { this.removeFailure?.(); this.removeFailure = undefined; this.rpc?.close(); this.http?.close(); }
+  closeProtocol(): void { this.removeFailure?.(); this.removeFailure = undefined; finalizeAll(null, [() => this.rpc?.close(), () => this.http?.close()]); }
 
   async complete(options?: { timedOut: boolean }): Promise<void> {
     await this.ending;

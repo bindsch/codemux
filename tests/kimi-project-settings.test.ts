@@ -83,7 +83,10 @@ describe("kimi --experiment-project-settings", () => {
       // The plain hermetic run refuses the repository's inputs; the
       // project-settings run loads them (the guard is the one refusal
       // the mode flips).
-      expect(() => adapter.validateRunRequest(plain)).toThrow("refuse project customization");
+      // Inside scode the inputs are hidden instead (src/hermetic-shadow.ts);
+      // without it the refusal stands.
+      expect(() => adapter.validateRunRequest(plain)).not.toThrow();
+      expect(() => adapter.validateRunRequest({ ...plain, sandboxed: false, autonomy: "high" })).toThrow("refuse project customization");
       const project = { ...plain, experimentProjectSettings: true };
       expect(() => adapter.validateRunRequest(project)).not.toThrow();
       // The launch-path gate: a programmatic caller cannot reach the

@@ -95,7 +95,7 @@ describe("kimi session e2e - hermetic", () => {
     expect(denied).toHaveLength(5);
     for (const result of denied) expect(result.output).toContain('was denied by permission rule.');
     expect(session.events.some((event) => event.type.startsWith("permission_"))).toBe(false);
-    expect((of("session_started")(session.events) as Event).capabilities.permissions).toBe(false);
+    expect((of("session_started")(session.events) as Event).capabilities.permissions).toBe(true); // the ask channel exists (ACP at --auto low); a deny session sends no request
 
     // Consumer edits between turns survive, but removing the deny cannot
     // weaken the requested policy on the next turn.

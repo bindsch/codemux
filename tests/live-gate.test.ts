@@ -105,21 +105,30 @@ test("the provider-override preflight refuses an opt-in with a missing override 
   expect(providerOverridePreflight([factsFor("claude")], { ...options, skip: new Set<AgentId>(["claude"]) }, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
   })).toBeUndefined();
-  // Gemini runs probe H since its served-model evidence landed; codex's
-  // served-model evidence is a declared harness limitation, so it is the
-  // harness H never applies to.
-  expect(PARITY.codex["check.provider-override.served-model"].state).toBe("harness-limitation");
+  // Gemini runs probe H on its own served-model evidence, and codex on
+  // the provider meter's reading. Cursor has no provider override, so it
+  // is the harness H never applies to. Antigravity gained one (its Gemini
+  // API route), so its variables are required like any other's.
+  expect(PARITY.cursor["check.provider-override.served-model"].state).toBe("harness-limitation");
+  expect(PARITY.agy["check.provider-override.served-model"].state).toBe("supported");
+  expect(PARITY.codex["check.provider-override.served-model"].state).toBe("supported");
   expect(providerOverridePreflight(
-    [factsFor("claude"), factsFor("codex")],
-    { ...options, only: new Set<AgentId>(["codex"]) },
+    [factsFor("claude"), factsFor("cursor")],
+    { ...options, only: new Set<AgentId>(["cursor"]) },
     { LIVE_GATE_PROVIDER_OVERRIDE: "1" }
   )).toBeUndefined();
   expect(providerOverridePreflight([factsFor("claude")], { ...options, probes: ["A"] as ProbeLetter[] }, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
   })).toBeUndefined();
-  expect(providerOverridePreflight([factsFor("codex")], options, {
+  expect(providerOverridePreflight([factsFor("cursor")], options, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
   })).toBeUndefined();
+  expect(() => providerOverridePreflight([factsFor("agy")], options, {
+    LIVE_GATE_PROVIDER_OVERRIDE: "1",
+  })).toThrow("CODEMUX_AGY_PROVIDER_BASE_URL is missing or empty");
+  expect(() => providerOverridePreflight([factsFor("codex")], options, {
+    LIVE_GATE_PROVIDER_OVERRIDE: "1",
+  })).toThrow("CODEMUX_CODEX_PROVIDER_BASE_URL is missing or empty");
   expect(() => providerOverridePreflight([factsFor("gemini")], options, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
   })).toThrow("CODEMUX_GEMINI_PROVIDER_BASE_URL is missing or empty");

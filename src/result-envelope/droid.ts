@@ -3,9 +3,11 @@ import {
   appendDiagnostic,
   boundResultEnvelope,
   normalizeClaudeUsage,
+  verdictFieldsDefect,
 } from "./common.js";
 import { AnswerCollector, answerBlockFields, completeAnswer, withTruncationNotice, type AnswerTranscript } from "../answer-complete.js";
 import { AnswerStreamFold, opensWith } from "../answer-stream-fold.js";
+import { malformedFrameLine, malformedFrameText } from "../stream-frame-lines.js";
 
 /**
  * Parses droid's exec wire. Every run launches with `exec -o stream-json`
@@ -56,6 +58,7 @@ export function parseDroidResultEnvelope(stdout: string): DroidEnvelopeInfo | nu
   let last: Record<string, unknown> | null = null;
   let completion: Record<string, unknown> | null = null;
   let errorMessage: string | null = null;
+  let trailing: string | null = null;
   let sawStream = false;
   let sessionId: string | null = null;
   const collector = new AnswerCollector();
@@ -63,13 +66,17 @@ export function parseDroidResultEnvelope(stdout: string): DroidEnvelopeInfo | nu
     const trimmed = line.trim();
     if (trimmed === "") continue;
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
+    // Not a frame: malformedFrameLine below decides whether it fails the answer.
+    try { parsed = JSON.parse(trimmed); } catch { continue; }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
     const event = parsed as Record<string, unknown>;
+    if ((last !== null || completion !== null) && !(event.type === "message" && event.role === "user")) {
+      // The completion event (or the -o json result object) ends a turn:
+      // the exec dispatcher writes it last, and no fixture carries a frame
+      // after it. A later frame is not read and fails the answer.
+      trailing ??= `a ${typeof event.type === "string" ? event.type : "untyped"} frame after the terminal ${last !== null ? "result" : "completion"} frame`;
+      continue;
+    }
     if (typeof event.session_id === "string") sessionId ??= event.session_id;
     switch (event.type) {
       case "result": last = event; break;
@@ -99,18 +106,25 @@ export function parseDroidResultEnvelope(stdout: string): DroidEnvelopeInfo | nu
       default: break;
     }
   }
+  // A line that is not a frame fails the answer by the shared rule
+  // (src/stream-frame-lines.ts): a lost frame can be an assistant message
+  // or the error event.
+  const malformedLine = malformedFrameLine(stdout);
+  if (malformedLine !== null) trailing ??= `a malformed stream (${malformedFrameText(malformedLine)})`;
   // A result object is the -o json wire (stream-json never prints one).
   if (last !== null) {
+    // The verdict fields must both be there and well typed (common.ts).
+    trailing ??= verdictFieldsDefect(last);
     const result = typeof last.result === "string" ? last.result : null;
     return {
       answer: result,
       usage: normalizeClaudeUsage(last.usage, undefined),
       sessionId: typeof last.session_id === "string" ? last.session_id : null,
       subtype: typeof last.subtype === "string" ? last.subtype : null,
-      isError: last.is_error === true,
+      isError: last.is_error === true || trailing !== null,
       transcript: null,
       finalText: result,
-      errorMessage: null,
+      errorMessage: trailing,
     };
   }
   if (!sawStream) return null;
@@ -121,10 +135,10 @@ export function parseDroidResultEnvelope(stdout: string): DroidEnvelopeInfo | nu
     usage: normalizeClaudeUsage(completion?.usage, undefined),
     sessionId: completion !== null && typeof completion.session_id === "string" ? completion.session_id : sessionId,
     subtype: completion !== null ? "success" : null,
-    isError: errorMessage !== null || completion === null,
+    isError: errorMessage !== null || completion === null || trailing !== null,
     transcript,
     finalText,
-    errorMessage,
+    errorMessage: errorMessage ?? trailing,
   };
 }
 

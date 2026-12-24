@@ -86,9 +86,9 @@ test("PATH shims: launch and information paths make no native credential calls o
         await invoke(["run", "-a", agent, "--cwd", work, "--auto", mode.includes("--no-sandbox") ? "high" : "low", "-p", "OK", ...mode]);
       }
       await invoke(["session", "-a", agent, "--cwd", work, "--sandbox", "--hermetic", "--final", "--timeout", "5", "--shutdown-grace", "1"], true);
-      // Preserve the existing unmapped-mode verdict for agy, and check its no-I/O boundary too.
+      // All three run with project settings now (agy since 2026-12-09); the no-I/O boundary holds for each.
       await invoke(["run", "-a", agent, "--cwd", work, "-p", "OK", "--sandbox",
-        "--hermetic", "--experiment-project-settings", "--auto", "low"], false, agent === "agy" ? 64 : 0);
+        "--hermetic", "--experiment-project-settings", "--auto", "low"]);
     }
     await invoke(["run", "-a", "claude", "--cwd", work, "-p", "OK", "--sandbox", "--hermetic", "--sandbox-scrub-env"]);
     await invoke(["session", "-a", "claude", "--cwd", work, "--sandbox", "--harness-home", join(root, "caller"), "--final"], true);

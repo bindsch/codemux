@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { gitCertainRoot } from "./git-certain-root.js";
 import type { ProjectSettingsRequest } from "./claude-project-settings.js";
 import { UsageRefusalError } from "./validation.js";
 
@@ -25,7 +26,10 @@ export function validateClineProjectSettings(request: ProjectSettingsRequest): v
   for (;;) {
     if (lstatSync(join(directory, ".git"), { throwIfNoEntry: false })) {
       if (directory !== cwd) refuse("requires --cwd at the cline fixture repository root");
-      return;
+      // Cline 3.0.77 asks git for the root, and git passes a `.git` entry
+      // that is no repository. Only a real one ends the search here; below
+      // any other, an entry above still refuses (git-certain-root.ts).
+      if (gitCertainRoot(cwd)) return;
     }
     const parent = dirname(directory);
     if (parent === directory) return;

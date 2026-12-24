@@ -190,7 +190,9 @@ describe("Cline native plugin", () => {
     expect(h.plugin.hooks.beforeModel({ snapshot: { runId: "run-1", iteration: 1 }, request: { tools: [{ name: "run_commands" }], messages: [] } })).toEqual({ tools: [nativeDefinition] });
     h.plugin.hooks.afterModel({ snapshot: { runId: "run-1", iteration: 1 }, assistantMessage: clone(message) });
     expect(h.plugin.hooks.beforeTool({ toolCall: { toolCallId: "native-call-1", toolName: nativeDefinition.name }, input: { value: [1] } })).toEqual({ input });
-    expect(await h.tools[0]!.execute(input, { toolCallId: "native-call-1", signal: new AbortController().signal })).toEqual(result.content);
+    // Cline 3.0.74 sends a returned block array to an OpenAI-compatible
+    // provider as its JSON text (live, 2026-12-12); a string is sent as is.
+    expect(await h.tools[0]!.execute(input, { toolCallId: "native-call-1", signal: new AbortController().signal })).toBe(result.content[0]!.text);
     expect(await h.dispose()).toBe(true);
     expect(h.records.map((r) => r.kind)).toContain("result");
   });
@@ -198,7 +200,7 @@ describe("Cline native plugin", () => {
     const h = await setup({ tools: [{ name: definition.name, inputSchema: definition.inputSchema }] });
     expect(h.tools[0]!.description).toBe("");
     h.plugin.hooks.afterModel({ snapshot: { runId: "run-1", iteration: 1 }, assistantMessage: clone(message) });
-    expect(await h.tools[0]!.execute(input, { toolCallId: "native-call-1" })).toEqual(result.content);
+    expect(await h.tools[0]!.execute(input, { toolCallId: "native-call-1" })).toBe(result.content[0]!.text);
     expect(await h.dispose()).toBe(true);
   });
   test("stops native model tools, unknown calls, malformed assistant messages, and setup omissions", async () => {
@@ -213,7 +215,7 @@ describe("Cline native plugin", () => {
     await expect(h.tools[0]!.execute(input, { toolCallId: "unknown" })).rejects.toThrow("unchanged native");
   });
   test("rejects unsupported definitions/results and repeated IDs", async () => {
-    for (const tools of [[], [{ ...definition, description: null }], [{ ...definition, inputSchema: {} }], [{ ...definition, annotations: {} }], [definition, definition]]) {
+    for (const tools of [[], [{ ...definition, description: null }], [{ ...definition, inputSchema: {} }], [definition, definition]]) {
       await expect(setup({ tools })).rejects.toThrow();
     }
     const h = await setup({ result: { content: [] } });
@@ -221,6 +223,38 @@ describe("Cline native plugin", () => {
     h.plugin.hooks.afterModel(context);
     expect(h.plugin.hooks.afterModel(context)).toMatchObject({ stop: true });
     await expect(h.tools[0]!.execute(input, { toolCallId: "native-call-1" })).rejects.toThrow("one successful");
+  });
+  test("definition keys Cline cannot carry are dropped and named in the evidence", async () => {
+    // Live on 2026-12-12, Cline 3.0.74: the repository fixture's tool has
+    // `annotations`; the plugin refused it, Cline ran without the tool, and
+    // the run ended with harness_log_missing.
+    const server = { ...definition, title: "Echo", annotations: { readOnlyHint: true }, outputSchema: { type: "object" }, _meta: { x: 1 } };
+    const h = await setup({ tools: [clone(server)] });
+    expect(h.tools[0]).toMatchObject(nativeDefinition);
+    for (const key of ["title", "annotations", "outputSchema", "_meta"]) expect(h.tools[0]).not.toHaveProperty(key);
+    const dropped = { [nativeDefinition.name]: ["_meta", "annotations", "outputSchema", "title"] };
+    expect(h.records.find((r) => r.kind === "ready")?.fields).toEqual({ tools: [nativeDefinition], dropped_keys: dropped });
+    const f = fixture(); f.source.toolDefinitions = [clone(server)];
+    f.evidence[0]!.fields.dropped_keys = dropped;
+    verifyClineExperimentEvidence(f.source, f.evidence, f.captures, stdout);
+    expect(f.records.filter((r) => r.kind === "tool_inventory").at(-1)?.fields).toEqual({ tools: [nativeDefinition.name], equal: true, dropped_keys: dropped });
+    // Evidence that does not name the dropped keys is not accepted.
+    const silent = fixture(); silent.source.toolDefinitions = [clone(server)];
+    expect(() => verifyClineExperimentEvidence(silent.source, silent.evidence, silent.captures, stdout)).toThrow("different inventory");
+  });
+  test("a definition the plugin still refuses ends in inventory_mismatch with the reason", async () => {
+    const records: { kind: string; fields: JsonObject }[] = [];
+    const transport = { async request(method: string) { return method === "tools/list" ? { tools: [{ ...definition, inputSchema: { type: "array" } }] } : {}; }, async notify() {}, async close() {} };
+    const plugin = createClineExperimentPlugin({ name: "test", timeoutMs: 1000, transport, record: (kind, fields) => { records.push({ kind, fields }); } });
+    await expect(plugin.setup({ registerTool() {} }, {})).rejects.toThrow("object-schema tools");
+    expect(records.map((r) => r.kind)).toEqual(["setup_refused"]);
+    // Cline then runs without the tools: one request, no plugin evidence besides the refusal.
+    const f = fixture();
+    const evidence = [{ kind: "setup_refused", fields: records[0]!.fields, t: 1 }];
+    let failure: unknown;
+    try { verifyClineExperimentEvidence(f.source, evidence, f.captures, stdout); } catch (error) { failure = error; }
+    expect(failure).toMatchObject({ code: "inventory_mismatch" });
+    expect(String((failure as Error).message)).toContain("Cline plugin refused the server inventory: Cline experiment requires unique object-schema tools");
   });
   test("tools-none mode works without transport and generated plugin contains no key", async () => {
     const plugin = createClineExperimentPlugin({ timeoutMs: 1, record() {} });

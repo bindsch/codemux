@@ -72,6 +72,13 @@ export function parseCopilotUsageMetrics(value: unknown): ResultUsageBlock {
   };
 }
 
+/** One `assistant.usage` event's data (one model request): the same
+ * fields as a model metric's usage. Null when the counts are missing or
+ * inconsistent; a missing count never becomes zero. */
+export function copilotRequestUsage(data: unknown): ResultUsageBlock | null {
+  try { return parseCopilotUsageMetrics({ modelMetrics: { request: { usage: data } } }); } catch { return null; }
+}
+
 export function readCopilotUsageFile(file: CopilotUsageFile): ResultUsageBlock {
   return parseCopilotUsageMetrics(JSON.parse(readUtf8FileBounded(file.path, {
     label: "copilot usage output", maxBytes: 1024 * 1024, noFollow: true,

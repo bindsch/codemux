@@ -31,11 +31,11 @@ describe("session permission policy validation", () => {
         agent, permissionPolicy: "deny", sandbox: true,
       }, getDefaultConfig()));
       expect(outcome.code).toBe(64);
-      expect(outcome.message).toContain(SESSION_AGENTS[agent]!.approvalsNote!);
+      expect(outcome.message).toContain((SESSION_AGENTS[agent]!.approvalsNote ?? SESSION_AGENTS[agent]!.denyNote!));
       expect(outcome.message).toContain("requires --hermetic");
       const cli = await runSessionCommand(["-a", agent, "--permission-policy", "deny"]);
       expect(cli.exitCode).toBe(64);
-      expect(cli.stderr).toContain(SESSION_AGENTS[agent]!.approvalsNote!);
+      expect(cli.stderr).toContain((SESSION_AGENTS[agent]!.approvalsNote ?? SESSION_AGENTS[agent]!.denyNote!));
       expect(cli.stdout).toBe("");
     }
   );
@@ -47,7 +47,7 @@ describe("session permission policy validation", () => {
     }, getDefaultConfig()));
     expect(outcome.code).toBe(64);
     expect(outcome.message).toContain("project agent permissions can override the global deny");
-    expect(outcome.message).toContain(SESSION_AGENTS.opencode!.approvalsNote!);
+    expect(outcome.message).toContain(SESSION_AGENTS.opencode!.denyNote!);
   });
 
   test.each(["claude", "zai"])(

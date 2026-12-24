@@ -87,8 +87,8 @@ describe("doctor harness rows", () => {
       // The green scode row: current, and its --help documents --keep-env.
       // On macOS the floor is the release that denies the keychain services.
       expect(result.output).toMatch(process.platform === "darwin"
-        ? /scode: ok: scode 0\.6\.11 \(>= 0\.6\.11\); keychain services denied without the login-store grant; --keep-env supported/
-        : /scode: ok: scode 0\.6\.11 \(>= 0\.2\.0\); --keep-env supported/);
+        ? /scode: ok: scode 0\.7\.1 \(>= 0\.6\.11\); keychain services denied without the login-store grant; --keep-env supported/
+        : /scode: ok: scode 0\.7\.1 \(>= 0\.2\.0\); --keep-env supported/);
       expect(result.output).toContain("Summary: 1 ok, 0 warn, 0 broken, 0 not installed");
     } finally {
       fake.cleanup();

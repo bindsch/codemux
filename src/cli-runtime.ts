@@ -5,13 +5,16 @@ import { withKimiPrivateState } from "./kimi-auth-state.js";
 import { assertExecutablesUnchanged, executableCheck, resolveTrustedCommand, resolveTrustedExecutable, trustCheckedCommandChecks, trustCheckedCommandPaths, type ExecutableCheck } from "./executable-security.js";
 import { activeRedirects, probeEnvironment } from "./environment.js";
 import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion } from "./harness-compatibility.js";
-import { buildSandboxEnv, buildScodeCommand, type SandboxOptions } from "./sandbox.js";
+import { buildSandboxEnv, buildScodeCommand, sandboxIsStrict, type SandboxOptions } from "./sandbox.js";
+import { assertStrictTuiScode } from "./cli-runtime/strict-tui-scode-floor.js";
+import { sharedLoginGraceMs, withSharedClaudeLogin } from "./claude-shared-login.js";
 import type { AgentId, AutonomyLevel, RunResult } from "./types.js";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
 import { escapeArgvForPrint } from "./usage-protocol.js";
 import { assertCompatibleScode, assertNoProjectScodePolicy, assertScodeSupportsAccounting, resolveKeepEnvSandboxOptions, resolveScodeExecutable, resolveScodeExecutableForEnv, warnIfSinkInsideWorkdir } from "./cli-runtime/scode.js";
 import { scodeSupportsAllowRo, scodeSupportsAllowStaged, scodeSupportsNoCredentialSync, scodeSupportsNoLoginStore } from "./cli-runtime/scode.js";
 import { reportSandboxLoginStore } from "./sandbox-login-notice.js";
+import { withOperatorReadOnlyGrants } from "./sandbox-operator-grants.js";
 import { spawnGuarded } from "./guarded-spawn.js";
 import { guardChildKeychainHomes, precheckChildKeychainHomes } from "./darwin-keychain-home.js";
 import { assertEarlyScodeFloor } from "./launch/scode-floor.js";
@@ -62,9 +65,12 @@ export function isScodeAvailable(): boolean {
 /** The exit code a failed launch rejects with: a usage refusal is EX_USAGE
  * (64), everything else 1 (review D10, security). One rule for the CLI's
  * error handler and the ledger's failure receipt, so the record's
- * exit_code is the code the process actually exits with (review ul8). */
+ * exit_code is the code the process actually exits with (review ul8).
+ * A launch whose cleanup also failed throws an AggregateError whose `cause`
+ * is the launch's own error: the code is that error's. */
 export function unexpectedErrorExitCode(error: unknown): 64 | 1 {
-  return error instanceof UsageRefusalError ? 64 : 1;
+  const primary = error instanceof AggregateError && error.cause !== undefined ? error.cause : error;
+  return primary instanceof UsageRefusalError ? 64 : 1;
 }
 
 export function handleUnexpectedError(error: unknown): never {
@@ -251,6 +257,7 @@ export async function runSandboxed(
   // carried to the spawn, not re-derived there.
   const carriedScodeCheck = executableCheck(scode);
   const scodeVersion = await assertCompatibleScode(scode, workdir, extraEnv);
+  if (interactive && sandboxIsStrict(sandboxOptions)) assertStrictTuiScode(scodeVersion);
   if (sandboxOptions?.accountFile || sandboxOptions?.accountId) {
     await assertScodeSupportsAccounting(scode, workdir, extraEnv);
     if (sandboxOptions.accountFile) {
@@ -278,7 +285,7 @@ export async function runSandboxed(
     resolvedCommand,
     workdir,
     autonomy,
-    effectiveSandboxOptions,
+    withOperatorReadOnlyGrants(effectiveSandboxOptions),
     scode,
     extraEnv ?? process.env,
     scodeSupportsAllowRo(scodeVersion),
@@ -329,7 +336,8 @@ export async function runSandboxed(
       stdin: "inherit",
       env,
     });
-  return interactive ? await guardedWait(spawnSandboxChild) : await spawnSandboxChild().exited;
+  return interactive ? await guardedWait(spawnSandboxChild, undefined, sharedLoginGraceMs({ agentId: effectiveSandboxOptions?.agentId,
+    sandboxed: true, sandboxOptions: effectiveSandboxOptions, env: extraEnv ?? process.env })) : await spawnSandboxChild().exited;
   });
 }
 
@@ -369,7 +377,11 @@ export async function runSandboxedWithStdin(
    * pre-spawn re-stat. Null when no redirect is active. */
   redirectCheck?: ExecutableCheck | null,
   /** Carries this run's exact resolved command/pins to a read-only metadata follow-up. */
-  onResolvedCommand?: (command: string[], checks: readonly ExecutableCheck[], options: SandboxOptions | undefined) => void
+  onResolvedCommand?: (command: string[], checks: readonly ExecutableCheck[], options: SandboxOptions | undefined, scodeCommand: readonly string[]) => void,
+  /** The adapter's `stdinNeedsPipe`: the child's stdin is a FIFO, not a
+   * socket (src/process-stdin-fifo.ts). scode and bwrap pass descriptor 0
+   * through unchanged. */
+  stdinFifo?: boolean
 ): Promise<RunResult> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   assertNoProjectScodePolicy(workdir);
@@ -407,7 +419,7 @@ export async function runSandboxedWithStdin(
     resolvedCommand,
     workdir,
     autonomy,
-    effectiveSandboxOptions,
+    withOperatorReadOnlyGrants(effectiveSandboxOptions),
     scode,
     extraEnv ?? process.env,
     scodeSupportsAllowRo(scodeVersion),
@@ -428,7 +440,7 @@ export async function runSandboxedWithStdin(
   guardChildKeychainHomes(resolvedCommand, extraEnv ?? process.env, workdir);
   onResolvedCommand?.(resolvedCommand,
     [...trustCheckedCommandChecks(resolvedCommand), ...(carriedScodeCheck === null ? [] : [carriedScodeCheck])],
-    effectiveSandboxOptions);
+    effectiveSandboxOptions, scodeCmd);
   // The resolved command's own trust-checked positions are required, so
   // a recording gap refuses the spawn instead of skipping the re-check
   // (edges 2: the env prefix's returned path once had no identity), and
@@ -445,12 +457,18 @@ export async function runSandboxedWithStdin(
   ], [...trustCheckedCommandChecks(resolvedCommand), ...(carriedScodeCheck === null ? [] : [carriedScodeCheck]),
     ...(nestedExecutable == null ? [] : [nestedExecutable]),
     ...(redirectCheck == null ? [] : [redirectCheck])]);
-  return withKimiPrivateState(command, env, workdir, (publishState) => runCapturedCommand(scodeCmd, {
+  // A Claude launch with the login-store grant takes a shared-login slot
+  // first; the wait counts against the timeout (src/claude-shared-login.ts).
+  return withSharedClaudeLogin({ agentId: effectiveSandboxOptions?.agentId, sandboxed: true,
+    sandboxOptions: effectiveSandboxOptions, env: extraEnv ?? process.env }, timeoutMs,
+  ({ guardEnv, ...budget }) => withKimiPrivateState(command, env, workdir, (publishState) => runCapturedCommand(scodeCmd, {
     cwd: workdir,
-    env,
+    // The refresh guard's proxy variables, when this launch shares the login.
+    env: guardEnv === undefined ? env : { ...env, ...guardEnv },
     stdinInput: stdinData,
     stdinRepeats,
-    timeoutMs,
+    stdinFifo,
+    ...budget,
     stdoutSink,
     onSignaled: async () => { try { publishState(); } finally { await onSignaled?.(); } },
     // The same pin the assert above applied: the runner's own pre-spawn
@@ -461,5 +479,5 @@ export async function runSandboxedWithStdin(
     checks: [...trustCheckedCommandChecks(resolvedCommand), ...(carriedScodeCheck === null ? [] : [carriedScodeCheck]),
       ...(nestedExecutable == null ? [] : [nestedExecutable]),
       ...(redirectCheck == null ? [] : [redirectCheck])],
-  }));
+  })));
 }

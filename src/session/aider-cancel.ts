@@ -8,7 +8,7 @@ export function rollbackAiderInterruptedTurn(historyPath: string, consumedBytes:
     throw new Error("aider history offset must be a nonnegative safe integer");
   }
   assertAiderHistoryForTurn(historyPath);
-  const fd = openSync(historyPath, constants.O_RDWR | constants.O_NOFOLLOW);
+  const fd = openSync(historyPath, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size < consumedBytes || (stat.mode & 0o777) !== 0o600 ||

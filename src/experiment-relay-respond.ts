@@ -5,7 +5,7 @@
  * here is the wire side of a reply. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_EXPERIMENT_MESSAGE_BYTES, type JsonObject } from "./experiment-server.js";
-import type { ExperimentRecord } from "./experiment-records.js";
+import { ExperimentFailure, ExperimentFailureCode, type ExperimentRecord } from "./experiment-records.js";
 
 /** Raised when an accepted HTTP request's FORWARDED form crosses the
  * message bound: the tools/call dispatch injects the native call id the
@@ -140,4 +140,29 @@ export function parseRelayMessage(bytes: Buffer): JsonObject {
     throw new Error("experiment HTTP body must be one JSON-RPC request or notification object");
   }
   return message;
+}
+
+/** The MCP requests a client may send that a tools-only server does not
+ * have: the 2026-07-28 stateless probe and the prompts, completion,
+ * logging, and resource-subscription capabilities. The relay answers the
+ * resource list and read methods itself (experiment-relay.ts). */
+const RELAY_OPTIONAL_METHODS: ReadonlySet<string> = new Set(["server/discover", "prompts/list", "prompts/get",
+  "completion/complete", "logging/setLevel", "resources/subscribe", "resources/unsubscribe"]);
+
+/** Decides what a JSON-RPC error reply from the server means for the run.
+ * `-32601` (Method not found) to one of the optional methods above is the
+ * answer MCP defines for a capability the server does not have: Copilot
+ * 1.0.85 probes `server/discover` and Qwen 0.24.0 asks `prompts/list` of a
+ * server that declares tools only. The client receives that reply
+ * unchanged, the relay records `relay_method_unsupported`, and the run
+ * continues. Every other error reply fails the run with `server_error`:
+ * another code, a required method, or a method MCP does not define. */
+export function relayErrorFailure(record: ExperimentRecord, message: JsonObject, reply: JsonObject | undefined): ExperimentFailure | null {
+  if (reply?.error === undefined) return null;
+  if (reply.error?.code === -32601 && RELAY_OPTIONAL_METHODS.has(message.method)) {
+    record("relay_method_unsupported", { method: message.method, rpc_id: message.id ?? null });
+    return null;
+  }
+  const detail = typeof reply.error?.message === "string" ? `: ${reply.error.message}` : "";
+  return new ExperimentFailure(ExperimentFailureCode.ServerError, `experiment MCP ${message.method} returned a JSON-RPC error${detail}`);
 }

@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { GOOSE_ADDITIONAL_CONFIG_ENV, ensureGooseNoSkillsConfig, gooseNoWebConfigFiles } from "../goose-no-web.js";
 import { BaseAdapter, type RunContext } from "./base.js";
 import type { LaunchIntent } from "../types.js";
 import { assertNoGooseProjectExecutionConfig } from "../project-safety.js";
@@ -9,9 +9,9 @@ import {
 } from "../provider-override.js";
 import { buildGoosePlaywrightExtension } from "../goose-playwright.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
-import { assertCleanInstructionFiles } from "../clean-cwd.js";
-import { createGooseHermeticHome } from "../goose-hermetic.js";
-import { GooseExperimentRun } from "../goose-experiment-run.js";
+import { GOOSE_NO_CONTEXT_FILES, createGooseHermeticHome } from "../goose-hermetic.js";
+import { gooseOwnConfigured, prepareGooseOwn } from "../own-route-goose.js";
+import { GOOSE_EXPERIMENT_OVERRIDE_REFUSAL, gooseControlConfigPath, gooseExperimentConfigPath, gooseExtensionKey, openGooseExperiment } from "../goose-experiment-run.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import { goosePlainResult, gooseResult } from "../result-envelope/goose.js";
 import { answerFoldScanEvidence } from "../answer-stream-fold.js";
@@ -25,6 +25,7 @@ import type {
   AdapterCapabilities,
 } from "../types.js";
 import { gooseLoginState, loginHome, type LoginState } from "../harness-health.js";
+import { brandStateRoot } from "../harness-state-roots.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import type { ExecutableCheck } from "../executable-security.js";
 
@@ -116,7 +117,7 @@ export class GooseAdapter extends BaseAdapter {
       supportsHermetic: true,
       hermeticRequiresProviderOverride: true,
       supportsToolSelection: true,
-      supportsProviderOverride: true,
+      supportsProviderOverride: true, budgetLimit: true, // the limit: codemux's provider meter on an override run
       supportsResultJson: true,
     };
   }
@@ -200,15 +201,18 @@ export class GooseAdapter extends BaseAdapter {
           "XDG_CONFIG_HOME=<unprepared>",
           "XDG_DATA_HOME=<unprepared>",
           "XDG_CACHE_HOME=<unprepared>",
+          GOOSE_NO_CONTEXT_FILES,
         ];
-      cmd.push("env", ...assignments);
+      // Project settings keep Goose's default context file names.
+      cmd.push("env", ...assignments.filter((assignment) => !(request.experimentProjectSettings && assignment === GOOSE_NO_CONTEXT_FILES)));
     }
     cmd.push("goose", "run");
     if (request.tools === "none" && request.experimentMcp === undefined) {
       // An experiment run must NOT pass --no-profile: the probe itself
       // rides the private root's config.yaml, whose extensions the flag
-      // skips — and that root holds the one planted entry alone, so the
-      // tools-none promise holds by construction.
+      // skips. That file declares goose's platform extensions disabled,
+      // and the run's captured requests are refused when they carry any
+      // tool but the probe server's (src/goose-experiment-run.ts).
       // "Don't load your default extensions, only use CLI-specified
       // extensions" (1.50.1 `run --help`): with no CLI extensions the
       // session instantiates none, and every tool — built-in platform
@@ -230,7 +234,7 @@ export class GooseAdapter extends BaseAdapter {
     // extension carrier (src/goose-playwright.ts; the shared allowlist
     // gates the flag, so this arm runs only once the shared patch lands).
     const playwright = buildGoosePlaywrightExtension(request.sandboxed, {
-      enabled: request.enablePlaywrightMcp === true,
+      enabled: request.enablePlaywrightMcp === true, autonomy: request.autonomy,
       pathEnv: this.executionPathEnv(),
       forbiddenRoot: validateWorkingDirectory(request.cwd) ?? process.cwd(),
     });
@@ -241,7 +245,7 @@ export class GooseAdapter extends BaseAdapter {
 
   /** The real goose config directory the private home's parent lives under. */
   private realGooseConfigDir(): string {
-    return join(loginHome(this.environment), ".config", "goose");
+    return brandStateRoot("goose", loginHome(this.environment));
   }
 
   override prepareRun(
@@ -252,62 +256,73 @@ export class GooseAdapter extends BaseAdapter {
   ): RunContext {
     if (launch.printOnly && request.experimentMcp) throw new UsageRefusalError("Goose experiment MCP cannot be prepared for a print-only preview");
     const experimentSpec = request.experimentMcp ? readExperimentRunSpec(request) : undefined;
-    // The probe rides the private configuration root alone (src/goose-
-    // experiment-run.ts plants config.yaml under GOOSE_PATH_ROOT): a plain
-    // run would read the operator's config file, and the paired control
-    // must stay comparable, so even the canary's non-hermetic control is
-    // refused rather than run on the operator's own extensions.
-    if (experimentSpec !== undefined && !request.hermetic) {
+    // The probe rides a configuration root this run owns (src/goose-
+    // experiment-run.ts): a plain run would read the operator's config
+    // file and its extensions. The one run that is not hermetic is a
+    // check's control, whose configuration home is the check's scratch
+    // home (RunRequest.checkControlHome).
+    if (experimentSpec !== undefined && !request.hermetic && request.checkControlHome === undefined) {
       throw new UsageRefusalError("goose experiments require the private hermetic home: the probe rides its configuration root");
     }
+    const experimentHost = { environment: this.environment, routeKey: this.meterRouteKey(), provider: () => this.validatedProvider() };
+    // --no-web turns the skills extension off through a configuration
+    // layer under the real configuration directory (src/goose-no-web.ts).
+    if (request.web === false && !launch.printOnly) ensureGooseNoSkillsConfig(this.realGooseConfigDir());
     // The stream fold sheds extension notifications and tool responses.
-    if (!request.hermetic) return { stdoutSink: gooseStreamFold() };
+    if (!request.hermetic) {
+      // A declared provider is pointed at the meter with a definition of this run's own (src/own-route-goose.ts).
+      const own = experimentSpec !== undefined || this.validatedProvider() !== null ? null
+        : prepareGooseOwn(request, this.environment, { local: this.ownRouteLocal(), printOnly: launch.printOnly });
+      return experimentSpec === undefined ? { stdoutSink: gooseStreamFold(), ...(own === null ? {} : { gooseOwnProvider: own }) }
+        : openGooseExperiment(request, experimentSpec, gooseControlConfigPath(request.checkControlHome!), experimentHost);
+    }
     // No provider override, no hermetic run: nothing can be carried into
     // the private home (config.yaml holds the operator's system prompt
     // alongside any keys), so the run would have no provider at all.
     // Rechecked here, not only in validateRunRequest, because prepareRun
     // creates disk state on a seam a caller can reach directly.
-    if (this.validatedProvider() === null) {
+    const override = this.validatedProvider();
+    if (override === null && (experimentSpec !== undefined || !gooseOwnConfigured(this.environment, request))) {
       throw new UsageRefusalError(
-        "goose --hermetic requires the provider override: its config file carries the operator's system prompt, so no configuration can ride into the private home (set CODEMUX_GOOSE_PROVIDER_BASE_URL and CODEMUX_GOOSE_PROVIDER_API_KEY)"
+        "goose --hermetic requires the provider override or stored settings: the private home carries the provider that Goose's config.yaml selects, and it selects none (set CODEMUX_GOOSE_PROVIDER_BASE_URL and CODEMUX_GOOSE_PROVIDER_API_KEY, or configure a provider in Goose)"
       );
-    }
-    if (request.cwd === undefined) {
-      throw new UsageRefusalError("goose --hermetic requires an explicit --cwd owned by this run");
     }
     const context: RunContext = {
       gooseHermeticHome: createGooseHermeticHome(this.realGooseConfigDir(), launch.printOnly),
       stdoutSink: gooseStreamFold(),
     };
+    if (override === null) {
+      // Without an override the run carries the provider of Goose's own configuration (src/own-route-goose.ts).
+      try { context.gooseOwnProvider = prepareGooseOwn(request, this.environment, { local: this.ownRouteLocal(), privateRoot: context.gooseHermeticHome!.home, printOnly: launch.printOnly }) ?? undefined; }
+      catch (error) { this.cleanupRunSync(context); throw error; }
+    }
     if (experimentSpec !== undefined) {
       try {
-        // The relay owns the run: the planted config points goose at it,
-        // and the capture/verification lifecycle rides the launcher's
-        // prepare/complete calls (the pi pattern, src/launch.ts).
-        const experiment = new GooseExperimentRun(experimentSpec, request.cwd!,
-          context.gooseHermeticHome!, this.environment, request.prompt);
-        context.experimentGoose = experiment;
-        context.stdoutSink = experiment;
-        context.experimentRecording = experiment.recordingPath;
+        // The provider capture and the relay own the run: the planted
+        // config points goose at the relay, the override reader gives the
+        // capture's address from here on, and the launcher drives
+        // prepare and complete (src/goose-experiment-run.ts).
+        Object.assign(context, openGooseExperiment(request, experimentSpec, gooseExperimentConfigPath(context.gooseHermeticHome!.home), experimentHost));
       } catch (error) { this.cleanupRunSync(context); throw error; }
     }
     return context;
   }
 
   override cleanupRunSync(context?: RunContext): void {
-    // The experiment retains its ledger evidence before the private root
-    // that holds it is finalized (the pi ordering rule).
-    try { context?.experimentGoose?.closeSync(); }
-    finally { context?.gooseHermeticHome?.finalize(); }
+    // The experiment closes its capture and relay before the private root
+    // is finalized.
+    try { context?.experimentChat?.closeSync(); }
+    finally { try { context?.gooseOwnProvider?.finalize(); } finally { context?.gooseHermeticHome?.finalize(); } }
   }
 
   override cleanupRun(context?: RunContext): void | Promise<void> {
-    if (context?.experimentGoose) return context.experimentGoose.close().finally(() => this.cleanupRunSync(context));
+    if (context?.experimentChat) return context.experimentChat.close().finally(() => this.cleanupRunSync(context));
     this.cleanupRunSync(context);
   }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: RunContext): RunResult {
-    const scanSurface = `${result.stdout}\n${answerFoldScanEvidence(context?.stdoutSink)}`;
+    const experiment = context?.experimentChat;
+    const scanSurface = `${result.stdout}\n${answerFoldScanEvidence(experiment?.innerSink ?? context?.stdoutSink)}${experiment ? `\n${experiment.scanSurface}` : ""}`;
     const processed = request.resultJson
       ? gooseResult(result, request, context?.experimentRecording ?? null)
       : goosePlainResult(result);
@@ -321,7 +336,14 @@ export class GooseAdapter extends BaseAdapter {
 
   override validateRunRequest(request: RunRequest): void {
     super.validateRunRequest(request);
-    assertNoGooseProjectExecutionConfig(
+    // The project-settings mode loads the working directory's own files on
+    // purpose; its gate covers every directory above it and runs on every
+    // path, hermetic or not (validateRunRequestFor).
+    if (request.experimentProjectSettings) {
+      if (request.cwd === undefined) {
+        throw new UsageRefusalError("goose --experiment-project-settings requires an explicit --cwd owned by this run");
+      }
+    } else assertNoGooseProjectExecutionConfig(
       validateWorkingDirectory(request.cwd) ?? process.cwd()
     );
     // Fail before launch on a half-configured override, surface the model
@@ -334,25 +356,24 @@ export class GooseAdapter extends BaseAdapter {
       this.modelFor(request.model);
       gooseOpenAiEndpoint(override.baseUrl);
     }
+    // An experiment's evidence is the requests read on the override route
+    // (src/goose-experiment-run.ts): no override, no evidence.
+    if (request.experimentMcp !== undefined) {
+      if (override === null) throw new UsageRefusalError(GOOSE_EXPERIMENT_OVERRIDE_REFUSAL);
+      gooseExtensionKey(readExperimentRunSpec(request).name);
+    }
     if (request.hermetic) {
-      if (override === null) {
+      if (override === null && (request.experimentMcp !== undefined || !gooseOwnConfigured(this.environment, request))) {
         throw new UsageRefusalError(
-          "goose --hermetic requires the provider override: its config file carries the operator's system prompt, so no configuration can ride into the private home (set CODEMUX_GOOSE_PROVIDER_BASE_URL and CODEMUX_GOOSE_PROVIDER_API_KEY)"
+          "goose --hermetic requires the provider override or stored settings: the private home carries the provider that Goose's config.yaml selects, and it selects none (set CODEMUX_GOOSE_PROVIDER_BASE_URL and CODEMUX_GOOSE_PROVIDER_API_KEY, or configure a provider in Goose)"
         );
       }
-      if (request.cwd === undefined) {
-        throw new UsageRefusalError("goose --hermetic requires an explicit --cwd owned by this run");
-      }
-      // The workspace channels the private root cannot close: the
-      // .goosehints and AGENTS.md context files, loaded from the working
-      // directory and its ancestors up to the Git root (load_hints.rs
-      // GOOSE_HINTS_FILENAME and AGENTS_MD_FILENAME, 1.50.1; the installed
-      // binary carries both strings, read 2026-11-09). A dangling symlink
-      // counts (lstat): the harness resolves it.
-      assertCleanInstructionFiles("goose", validateWorkingDirectory(request.cwd)!, [
-        ".goosehints",
-        "AGENTS.md",
-      ]);
+      // The .goosehints and AGENTS.md context files of the working
+      // directory and its ancestors are not loaded: the hermetic launch
+      // names another context file (GOOSE_NO_CONTEXT_FILES).
+      // --experiment-project-settings keeps the default names, so the
+      // working directory's own files load; it needs an explicit --cwd and
+      // every directory above it free of them (checked above).
     }
   }
 
@@ -405,18 +426,27 @@ export class GooseAdapter extends BaseAdapter {
     };
   }
 
-  override getRunEnv(request: RunRequest): Record<string, string> {
+  override getRunEnv(request: RunRequest, context?: RunContext): Record<string, string> {
     return {
-      GOOSE_MODE: this.resolveMode(request.autonomy),
+      // An experiment runs at read-only autonomy, whose mode is `chat`, and
+      // goose in chat mode skips every tool call ("the tool call was skipped
+      // in goose chat mode", live 2026-12-11). Its child runs in `auto`
+      // mode: the only tool in its requests is the probe server's, which
+      // the captured requests prove, and scode stays read-only.
+      GOOSE_MODE: context?.gooseChatOnly === true ? "chat" : context?.experimentChat ? "auto" : this.resolveMode(request.autonomy),
       ...(request.model ? { GOOSE_MODEL: request.model } : {}),
       ...(request.effort ? { GOOSE_THINKING_EFFORT: this.effortEnvValue(request.effort) } : {}),
+      ...(request.web === false ? { [GOOSE_ADDITIONAL_CONFIG_ENV]:
+        // A hermetic run carries no operator customization: codemux's layer alone.
+        gooseNoWebConfigFiles(this.realGooseConfigDir(), request.hermetic ? undefined : this.environment[GOOSE_ADDITIONAL_CONFIG_ENV]) } : {}),
       ...this.providerEnv(request.model),
+      ...context?.gooseOwnProvider?.env,
     };
   }
 
   buildTuiCommand(
     _model?: string,
-    _autonomy?: AutonomyLevel,
+    autonomy?: AutonomyLevel,
     _effort?: ReasoningEffort,
     sandboxed?: boolean,
     enablePlaywrightMcp = false,
@@ -432,12 +462,18 @@ export class GooseAdapter extends BaseAdapter {
       // allowlist still refuses the flag until the patch lands, so this
       // arm is dormant until then (the pi rule).
       const playwright = buildGoosePlaywrightExtension(sandboxed, {
-        enabled: true,
+        enabled: true, autonomy,
         pathEnv: this.executionPathEnv(),
         forbiddenRoot: validateWorkingDirectory(workdir) ?? process.cwd(),
       });
       if (playwright.check !== null) nestedChecks.push(playwright.check);
       cmd.push("session", ...playwright.args);
+    } else if (this.validatedProvider() !== null) {
+      // Bare `goose` on a machine with no Goose config file opens the
+      // provider setup screen and ignores the override's environment
+      // (seen live on 2026-12-09, Goose 1.50.1). The session subcommand
+      // starts the same interactive session from the environment alone.
+      cmd.push("session");
     }
     return cmd;
   }

@@ -155,17 +155,15 @@ exit 5`,
     expect(outcome.stderr).toContain("--enable-playwright-mcp requires --sandbox");
   });
 
-  test("an effort a harness cannot take in TUI mode refuses with exit 64", async () => {
-    // Gemini 0.60.0 has no effort carrier at all (W4 moved droid's TUI
-    // effort onto its settings file), so the refusal names the agent and
-    // the value, never a silently dropped flag. Sandboxed launch: gemini
-    // enforces no autonomy level on its own.
-    const outcome = await runTuiCommand(
-      ["tui", "-a", "gemini", "--effort", "low"],
-      { gemini: "exit 0", scode: "exit 0" }
-    );
-    expect(outcome.exitCode).toBe(64);
-    expect(outcome.stderr).toContain("gemini does not support reasoning effort 'low'");
+  test("a Cursor TUI effort without a model family refuses with exit 64", async () => {
+    // Cursor carries the effort in the model id, in TUI mode too, so the
+    // tier needs a model family; the flag is never silently dropped.
+    const refused = await runTuiCommand(["tui", "-a", "cursor", "--effort", "low"], { "cursor-agent": "exit 0", scode: "exit 0" });
+    expect(refused.exitCode).toBe(64);
+    expect(refused.stderr).toContain("cursor --effort needs --model with a model family");
+    const carried = await runTuiCommand(["tui", "-a", "cursor", "-m", "grok-4.7", "--effort", "low"], { "cursor-agent": "exit 0", scode: "exit 0" });
+    expect(carried.stderr).not.toContain("--effort needs --model");
+    expect(carried.stderr).not.toContain("does not carry --effort");
   });
 
   test("an effort value outside the harness set refuses in TUI mode exactly as on run", async () => {

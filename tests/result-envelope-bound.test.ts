@@ -90,10 +90,10 @@ describe("the envelope's own size (review round 127)", () => {
       `agy result envelope exceeds the ${MAX_CAPTURE_BYTES}-byte capture bound once JSON-escaped; the reply is dropped`
     );
     expect(past.usage).toEqual({
-      input_tokens: 2302,
+      input_tokens: 10415,
       output_tokens: 657,
       cached_input_tokens: 8113,
-      total_tokens: 11072,
+      total_tokens: 19185,
       cost_usd: null,
     });
     expect(past.servedModel).toBeNull();
