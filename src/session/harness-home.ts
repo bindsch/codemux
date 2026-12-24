@@ -13,6 +13,7 @@ import { qwenLoginPath, writeQwenAccessOnlyLogin } from "../qwen-access-login.js
 import { linkAgyLogin } from "../agy-auth.js";
 import { copyKimiAuthState, registerKimiPrivateHome } from "../kimi-auth-state.js";
 import { linkKimiOauthDirectory, KIMI_OAUTH_DIRECTORY } from "../kimi-oauth-link.js";
+import { seedKimiCallerConfig } from "./kimi-caller-config.js";
 
 function refuse(reason: string): never {
   throw new UsageRefusalError(`--harness-home ${reason}`);
@@ -393,6 +394,8 @@ export function openCallerHarnessHome(input: {
         // operator home through this registration.
         registerKimiPrivateHome(brand, operator);
         copyKimiAuthState(operator, brand);
+        // The signed-in provider and its models, when the caller wrote no config.
+        seedKimiCallerConfig(operator, brand);
       }
       for (const mirror of recipe.mirrors ?? []) writeMirror(mirror);
       for (const login of recipe.logins) linkHarnessLogin(login.source, login.destination, login.required);

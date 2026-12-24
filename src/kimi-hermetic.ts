@@ -220,6 +220,27 @@ function filteredKimiHermeticConfig(sourceBrandHome: string | null): Record<stri
   return filterKimiConfigKeys(parsed, path);
 }
 
+/** The config keys Kimi's own login writes: the provider it signed in to and
+ * the models that provider serves. */
+export const KIMI_LOGIN_CONFIG_KEYS = ["default_provider", "default_model", "providers", "models"] as const;
+
+/**
+ * The login part of the operator's config, or null when it has none.
+ *
+ * A caller-owned home (`session --harness-home`) shares the operator's
+ * credential directory and nothing else. Kimi keeps the signed-in provider
+ * and its model list in config.toml, not beside the tokens, so a fresh
+ * caller home had a login and no model: every first turn failed with
+ * `No model configured` (Kimi 2.10.0 and 2.11.0, live 2026-12-24). These
+ * keys are what `/login` itself would write there. No other operator
+ * setting is carried.
+ */
+export function kimiLoginConfig(sourceBrandHome: string): string | null {
+  const { parsed } = readBrandConfig(sourceBrandHome);
+  const login = Object.fromEntries(KIMI_LOGIN_CONFIG_KEYS.filter((key) => Object.hasOwn(parsed, key)).map((key) => [key, parsed[key]]));
+  return Object.keys(login).length === 0 ? null : serializeKimiConfig(login);
+}
+
 /** The brand home a hermetic session's private home carries kimi's state
  * in (the store lives at `<dir>/.kimi-code/sessions`, so the session's
  * lifetime IS the private home's lifetime). Shared by the driver's

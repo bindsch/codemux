@@ -180,7 +180,9 @@ export class ExperimentKimiEvidence {
       // A call Kimi rejected for unparseable arguments carries the RAW
       // string on stdout (parseToolArguments never guesses) and `{}` on
       // the wire, so the inputs cannot be deeply equal; the parser's own
-      // finish() verified that raw string against the model message.
+      // finish() verified that raw string against the model message, or,
+      // for a wire log without message records (Kimi 2.6.0 and newer),
+      // against the loop event's `argsRaw`.
       // A rejected call's stdout string must be the assistant message's own
       // bytes (the parser kept them in nativeArguments), so two different
       // malformed strings under one call id cannot both pass (round 24, edges 1).

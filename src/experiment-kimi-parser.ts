@@ -4,6 +4,7 @@ import { ExperimentFailure, ExperimentFailureCode as Code, toolResultDeliveredRe
   type ExperimentRecord, type ExperimentUsage } from "./experiment-records.js";
 import type { JsonObject } from "./experiment-server.js";
 import { experimentToolTimeoutSeconds } from "./experiment-mcp.js";
+import { loopOnlyCall } from "./experiment-kimi-loop-only.js";
 
 export interface KimiNativeCall {
   callId: string; name: string; input: unknown; qualified: string; item: JsonObject;
@@ -35,6 +36,10 @@ export class KimiWireParser {
   private verified?: Step[];
   private assistants: JsonObject[] = [];
   private inventorySeen = false;
+  /** `agent.message.appended` records seen, of any role. Kimi 2.6.0 stopped
+   * writing them; a log with none is verified from its loop events alone
+   * (the `messageRecords === 0` branch of `finish`, with `loopOnlyCall`). */
+  private messageRecords = 0;
 
   constructor(private readonly server: string, private readonly toolNames: () => ReadonlySet<string>,
     private readonly record: ExperimentRecord, private readonly toolDefinitions: () => readonly JsonObject[] | undefined,
@@ -142,6 +147,7 @@ export class KimiWireParser {
         this.record("tool_result_delivered", toolResultDeliveredRecord(call.callId, timestamp(line.time)));
       }
     } else if (line.type === "agent.message.appended") {
+      this.messageRecords++;
       const entry = kimiObject(line.message), message = kimiObject(entry?.message);
       if (!entry || !message) throw new ExperimentFailure(Code.Protocol, "Invalid Kimi agent.message.appended");
       if (message.role === "assistant") this.assistants.push(entry);
@@ -176,6 +182,9 @@ export class KimiWireParser {
     if (typeof event.toolCallId !== "string" || !event.toolCallId.trim() || this.byId.has(event.toolCallId) ||
         typeof event.name !== "string" || !event.name.trim() || typeof event.uuid !== "string" || !event.uuid.trim() || !kimiObject(event.args)) {
       throw new ExperimentFailure(Code.Protocol, "Duplicate or malformed Kimi tool.call");
+    }
+    if (event.argsRaw !== undefined && typeof event.argsRaw !== "string") {
+      throw new ExperimentFailure(Code.Protocol, "Kimi tool.call argsRaw must be a string");
     }
     const step = this.step(event.stepUuid);
     if (step.end) throw new ExperimentFailure(Code.Protocol, "Kimi tool.call follows step.end");
@@ -258,6 +267,15 @@ export class KimiWireParser {
         ((!step.end && !isTimedOutFinal(step)) || step.turnTime === undefined ||
         (step.usageRecords !== 1 && !(isTimedOutFinal(step) && step.usage === undefined))))) {
       throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi wire log requires a completed step and exactly one usage record per turn");
+    }
+    // The wire log names no Kimi version, so the log's own shape decides.
+    // A log from Kimi 2.5.2 or older that was cut off before its first
+    // message record takes this path too; such a run ended abnormally and
+    // fails on the harness's exit status, not here.
+    if (this.messageRecords === 0) {
+      for (const step of completed) for (const call of step.calls) loopOnlyCall(call, this.record);
+      this.verified = completed;
+      return;
     }
     if (completed.length !== this.assistants.length) throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi assistant message count does not match completed steps");
     for (const [index, step] of completed.entries()) {

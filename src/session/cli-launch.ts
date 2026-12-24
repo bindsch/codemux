@@ -41,6 +41,7 @@ import { homedir } from "node:os";
 import { buildClaudeSessionCommand } from "./claude-session.js";
 import type { SessionAgentSupport } from "./cli-agents.js";
 import { agyHarnessHome, kimiHarnessHome } from "./cli-homes.js";
+import { grantKimiSessionLogin } from "./kimi-account-home-grants.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { AGY_CONVERSATION_ID_PATTERN } from "./agy-session.js";
 import { migrateIdleLegacyAgyHomes } from "./agy-legacy-home.js";
@@ -359,6 +360,9 @@ export async function prepareSessionLaunch({
     }
     else sessionPrivateHome = callerHome;
   }
+  // Before any home is created, so a refusal leaves nothing behind
+  // (kimi-account-home-grants.ts: a login linked into a blocked account home).
+  if (agentId === "kimi" && options.harnessHome === undefined) grantKimiSessionLogin(sandboxOptions, process.env, kimiHarnessHome(passthroughEnv));
   if ((hermetic && (agentId === "codex" || agentId === "kimi" || agentId === "agy")) || (agentId === "kimi" && enablePlaywrightMcp && options.harnessHome === undefined)) {
     // Print-only launches need the home's path for the argv and none of
     // the operator's state. Preparation and cleanup leave the tree intact.

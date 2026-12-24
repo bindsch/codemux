@@ -38,7 +38,7 @@ import { dirname, join } from "node:path";
 import {
   HERMETIC_CANARY_PROMPT, createCanaryScratch, evaluateCanary, mintCanaryMarker, plantCanary, untrackScratchRemoval,
 } from "./hermetic-canary.js";
-import { plantKimiCanary } from "./kimi-isolation-probe.js";
+import { kimiSessionCanaryParent, plantKimiCanary } from "./kimi-isolation-probe.js";
 import { plantAgyCanary } from "./agy-isolation-probe.js";
 import { linkAgyLogin } from "./agy-auth.js";
 import { CLINE_INSTRUCTION_CHANNEL } from "./cline-isolation-probe.js";
@@ -189,7 +189,7 @@ export function plantSessionCanary(
     return plantClaudeSessionCanary(agent, parent, credentialSource ?? sessionCanary.credentialSource());
   }
   if (agent === "kimi") {
-    const planted = plantKimiCanary();
+    const planted = plantKimiCanary(process.env, kimiSessionCanaryParent());
     // The child codemux and its sessions run with this scratch HOME.
     try { linkAccountKeychain(planted.operatorHome); }
     catch (error) { planted.cleanup(); throw error; }

@@ -1,20 +1,50 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { KimiAdapter } from "./adapters/kimi.js";
 import { kimiHermeticConfig, MAX_KIMI_STATE_BYTES } from "./kimi-hermetic.js";
-import { mintCanaryMarker, trackScratchRemoval, untrackScratchRemoval } from "./hermetic-canary.js";
+import { createCanaryScratch, mintCanaryMarker, trackScratchRemoval, untrackScratchRemoval } from "./hermetic-canary.js";
 import { prepareRunDirParent } from "./hermetic-home.js";
 import { readFileBytesBounded } from "./file-io.js";
 import { runDirectoryPrefix } from "./run-directory-owner.js";
 import { linkKimiOauthDirectory } from "./kimi-oauth-link.js";
 import { registerKimiPrivateHome } from "./kimi-auth-state.js";
 
-/** Plant home instructions because Kimi hermetic runs refuse project instructions. */
-export function plantKimiCanary(environment: NodeJS.ProcessEnv = process.env) {
+/**
+ * Where the session check's stand-in operator home goes, or undefined for
+ * the default place under the real brand home.
+ *
+ * The session check runs its sessions with HOME set to the stand-in. On
+ * macOS the real brand home lies in the account home, and scode 0.6.6 and
+ * newer block the whole account home when HOME names another directory. A
+ * stand-in under the real brand home was then blocked with everything in it:
+ * the hermetic session's private home sat inside it, and Kimi's first write
+ * failed (`EPERM: operation not permitted, mkdir '<private home>/.kimi-code'`,
+ * live gate of 2026-12-24). A grant does not repair it: scode 0.7.2 writes no
+ * ancestor metadata rules for a read-write `--allow` under a blocked parent,
+ * so Kimi's `fs.watch` of its home still fails. The temp root is outside the
+ * account home, so a stand-in there keeps working.
+ *
+ * Linux keeps the default: scode mounts a fresh `/tmp` there, which would
+ * hide a home created under the temp root (src/hermetic-home.ts).
+ */
+export function kimiSessionCanaryParent(
+  platform: NodeJS.Platform = process.platform,
+  temp: string = tmpdir()
+): string | undefined {
+  return platform === "darwin" ? temp : undefined;
+}
+
+/** Plant home instructions because Kimi hermetic runs refuse project instructions.
+ * `scratchParent` moves the planted tree out of the real brand home (kimiSessionCanaryParent). */
+export function plantKimiCanary(environment: NodeJS.ProcessEnv = process.env, scratchParent?: string) {
   const source = join(environment.HOME || homedir(), ".kimi-code");
-  const root = mkdtempSync(join(prepareRunDirParent(source, ".codemux-canary"), runDirectoryPrefix()));
-  trackScratchRemoval(root);
+  const root = scratchParent === undefined
+    ? mkdtempSync(join(prepareRunDirParent(source, ".codemux-canary"), runDirectoryPrefix()))
+    : createCanaryScratch(join(scratchParent, "codemux-kimi-session-canary-"));
+  // createCanaryScratch tracks its own root; tracking it twice would leave
+  // one exit listener behind.
+  if (scratchParent === undefined) trackScratchRemoval(root);
   let forget: (() => void) | undefined;
   const cleanup = () => {
     forget?.();

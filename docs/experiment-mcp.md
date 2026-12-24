@@ -230,9 +230,20 @@ The generated entry has this shape; the URL and token are unique per run:
 {"mcpServers":{"experiment":{
   "url":"http://127.0.0.1:<port>/mcp",
   "headers":{"Authorization":"Bearer <per-run-token>"},
-  "startupTimeoutMs":120000,"toolTimeoutMs":7200000
+  "startupTimeoutMs":120000,"toolTimeoutMs":7200000,"deferred":false
 }}}
 ```
+
+`"deferred": false` keeps the experiment tools in every request. For a model
+that declares the `dynamically_loaded_tools` capability, Kimi defers the tools
+of an MCP server by default (`config.deferred ?? defaultDeferred ?? true` in
+its connection manager): the request then carries only the built-in
+`select_tools`, and the model must load each tool by name first. Kimi sends
+`select_tools` to such a model whatever the profile's `tools` allowlist says,
+so the experiment profile also denies it with `disallowedTools:
+["select_tools"]`. Both settings were read in Kimi 2.10.0 and 2.11.0 and
+checked live on both on December 24, 2026; a model without the capability
+ignores them.
 
 For experiments, `--tools none` excludes all built-in tools while the agent
 profile permits `mcp__<sanitized-server>__*`. Kimi's tool manager applies MCP
@@ -265,6 +276,8 @@ An error step without usage and without calls records `harness_retry` with its U
 Final verification requires `sessions/<workspace>/session_<id>/agents/main/wire.jsonl` to match the native session hint.
 It uses the same cursor and checks the complete wire log against server results and turn-end assistant/tool messages before cleanup. Stdout assistant call IDs, qualified names, and parsed arguments must match wire `tool.call` evidence. Missing, duplicate, or contradictory declarations fail with `protocol`. Assistant, tool, and resume-hint frames use the session parser grammar.
 Missing, duplicate, inconsistent, or incomplete evidence fails the run, except missing final usage on an actual timeout as described below.
+
+Kimi 2.6.0 stopped writing `agent.message.appended` records; through 2.5.2 the wire log repeated every assistant and tool message that way after the loop events. A wire log that holds no such record is verified from its loop events alone. The tool message content is the loop result's `output`, and `model_tool_result` then carries `source: "loop_tool_result"`. The raw argument string is the call's `argsRaw`, which Kimi 2.10.0 and newer write: it must parse to the recorded `args`, except for a call Kimi itself rejected for unparseable arguments. A log without `argsRaw` (2.6.0 through 2.9.1) has no raw string, so a call Kimi rejected fails there. The assistant message's content, usage, and message ID are no longer compared with the step, because the log no longer states them twice; the stdout comparison of assistant text and calls against the same steps is unchanged. A log that holds any `agent.message.appended` record is held to the message rules above in full.
 The native log is copied before private-home cleanup. The recording closes after cleanup, so a cleanup error produces a `failure` record and the same failure code in `run_end`. Capture failures preserve complete prefix events and replies before malformed or truncated lines. The failure result names the parse error and retains the session ID, effective model, and usage when the wire log is readable. The paired check validates its generated control before either probe starts. It adds `KIMI_CODE_HOME` only when absent and refuses a control that would exceed the 64-name environment limit.
 
 Kimi's model-bound bytes are **reconstructed**, unlike Claude's observed frames and Codex's rollout output item. The wire log does not contain the provider request. Codemux reproduces Kimi 2.3.2's `agent/contextMemory/toolResultRender.ts` and `agent/contextProjector/projection.ts`, using raw tool-message content and the loop result's `isError`, `durationMs`, and `note`. The producer is `agent/loop/loopService.ts`; `agent/contextMemory/loopEventFold.ts` attaches these fields. These paths are under `packages/agent-core-v2/src/`.
