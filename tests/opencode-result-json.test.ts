@@ -254,7 +254,10 @@ describe("OpenCode result-json CLI", () => {
   });
 
   test("plain-text stdout under --result-json fails loudly and keeps the raw text", async () => {
-    const fake = createFakeBinaryEnv({ opencode: "printf 'just text\\n'" });
+    // The fake reads its prompt before it answers, as OpenCode does. One
+    // that exits without reading it races codemux's write of the prompt,
+    // and a lost race is reported as a broken pipe, not as this failure.
+    const fake = createFakeBinaryEnv({ opencode: "cat > /dev/null; printf 'just text\\n'" });
     try {
       const result = await runCli(
         ["run", "-a", "opencode", "--no-sandbox", "--auto", "high", "--result-json", "-p", "test"],

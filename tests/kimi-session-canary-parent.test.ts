@@ -52,3 +52,10 @@ test("without a scratch parent the stand-in stays under the brand home", () => {
     planted.cleanup();
   }
 });
+
+test("a temp directory inside the account home is refused with the reason", () => {
+  expect(() => kimiSessionCanaryParent("darwin", "/account/tmp", "/account")).toThrow(/outside the account home/);
+  expect(() => kimiSessionCanaryParent("darwin", "/account", "/account")).toThrow(/outside the account home/);
+  expect(kimiSessionCanaryParent("darwin", "/accounting/tmp", "/account")).toBe("/accounting/tmp");
+  expect(kimiSessionCanaryParent("linux", "/account/tmp", "/account")).toBeUndefined();
+});

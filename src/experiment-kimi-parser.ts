@@ -270,8 +270,9 @@ export class KimiWireParser {
     }
     // The wire log names no Kimi version, so the log's own shape decides.
     // A log from Kimi 2.5.2 or older that was cut off before its first
-    // message record takes this path too; such a run ended abnormally and
-    // fails on the harness's exit status, not here.
+    // message record takes this path too and gets the loop-only checks.
+    // A run that crashed fails on the harness's exit status; a run cut off
+    // by its timeout is accepted on what its loop events show.
     if (this.messageRecords === 0) {
       for (const step of completed) for (const call of step.calls) loopOnlyCall(call, this.record);
       this.verified = completed;

@@ -5,7 +5,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { kimiLoginConfig } from "../src/kimi-hermetic.js";
-import { holdsProviderKey, seedKimiCallerConfig } from "../src/session/kimi-caller-config.js";
+import { loginOnlyConfig, seedKimiCallerConfig } from "../src/session/kimi-caller-config.js";
+
+/** Whether the operator config is held back: it has something a login does not write. */
+const holdsProviderKey = (config: string): boolean => loginOnlyConfig(config) === null;
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -110,4 +113,42 @@ test("credentials in an endpoint or on a model entry keep the config from being 
   expect(holdsProviderKey(provider + model + '[models."fixture/model-a".custom_headers]\nAuthorization = "Bearer fixture-token"\n')).toBe(true);
   // A model whose name holds such a word is only a name.
   expect(holdsProviderKey(provider + '[models."fixture/token-saver"]\nprovider = "managed:fixture"\nmodel = "token-saver"\ncapabilities = ["tool_use"]\n')).toBe(false);
+});
+
+test("round 4: token pointers, fragments, table-only model entries, and an unreadable operator config", () => {
+  const provider = '[providers."managed:fixture"]\ntype = "kimi"\napi_key = ""\n';
+  expect(holdsProviderKey(provider + '[providers."managed:fixture".oauth]\nstorage = "file"\nkey = "fixture"\n')).toBe(false);
+  expect(holdsProviderKey(provider + '[providers."managed:fixture".oauth]\naccess_token = "fixture-token"\n')).toBe(true);
+  expect(holdsProviderKey(provider + 'oauth = "fixture-token"\n')).toBe(true);
+  expect(holdsProviderKey(provider + 'base_url = "https://example.invalid/v1#key=fixture"\n')).toBe(true);
+  // A model entry made of tables only is still searched.
+  expect(holdsProviderKey(provider + '[models.x.api_key_holder]\nvalue = "fixture-secret"\n')).toBe(true);
+  // A field the list does not know is not copied either.
+  expect(holdsProviderKey(provider + '[models.x.limits]\nmax_output = 10\n')).toBe(true);
+  // An operator config that does not parse seeds nothing and refuses nothing.
+  const f = fixture("this is [not toml\n");
+  expect(seedKimiCallerConfig(f.operator, f.caller)).toBe(false);
+  expect(readdirSync(f.caller)).toEqual([]);
+});
+
+test("review of the follow-up: scalars under a table of entries, the sign-in host, and what is written", () => {
+  const provider = '[providers."managed:fixture"]\ntype = "kimi"\napi_key = ""\n';
+  // A scalar directly under `models` or `providers` is not an entry.
+  expect(holdsProviderKey(provider + '[models]\napi_key = "fixture-provider-key"\n')).toBe(true);
+  expect(holdsProviderKey('[providers]\napi_key = "fixture-provider-key"\n')).toBe(true);
+  // The sign-in host is checked like the endpoint.
+  const oauth = (host: string) => provider + `[providers."managed:fixture".oauth]\nstorage = "file"\nkey = "fixture"\noauth_host = "${host}"\n`;
+  expect(holdsProviderKey(oauth("https://auth.example.invalid"))).toBe(false);
+  expect(holdsProviderKey(oauth("https://user:fixture-pass@auth.example.invalid"))).toBe(true);
+  expect(holdsProviderKey(oauth("https://auth.example.invalid/?token=fixture"))).toBe(true);
+  // A key outside the four login tables is not written.
+  expect(holdsProviderKey(provider + 'telemetry = false\n')).toBe(true);
+  // What is written parses back to exactly the login fields.
+  const written = loginOnlyConfig('default_model = "fixture/model-a"\n' + oauth("https://auth.example.invalid") +
+    '[models."fixture/model-a"]\nprovider = "managed:fixture"\nmodel = "model-a"\nmax_context_size = 1000\ncapabilities = ["tool_use"]\n');
+  expect(Bun.TOML.parse(written!)).toEqual({
+    default_model: "fixture/model-a",
+    providers: { "managed:fixture": { type: "kimi", api_key: "", oauth: { storage: "file", key: "fixture", oauth_host: "https://auth.example.invalid" } } },
+    models: { "fixture/model-a": { provider: "managed:fixture", model: "model-a", max_context_size: 1000, capabilities: ["tool_use"] } },
+  });
 });

@@ -7,7 +7,7 @@
  * starts is the fixture under the running bun.
  */
 import { expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -403,7 +403,9 @@ test("plantSessionCanary redirects kimi's homes into scratch", () => {
     planted = plantSessionCanary("kimi");
     plantedHome = planted.env.HOME!;
     const brandHome = planted.env.KIMI_CODE_HOME!;
-    expect(plantedHome.startsWith(tmpdir())).toBe(true);
+    // Compared by resolved path: on macOS the temp directory is a link, and
+    // the kimi stand-in is planted under its resolved name.
+    expect(realpathSync(plantedHome).startsWith(realpathSync(tmpdir()))).toBe(true);
     expect(brandHome.startsWith(`${plantedHome}/`)).toBe(true);
     expect(readFileSync(join(brandHome, "AGENTS.md"), "utf8")).toContain(planted.marker);
     expect(existsSync(join(plantedHome, ".agents", "AGENTS.md"))).toBe(true);
@@ -419,7 +421,8 @@ test("plantSessionCanary carries agy's planted server name as a secret", () => {
   const planted = plantSessionCanary("agy");
   const plantedHome = planted.env.HOME!;
   try {
-    expect(plantedHome.startsWith(tmpdir())).toBe(true);
+    // Compared by resolved path: on macOS the temp directory is a link.
+    expect(realpathSync(plantedHome).startsWith(realpathSync(tmpdir()))).toBe(true);
     expect(readFileSync(join(plantedHome, ".gemini", "GEMINI.md"), "utf8")).toContain(planted.marker);
     expect(planted.secrets).toHaveLength(1);
     expect(planted.secrets[0]).toMatch(/^codemux-planted-/);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { KimiAdapter } from "./adapters/kimi.js";
@@ -9,6 +9,8 @@ import { readFileBytesBounded } from "./file-io.js";
 import { runDirectoryPrefix } from "./run-directory-owner.js";
 import { linkKimiOauthDirectory } from "./kimi-oauth-link.js";
 import { registerKimiPrivateHome } from "./kimi-auth-state.js";
+import { scodeAccountHome } from "./account-home.js";
+import { UsageRefusalError } from "./validation.js";
 
 /**
  * Where the session check's stand-in operator home goes, or undefined for
@@ -30,9 +32,22 @@ import { registerKimiPrivateHome } from "./kimi-auth-state.js";
  */
 export function kimiSessionCanaryParent(
   platform: NodeJS.Platform = process.platform,
-  temp: string = tmpdir()
+  temp: string = tmpdir(),
+  account: string | null = scodeAccountHome()
 ): string | undefined {
-  return platform === "darwin" ? temp : undefined;
+  if (platform !== "darwin") return undefined;
+  // A temp directory inside the account home (TMPDIR=~/tmp) would put the
+  // stand-in back under the blocked directory, and the check would fail
+  // with the EPERM this placement exists to avoid.
+  let resolved = temp;
+  try { resolved = realpathSync(temp); } catch { /* judged as written */ }
+  if (account !== null && (resolved === account || resolved.startsWith(`${account}/`))) {
+    throw new UsageRefusalError(
+      `kimi: the session check needs a temporary directory outside the account home, and TMPDIR resolves to ${resolved}; ` +
+        "run the check with TMPDIR unset or set outside the home"
+    );
+  }
+  return temp;
 }
 
 /** Plant home instructions because Kimi hermetic runs refuse project instructions.
