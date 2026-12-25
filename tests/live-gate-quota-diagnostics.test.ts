@@ -145,3 +145,31 @@ test("another codemux error after a refusal still clears it", async () => {
   const command = [process.execPath, "-e", `console.error(${JSON.stringify(refusal)}); console.error("codemux: agy malformed native event stream"); process.exit(3);`];
   expect(quotaRefusalIn(await new ProbeRunner().run(command, "OK", 5))).toBeNull();
 });
+
+test("a refused Cursor run keeps its quota refusal through the result parser's note, not through a refused signal (live gate of 2026-12-25)", async () => {
+  // Rows C and I ended with the result parser's note and were reported
+  // FAIL. Row F ended with the teardown's signal report; that one stays a
+  // FAIL, because processes of the run may still be alive.
+  const cursorRefusal = "ActionRequiredError: You've hit your usage limit You've saved $350 on API model usage this month.";
+  const closing = [
+    "codemux: cursor printed no result line, so this --result-json run carries no codemux block",
+    "codemux: droid printed no result line, so this --result-json run carries no codemux block",
+  ];
+  const runner = new ProbeRunner();
+  for (const line of closing) {
+    expect(isQuotaRefusalTrailer(line), line).toBe(true);
+    const command = [process.execPath, "-e", `console.error(${JSON.stringify(cursorRefusal)}); console.error(${JSON.stringify(line)}); process.exit(1);`];
+    expect(quotaRefusalIn(await runner.run(command, "OK", 5)), line).toBe("the provider refused the run: usage limit reached");
+  }
+  // These stay behavior failures: another agent's name, a cut note, and
+  // every report of a refused signal.
+  const signalReport = "codemux: could not send SIGKILL to process group 38440: kill() failed: EPERM: Operation not permitted";
+  const refusedThenSignal = [process.execPath, "-e", `console.error(${JSON.stringify(cursorRefusal)}); console.error(${JSON.stringify(signalReport)}); process.exit(1);`];
+  expect(quotaRefusalIn(await runner.run(refusedThenSignal, "OK", 5))).toBeNull();
+  for (const line of [
+    signalReport,
+    "codemux: claude printed no result line, so this --result-json run carries no codemux block",
+    "codemux: cursor printed no result line",
+    "codemux: could not send SIGKILL to child 38440: kill() failed: EPERM: Operation not permitted",
+  ]) expect(isQuotaRefusalTrailer(line), line).toBe(false);
+});

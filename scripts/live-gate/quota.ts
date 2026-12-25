@@ -55,9 +55,16 @@ export function providerQuotaRefusal(stderr: string): string | null {
  * - the agy isolation check's summary of a failed probe whose only
  *   non-text steps were `error_message`, and its verdict line when both
  *   the probe and the control failed.
+ * - the result parser's note that a `--result-json` run printed no result
+ *   line (Cursor, Droid): a refused run prints none (live gate of
+ *   2026-12-25, Cursor rows C and I).
+ * The teardown's report that a signal to the run's process group was
+ * refused is NOT a trailer: it can mean processes of the run are still
+ * alive, which is a failure of its own (review of 2.3.1).
  * Any other line after a refusal makes the run a behavior failure.
  */
 export function isQuotaRefusalTrailer(line: string): boolean {
+  if (/^codemux: (?:cursor|droid) printed no result line, so this --result-json run carries no codemux block$/.test(line)) return true;
   if (line === `codemux: agy ${agyToolsNoneRefusal(["error_message"])}`) return true;
   if (/^(?:HERMETIC|TOOLS) agy: FAIL \(probe failed, control failed\)$/.test(line)) return true;
   const summary = /^probe summary: (\{.*\})$/.exec(line);
