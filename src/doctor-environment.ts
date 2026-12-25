@@ -228,7 +228,11 @@ export const scodeEnvironmentRow = async (facts: ScodeFacts, platform: NodeJS.Pl
   let severity: RowSeverity = "ok";
   if (facts.path !== null) {
     try {
-      await assertScodeKeepEnvSupport(facts.path, process.cwd(), undefined, {
+      // The probe runs scode itself, and scode refuses to start without a
+      // usable HOME: give it this process's environment, scrubbed like the
+      // namespace probe's, never an empty one.
+      const probeEnv = withoutAmbientScodeEnv(process.env as unknown as Record<string, string>);
+      await assertScodeKeepEnvSupport(facts.path, process.cwd(), probeEnv, {
         scrubEnv: false,
         untrusted: false,
       });

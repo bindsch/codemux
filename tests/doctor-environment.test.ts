@@ -224,6 +224,39 @@ describe("the scode environment row", () => {
   });
 });
 
+describe("the --keep-env probe's environment", () => {
+  test("the probe gives scode this process's HOME, so a scode that refuses an empty environment still answers", async () => {
+    // The real scode exits 1 with "unsafe HOME" before it reads its
+    // arguments when HOME is unset; doctor then reported a false
+    // "--keep-env unsupported" on every machine.
+    const dir = fakeBin({
+      scode: `if [ -z "\${HOME:-}" ]; then printf 'scode: unsafe HOME\\n' >&2; exit 1; fi; ` +
+        `if [ "$1" = "--help" ]; then printf 'usage: scode [--keep-env NAME]\\n'; exit 0; fi; exit 0`,
+    });
+    const row = await scodeEnvironmentRow(facts({ path: join(dir, "scode") }));
+    expect(row.detail).toContain("--keep-env supported");
+    expect(row.detail).not.toContain("--keep-env unsupported");
+  });
+
+  test("the probe gets HOME but no ambient SCODE_ variable", async () => {
+    // Fails with an empty environment (no HOME), and would fail if the
+    // probe's own scrub (buildSandboxEnv) let the SCODE_ variable through.
+    const dir = fakeBin({
+      scode: `if [ -z "\${HOME:-}" ] || [ -n "\${SCODE_ACCOUNT_FILE:-}" ]; then exit 1; fi; ` +
+        `if [ "$1" = "--help" ]; then printf 'usage: scode [--keep-env NAME]\\n'; exit 0; fi; exit 0`,
+    });
+    const saved = process.env.SCODE_ACCOUNT_FILE;
+    process.env.SCODE_ACCOUNT_FILE = join(dir, "sink");
+    try {
+      const row = await scodeEnvironmentRow(facts({ path: join(dir, "scode") }));
+      expect(row.detail).toContain("--keep-env supported");
+    } finally {
+      if (saved === undefined) delete process.env.SCODE_ACCOUNT_FILE;
+      else process.env.SCODE_ACCOUNT_FILE = saved;
+    }
+  });
+});
+
 describe("the Keychain read", () => {
   test("native credential status is always skipped without spawning", async () => {
     const runner = spyOn(processRunner, "runCapturedCommand").mockImplementation(() => { throw new Error("forbidden"); });
