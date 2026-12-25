@@ -26,7 +26,7 @@ const ALLOWED: readonly { file: string; line: RegExp; why: string }[] = [
     why: "getconf(1) by absolute path: prints one path" },
   { file: "src/process-table.ts", line: /Bun\.spawnSync\(\["\/bin\/ps", "-A"/,
     why: "ps(1) by absolute path: lists processes" },
-  { file: "src/process-table.ts", line: /Bun\.spawnSync\(\["\/bin\/ps", "-x", "-o", "stat=", "-g", String\(pgid\)\]/,
+  { file: "src/process-table.ts", line: /Bun\.spawn\(\["\/bin\/ps", "-x", "-o", "stat=", "-g", String\(pgid\)\]/,
     why: "ps(1) by absolute path: prints the states of one process group's members" },
   { file: "src/pi-mcp-stdio.ts", line: /^import type \{ spawn as nodeSpawn \} from "node:child_process";$/,
     why: "a type import; the function runs inside Pi as extension code, in a process a guarded spawn started" },

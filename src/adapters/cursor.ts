@@ -18,6 +18,8 @@ import type {
   RunResult,
 } from "../types.js";
 import { fileStoreLoginState, loginHome, type LoginState } from "../harness-health.js";
+import { cursorAutoReviewStop } from "../cursor-auto-review.js";
+import type { StderrStopRule } from "../process-stderr-stop.js";
 
 /**
  * The explicit opt-in for the desktop `cursor agent` entry point: the
@@ -210,6 +212,12 @@ export class CursorAdapter extends BaseAdapter {
       case "high":
         return ["--force"];
     }
+  }
+
+  /** Medium rides `--auto-review`, which Cursor may refuse after launch
+   * and replace with Allowlist: stop that run (src/cursor-auto-review.ts). */
+  override stderrStopRule(request: RunRequest): StderrStopRule | undefined {
+    return cursorAutoReviewStop(request.autonomy, request.model);
   }
 
   /**

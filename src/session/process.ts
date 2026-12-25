@@ -8,6 +8,7 @@ import type { SessionChildOutcome } from "./process-outcome.js";
 import { SessionWriter, type WriteLineResult } from "./process-outbound.js";
 import { excerptOf, type SessionFatal } from "./process-fatal.js";
 import { SessionStopSignals } from "./shutdown-kill.js";
+import { passStderrThrough } from "./stderr-watch.js";
 
 export { buildSessionEnded, harnessFailed, shutdownRequested, type SessionChildOutcome } from "./process-outcome.js";
 export {
@@ -61,6 +62,8 @@ export interface SessionProcessOptions {
   /** Tier-3 framing failure; fired at most once, and no line is delivered
    * after it. The caller ends the session; this layer keeps draining. */
   onFatal: (fatal: SessionFatal) => void;
+  /** Stderr stop rule only: stderr is piped, passed through, each decoded piece handed here. Absent: inherited. */
+  onStderr?: (stderr: string) => void;
   graceMs?: number;
   /** This spawn's own executable resolutions (spawn.ts), so the
    * pre-spawn re-stat pins them like the run path's: the required paths
@@ -123,7 +126,7 @@ export class SessionProcess {
   private childExited = false;
 
   /** Resolved when the child has exited, the grace has run its course, the
-   * tree has been SIGKILLed, and stdout is drained or abandoned. */
+   * tree has been SIGKILLed, and stdout and a piped stderr are drained or abandoned. */
   settled: Promise<void>;
   /** The child's exit outcome, available once the child exits. */
   exited: Promise<SessionChildOutcome>;
@@ -155,12 +158,12 @@ export class SessionProcess {
     this.proc = spawnGuarded(options.command, {
       cwd: options.cwd,
       stdout: "pipe",
-      // Passed through, as `run` passes it: the harness's own diagnostics
-      // (an expired login, a refused model or resume id) reach the
-      // operator on codemux's stderr as they happen. Never parsed (design
-      // §4.6); the event stream on stdout is unaffected (review live17 —
-      // the old pipe captured it and nothing ever read the capture).
-      stderr: "inherit",
+      // The harness's own diagnostics (an expired login, a refused model or
+      // resume id) reach the operator on codemux's stderr as they happen.
+      // Inherited and never read, except under a stderr stop rule: then it
+      // is piped, every byte is still written through, and the decoded lines
+      // are shown to the rule, which can end the session (stderr-watch.ts).
+      stderr: options.onStderr === undefined ? "inherit" : "pipe",
       stdin: "pipe",
       env: options.env,
       detached: useProcessGroup,
@@ -191,7 +194,8 @@ export class SessionProcess {
         signal: this.proc.signalCode as string | null,
       };
     });
-    this.settled = this.runEndPath(stdoutDone);
+    const stderrDone = options.onStderr && passStderrThrough(this.proc.stderr as ReadableStream<Uint8Array>, options.onStderr, giveUp);
+    this.settled = this.runEndPath(Promise.all([stdoutDone, stderrDone]).then(() => {})); // both reads end before `settled`
   }
 
   writeLine(line: string): WriteLineResult {
@@ -465,7 +469,7 @@ export class SessionProcess {
     if (this.stopSampleTimer !== null) { clearTimeout(this.stopSampleTimer); this.stopSampleTimer = null; }
   }
 
-  private async runEndPath(stdoutDone: Promise<void>): Promise<void> {
+  private async runEndPath(readsDone: Promise<void>): Promise<void> {
     try {
       await this.exited;
       // Grace that was never armed has already run out; the wait returns
@@ -473,9 +477,10 @@ export class SessionProcess {
       await waitForDescendantsGrace(this.target, this.killDeadline);
       signalProcess(this.target, "SIGKILL", "tree");
       // The tree is dead; give whatever still holds stdout a moment to
-      // close it, then abandon the reader so settled always resolves.
-      const giveUpTimer = setTimeout(() => this.giveUpReads(), sessionPipeGiveUpMs());
-      await Promise.all([stdoutDone, this.writer.settled(sessionPipeGiveUpMs())]);
+      // close it, then abandon the readers so settled always resolves.
+      const giveUpMs = sessionPipeGiveUpMs(); // one read: the timer and the writer's wait agree
+      const giveUpTimer = setTimeout(() => this.giveUpReads(), giveUpMs);
+      await Promise.all([readsDone, this.writer.settled(giveUpMs)]);
       clearTimeout(giveUpTimer);
     } finally {
       this.stopCapture();

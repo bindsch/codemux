@@ -1,6 +1,6 @@
 import { executableCheck, resolveTrustedExecutable } from "./executable-security.js";
 import { compareVersions } from "./harness-compatibility.js";
-import { internalBoundMs } from "./throttle.js";
+import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
 import { OUTPUT_LIMIT_EXIT_CODE, runCapturedCommand, validateTimeout } from "./process-runner.js";
 import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS } from "./process-runner-exit.js";
 import { runOutputProbe, versionAnswer } from "./output-probe.js";
@@ -74,10 +74,61 @@ export const getUsagemuxProcessTimeout = (providerTimeoutMs: number): number =>
  * configured value times the throttle factor, never past the most
  * usagemux accepts. A value that is already invalid (zero, negative, over
  * the maximum) is returned as it is, so validation still refuses it. */
-export const scaledUsageTimeoutMs = (configuredMs: number): number => {
+export const scaledUsageTimeoutMs = (configuredMs: number): number =>
+  cappedUsageTimeoutMs(configuredMs, internalBoundMs(configuredMs));
+
+const cappedUsageTimeoutMs = (configuredMs: number, scaledMs: number): number => {
   const maxMs = MAX_USAGE_TIMEOUT_SECONDS * 1_000;
   if (!(configuredMs > 0) || configuredMs > maxMs) return configuredMs;
-  return Math.min(internalBoundMs(configuredMs), maxMs);
+  return Math.min(scaledMs, maxMs);
+};
+
+/** The usagemux query of one `doctor` usage row, and what a launch accepts. */
+export interface DoctorUsageBudget {
+  /** The launch gate's usagemux timeout: `quota.timeoutSeconds`, scaled,
+   * at most 300 s. Null without a quota policy. */
+  configuredSeconds: number | null;
+  /** usagemux's shutdown grace in force. */
+  graceSeconds: number;
+  /** The longest answer a launch accepts: its usagemux timeout plus the
+   * grace. This is a bound on the process, so it can pass 300 s. */
+  launchBudgetSeconds: number | null;
+  /** The timeout `doctor` gives usagemux: the launch budget or the client's
+   * known answer time, whichever is longer, at most the 300 s usagemux
+   * accepts as its own timeout. */
+  queryMs: number;
+  /** The bound on doctor's usagemux process: the query timeout plus the
+   * grace, the same sum a launch allows its own query. */
+  processMs: number;
+}
+
+/** Two limits apply and they are different things. usagemux's own
+ * `--timeout` is at most 300 s, for a launch and for doctor alike. The
+ * process is allowed that timeout plus the shutdown grace, so a launch
+ * accepts an answer up to 320 s on a throttled host (300 s plus the 20 s
+ * scaled grace). Doctor's process is allowed at least as long as a
+ * launch's, so the row never cuts off a read that a launch accepts.
+ * Every value comes from one reading of the throttle factor. */
+export const doctorUsageBudget = (
+  policySeconds: number | null,
+  clientSeconds: number,
+  bounds: BoundsReader = internalBoundsMs
+): DoctorUsageBudget => {
+  const policyMs = policySeconds === null ? 0 : policySeconds * 1_000;
+  const [scaledPolicyMs, scaledClientMs, graceMs] = bounds(policyMs, clientSeconds * 1_000, USAGEMUX_SHUTDOWN_GRACE_MS);
+  const configuredMs = policySeconds === null ? null : cappedUsageTimeoutMs(policyMs, scaledPolicyMs);
+  const launchBudgetMs = configuredMs === null ? null : configuredMs + graceMs;
+  const queryMs = Math.min(
+    MAX_USAGE_TIMEOUT_SECONDS * 1_000,
+    Math.max(launchBudgetMs ?? 0, cappedUsageTimeoutMs(clientSeconds * 1_000, scaledClientMs))
+  );
+  return {
+    configuredSeconds: configuredMs === null ? null : configuredMs / 1_000,
+    graceSeconds: graceMs / 1_000,
+    launchBudgetSeconds: launchBudgetMs === null ? null : launchBudgetMs / 1_000,
+    queryMs,
+    processMs: queryMs + graceMs,
+  };
 };
 
 export const buildUsagemuxArguments = (

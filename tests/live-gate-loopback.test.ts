@@ -393,7 +393,10 @@ test("probe H2's launch is bounded apart from --timeout: the request log is the 
     await runProbes([factsFor("claude")], parseOptions(["--probe", "H2", "--timeout", "600"], ""), stub, reportDirectory, fixture.env);
     await runProbes([factsFor("claude")], parseOptions(["--probe", "H2", "--timeout", "10"], ""), stub, reportDirectory, fixture.env);
     expect(LOOPBACK_TIMEOUT_SECONDS).toBe(120);
-    expect(seen).toEqual([{ timeout: "120", outer: 150 }, { timeout: "10", outer: 40 }]);
+    // The outer allowance: the launch's bound, claude's version probes
+    // (30 s and the 90 s retry), the five scode probes of a sandboxed
+    // launch (30 s each), and the 30 s grace.
+    expect(seen).toEqual([{ timeout: "120", outer: 120 + 120 + 150 + 30 }, { timeout: "10", outer: 10 + 120 + 150 + 30 }]);
   } finally {
     rmSync(reportDirectory, { recursive: true, force: true });
   }

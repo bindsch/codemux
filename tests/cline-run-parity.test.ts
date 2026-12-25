@@ -247,7 +247,7 @@ describe("Cline provider and hermetic configuration", () => {
     expect(new ClineAdapter({}).prepareTuiEnvironment().env).toEqual({});
     new ClineAdapter({}).prepareTuiEnvironment().finalize();
     expect(new ClineAdapter({}).prepareRun({ agent: "cline", prompt: "p" })).toEqual({});
-    expect(new ClineAdapter({}).getRunEnv({ agent: "cline", prompt: "p" })).toEqual({});
+    expect(new ClineAdapter({}).getRunEnv({ agent: "cline", prompt: "p" })).toEqual({ CLINE_TRUST_WORKSPACE: "1" });
   });
 
   test("runs a fake binary on a fake PATH with prompt bytes on stdin", async () => {

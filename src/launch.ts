@@ -388,11 +388,7 @@ export async function launchRunRequest(
     // revalidated immediately before the spawn. The gate has already
     // refused a redirect it could not resolve, so null only
     // means no redirect is active.
-    const redirectCheck = launchRedirectCheck(
-      adapter.id,
-      envArg,
-      effectiveWorkingDirectory(options.cwd)
-    );
+    const redirectCheck = launchRedirectCheck(adapter.id, envArg, effectiveWorkingDirectory(options.cwd));
     // The direct path's `captured` rule, mirrored: a capture failure of a
     // run that spawned (scode included) or a processRunResult throw owes
     // the failure receipt; a refusal before the spawn (a missing scode,
@@ -424,7 +420,7 @@ export async function launchRunRequest(
       // The repeating decline carrier (review round 153): aider's canned
       // negatives feed the child for its whole lifetime, never a one-shot
       // block whose EOF a yes-default prompt would read as acceptance.
-      adapter.stdinRepeats(request),
+      adapter.stdinFromFile(request) ? "file" : adapter.stdinRepeats(request),
       // The redirect target's pin, captured above: revalidated immediately
       // before the spawn (review round 331, item 5).
       redirectCheck,
@@ -438,7 +434,9 @@ export async function launchRunRequest(
           },
           options: { cwd: options.cwd, sandboxed: true, autonomy: options.requestedAutonomy,
             sandboxOptions: resolvedPolicy, envOmissions: adapter.getEnvOmissions() } };
-      }
+      },
+      // The adapter's stderr stop rule, as the direct path passes it.
+      adapter.stderrStopRule(request)
     );
     if (options.printSandbox) {
       // The argv was already printed inside the runner (after every probe

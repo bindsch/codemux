@@ -6,7 +6,7 @@ import { collectCodexNativeCost } from "../codex-native-cost.js";
 import { withKimiPrivateState } from "../kimi-auth-state.js";
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
 import { runSlotExemption } from "../environment.js";
-import { runCapturedCommand } from "../process-runner.js";
+import { runWithStderrStopRetry } from "../process-stderr-retry.js";
 import {
   trustCheckedCommandChecks,
   trustCheckedCommandPaths,
@@ -63,19 +63,25 @@ export async function runDirect(
     cwd
   );
   const stdinInput = adapter.getStdinInput(request);
-  const raw = await withKimiPrivateState(originalCommand, env, cwd, (publishState) => runCapturedCommand(command, {
+  const raw = await withKimiPrivateState(originalCommand, env, cwd, (publishState) => runWithStderrStopRetry(command, {
     cwd,
     env,
     stdinInput,
     // The adapter's repeating rule (review round 153): the run path and
     // the sandboxed path in launch.ts feed the same carrier.
     stdinRepeats: adapter.stdinRepeats(request),
+    // Cline reads its prompt only from a stdin that is a file or a FIFO.
+    stdinFile: adapter.stdinFromFile(request),
     timeoutMs: request.timeoutMs,
     // A harness whose stream outgrows the capture bound (opencode's JSON
     // event lines carry every tool's output) hung its fold on the context;
     // the runner streams stdout through it, and processRunResult reads the
     // folded reply and usage back off the same object (review ul4).
     stdoutSink: context.stdoutSink,
+    // A harness that reports on stderr that it cannot honor the launch
+    // (Cursor's Auto-review fallback) is stopped instead of run to the
+    // timeout; the sandboxed path in launch.ts passes the same rule.
+    stderrStop: adapter.stderrStopRule(request),
     onSignaled: async () => { try { publishState(); } finally { await onSignaled(); } },
     requiredPaths,
     checks: [

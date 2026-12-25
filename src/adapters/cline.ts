@@ -23,6 +23,38 @@ import type {
   RunResult,
 } from "../types.js";
 
+/**
+ * Cline 3.0.77 refuses a headless prompt in a folder that is not on its
+ * trusted list: "<cwd> is not a trusted folder. Run `cline` there in a
+ * terminal to trust it, or set CLINE_TRUST_WORKSPACE=1." (installed
+ * cli-darwin-arm64 3.0.77 binary, `ensureWorkspaceTrusted`, read
+ * 2026-12-25). The check is a start gate only. It passes when the variable
+ * is "1", when the folder is listed in
+ * `<CLINE_DATA_DIR>/settings/trusted-workspaces.json`, or when the folder
+ * is inside the Cline directory; nothing else reads the list, so trust does
+ * not change what Cline loads. A trusted folder's rules, skills, hooks,
+ * plugins, workflows and agents load from the same paths as in 3.0.74
+ * (`AGENTS.md`, `.clinerules`, `.cline`, `.claude/skills`, `.agents/skills`).
+ * `--acp` (sessions) returns before the check.
+ *
+ * Every headless run sets the variable (getRunEnv). The operator chose the
+ * directory on codemux's command line, and codemux's own checks decide what
+ * a run may load from it: validateRunRequest refuses project hooks, plugins,
+ * MCP and settings (in every mode but --experiment-project-settings, whose
+ * purpose is to load them), and a hermetic run also refuses each
+ * instruction path above. The variable is set for this run only: nothing
+ * is written to Cline's trusted list. A session's child carries it as well,
+ * because its environment is getRunEnv's; `--acp` does not read it.
+ *
+ * No TUI launch sets it, because there Cline asks the person at the
+ * terminal. The plain TUI takes its environment from prepareTuiEnvironment
+ * and the Playwright-MCP TUI from getTuiLaunchEnv (src/cline-tui.ts);
+ * neither includes this constant. The Playwright-MCP TUI took getRunEnv's
+ * environment before review round 1 of release 2.3.0 and so skipped
+ * Cline's question.
+ */
+export const CLINE_WORKSPACE_TRUST_ENV: Readonly<Record<string, string>> = { CLINE_TRUST_WORKSPACE: "1" };
+
 export class ClineAdapter extends BaseAdapter {
   // The environment the adapter sees is the one its factory was handed:
   // `verify` passes only PATH so an exported override cannot
@@ -101,12 +133,15 @@ export class ClineAdapter extends BaseAdapter {
     // A space satisfies that guard without exposing the caller's prompt in argv.
     // main.ts:1142-1152 appends the piped prompt after two newlines (read 2026-11-09):
     // https://github.com/cline/cline/blob/cli-v3.0.74/apps/cli/src/main.ts#L1142-L1152
+    // 3.0.77 reads stdin only when it is a FIFO or a regular file, so the
+    // prompt rides a file (stdinFromFile below, src/process-stdin-file.ts).
     cmd.push("--", " ");
     // Keep the private HOME authoritative when a check adds its control HOME.
     return request.hermetic ? ["env", `HOME=${hermeticHome!}`, ...cmd] : cmd;
   }
 
   override getStdinInput(request: RunRequest): string { return request.prompt; }
+  override stdinFromFile(_request: RunRequest): boolean { return true; }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: ClineRunContext): RunResult {
     // The answer replaces the --json capture; the hermetic check scans the
@@ -225,6 +260,17 @@ export class ClineAdapter extends BaseAdapter {
   }
 
   override getRunEnv(request: RunRequest, context?: ClineRunContext): Record<string, string> {
+    return { ...CLINE_WORKSPACE_TRUST_ENV, ...this.preparedEnv(request, context) };
+  }
+
+  /** The environment of a TUI launch prepared with prepareRun (the
+   * Playwright-MCP TUI): the private configuration's variables and never
+   * the workspace trust variable, so Cline asks the person at the terminal. */
+  getTuiLaunchEnv(request: RunRequest, context?: ClineRunContext): Record<string, string> {
+    return this.preparedEnv(request, context);
+  }
+
+  private preparedEnv(request: RunRequest, context?: ClineRunContext): Record<string, string> {
     if ((request.hermetic || request.tools === "none" || request.experimentMcp || request.web === false || request.enablePlaywrightMcp || clineProvider(this.environment) !== null) && !context?.clineConfig) {
       throw new Error("cline launch has no prepared configuration");
     }

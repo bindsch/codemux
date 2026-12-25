@@ -194,6 +194,9 @@ describe("no call site reads a raw internal bound", () => {
         for (const line of lines) {
           const fine =
             line.includes("internalBoundMs(") ||
+            line.includes("internalBoundsMs(") ||
+            // A `bounds: BoundsReader` parameter, which defaults to internalBoundsMs.
+            /\bbounds\(/.test(line) ||
             new RegExp(`^(export )?const ${name} = `).test(line) ||
             /^\s*(import|export) /.test(line) ||
             // A line of an import or export list: names only.

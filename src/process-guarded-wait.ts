@@ -26,12 +26,13 @@ const TIMEOUT_EXIT_CODE = 124;
  */
 function forceKillAfterGrace(
   target: TerminationTarget,
-  termScope: "process" | "tree"
+  termScope: "process" | "tree",
+  graceMs: number
 ): ReturnType<typeof setTimeout> {
   signalProcess(target, "SIGTERM", termScope);
   return setTimeout(
     () => signalProcess(target, "SIGKILL", "tree"),
-    forceKillDelayMs()
+    graceMs
   );
 }
 
@@ -89,10 +90,12 @@ export async function guardedWait(
       signalProcess(target, "SIGTERM", "tree");
       return; // the existing descendant grace deadline still owns SIGKILL
     }
-    forceKillTimer = forceKillAfterGrace(target, "process");
+    // One read of the grace: the SIGKILL timer and the deadline agree.
+    const graceMs = forceKillDelayMs();
+    forceKillTimer = forceKillAfterGrace(target, "process", graceMs);
     // Measured from SIGTERM delivery, after the table read inside it, so a
     // slow enumeration cannot eat into the grace period.
-    forceKillDeadline = performance.now() + forceKillDelayMs();
+    forceKillDeadline = performance.now() + graceMs;
   };
   let sigintCount = 0;
   let sigintTimer: ReturnType<typeof setTimeout> | null = null;

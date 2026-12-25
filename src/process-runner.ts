@@ -4,6 +4,7 @@ import { assertExecutablesUnchanged, type ExecutableCheck } from "./executable-s
 import { captureLimitFailure, OutputLimitError, readBounded } from "./process-capture.js";
 import { trackStdinDelivery } from "./process-stdin.js";
 import { writeRunStdin } from "./process-stdin-repeat.js";
+import { withSpawnStdin, type SpawnStdin } from "./process-stdin-file.js";
 import { beginCapturedCommand, endCapturedCommand, neverSettles, noteSignaledRun, signalShutdownPending } from "./process-runner-signals.js";
 export { hasActiveCapturedCommand, hasActiveSignalOwner } from "./process-runner-signals.js";
 export { guardedWait } from "./process-guarded-wait.js";
@@ -12,22 +13,22 @@ import { createTerminationTarget, waitForDescendantsGrace, type TerminationTarge
 import { spawnGuarded, spawnScodeProbe } from "./guarded-spawn.js";
 import { precheckChildKeychainHomes } from "./darwin-keychain-home.js";
 import type { RunResult } from "./types.js";
+import { STDERR_STOP_EXIT_CODE, stderrStopObserver, type StderrStopRule } from "./process-stderr-stop.js";
 
 export const DEFAULT_RUN_TIMEOUT_MS = 30 * 60 * 1000;
 export const MAX_ARGV_PROMPT_BYTES = 32 * 1024;
 export const MAX_RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 // The termination timing constants, the signal exit code, and the signaled
-// exit tail live in process-runner-exit.ts (split at the 500-line cap,
-// review round 401, item 2); re-exported here so every existing import
-// path is unchanged.
+// exit tail live in process-runner-exit.ts (split at the 500-line cap, review
+// round 401, item 2); re-exported here so every existing import path is unchanged.
 export {
   BRIDGE_CLOSE_ABANDON_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE,
   bridgeCloseAbandonMs, forceKillDelayMs, pipeGiveUpMs,
 } from "./process-runner-exit.js";
 import {
   forceKillDelayMs,
-  pipeGiveUpMs,
+  pipeGiveUpMs, terminationBounds,
   SIGNAL_EXIT_CODE,
   signaledPeerWaitMs,
   exitSignaledRun,
@@ -73,15 +74,8 @@ export interface StdoutSink {
 }
 
 export function validateTimeout(timeoutMs: number): void {
-  if (
-    !Number.isFinite(timeoutMs) ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs <= 0 ||
-    timeoutMs > MAX_RUN_TIMEOUT_MS
-  ) {
-    throw new Error(
-      `timeoutMs must be an integer from 1 to ${MAX_RUN_TIMEOUT_MS}`
-    );
+  if (!Number.isFinite(timeoutMs) || !Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_RUN_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be an integer from 1 to ${MAX_RUN_TIMEOUT_MS}`);
   }
 }
 
@@ -96,12 +90,17 @@ export interface CapturedCommandOptions {
    * round 153; src/process-stdin-repeat.ts). Default false: one write,
    * then the half-close. */
   stdinRepeats?: boolean;
+  /** The adapter's `stdinFromFile`: stdin is an unnamed regular file holding `stdinInput` (process-stdin-file.ts). */
+  stdinFile?: boolean;
   timeoutMs?: number;
   /** Consumes stdout incrementally instead of capturing it whole; stderr is
    * captured normally either way. */
   stdoutSink?: StdoutSink;
   /** One-shot probes only: complete stdout permits success at the deadline. */
   outputComplete?: (stream: "stdout" | "stderr", output: string, ended: boolean) => boolean;
+  /** Shown the child's stderr line by line (stderrStopScanner); a reason stops
+   * this run's own process group and fails the run with it (process-stderr-stop.ts). */
+  stderrStop?: StderrStopRule;
   /** Called when a signal to codemux stops the run, right before the
    * runner exits 143. Await adapter cleanup and write the call receipt,
    * since the launch path never resumes. Rejections and waits beyond
@@ -148,6 +147,8 @@ export async function runCapturedCommand(
   if (!options.scodeProbe) precheckChildKeychainHomes(command, options.env, options.cwd);
   assertExecutablesUnchanged(command, "command", options.requiredPaths, options.checks);
   let timedOut = false;
+  let stopReason = null as string | null;
+  const stopScan = stderrStopObserver(options.stderrStop); // new lines only, never all of stderr again
   let outputCompleted = false;
   let stoppingCompletedLeader = false;
   let leaderExit: number | undefined;
@@ -190,14 +191,15 @@ export async function runCapturedCommand(
     // Arm forced reaping before protocol code can throw; the server gets
     // SIGTERM before the harness, so it stops accepting work first.
     if (firstTermination) {
-      forceKillDeadline = performance.now() + forceKillDelayMs();
+      const { forceKillMs, giveUpMs } = terminationBounds(); // one read: the three waits agree
+      forceKillDeadline = performance.now() + forceKillMs;
       if (!cleanupStarted) {
-        forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), forceKillDelayMs());
+        forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), forceKillMs);
         giveUpTimer = setTimeout(() => {
           pipesAbandoned = true;
           giveUpReads();
           giveUpExit();
-        }, forceKillDelayMs() + pipeGiveUpMs());
+        }, giveUpMs);
       }
     }
     try { options.stdoutSink?.terminateProtocol?.({ timedOut }); }
@@ -244,9 +246,9 @@ export async function runCapturedCommand(
           streamName === "stdout" ? options.stdoutSink : undefined,
           () => ({ timedOut, aborted: captureFailed || signaled }),
           (output, ended) => {
-            if (!terminationStarted && !signaled && !captureFailed && options.outputComplete) {
-              outputCompleted = options.outputComplete(streamName, output, ended);
-            }
+            if (terminationStarted || signaled || captureFailed) return;
+            if (options.outputComplete) outputCompleted = options.outputComplete(streamName, output, ended);
+            if (streamName === "stderr" && (stopReason = stopScan(output)) !== null) terminateRun();
           }
         ),
       };
@@ -271,17 +273,16 @@ export async function runCapturedCommand(
     if (timeoutTimer !== null) clearTimeout(timeoutTimer);
     timeoutTimer = null;
   };
-  const needsStdin = options.stdinInput != null || Boolean(options.stdoutSink?.start);
-  let spawned: Bun.Subprocess<"pipe" | "ignore", "pipe", "pipe"> | undefined;
+  let spawned: Bun.Subprocess<SpawnStdin, "pipe", "pipe"> | undefined;
   try {
-    spawned = (options.scodeProbe ? spawnScodeProbe : spawnGuarded)(command, {
+    spawned = withSpawnStdin(options, (stdin) => (options.scodeProbe ? spawnScodeProbe : spawnGuarded)(command, {
       cwd: options.cwd,
       stdout: "pipe",
       stderr: "pipe",
-      stdin: needsStdin ? "pipe" : "ignore",
+      stdin,
       env: options.env,
       detached: useProcessGroup,
-    });
+    }));
     target = createTerminationTarget(spawned, useProcessGroup);
     timeoutTimer = setTimeout(() => {
       // Only the deadline can accept output from a still-running probe.
@@ -290,7 +291,7 @@ export async function runCapturedCommand(
         spawned?.exitCode === null && spawned.signalCode === null;
       stoppingCompletedLeader = Boolean(options.outputComplete && leaderRunning &&
         outputCompleted && !terminationStarted && !signaled && !captureFailed);
-      timedOut = !stoppingCompletedLeader && (!options.outputComplete || leaderRunning);
+      timedOut = stopReason === null && !stoppingCompletedLeader && (!options.outputComplete || leaderRunning);
       terminateRun();
     }, timeoutMs);
   } catch (error) {
@@ -324,10 +325,11 @@ export async function runCapturedCommand(
       // The plain path's stdin carrier — one shot, or the repeating
       // decline feeder an always-decline harness needs (review round
       // 153) — lives beside its repeater in process-stdin-repeat.ts.
-      if (proc.stdin) writeRunStdin(options, { stdin: proc.stdin, exited: proc.exited }, trackStdin);
+      const pipe = typeof proc.stdin === "object" ? proc.stdin : undefined; // absent for the file carrier
+      if (pipe) writeRunStdin(options, { stdin: pipe, exited: proc.exited }, trackStdin);
       options.stdoutSink?.start?.(
-        (line) => { stdin.attempt(() => proc.stdin!.write(line)); },
-        () => { stdin.attempt(() => proc.stdin!.end()); },
+        (line) => { if (pipe) stdin.attempt(() => pipe.write(line)); },
+        () => { if (pipe) stdin.attempt(() => pipe.end()); },
         () => { protocolAborted = true; abortCapture(); },
         options.cwd
       );
@@ -403,11 +405,13 @@ export async function runCapturedCommand(
         ? `${separated}Error: agent timed out after ${timeoutMs}ms\n${abandonedNote}${stdinOrphanNote}`
         : signaled
           ? `${separated}Error: agent interrupted by a signal\n`
+          : stopReason !== null ? `${separated}${stopReason}\n`
           : stdinOrphan
             ? `${separated}${stdinOrphanNote}`
             : captured,
-      exitCode: timedOut ? TIMEOUT_EXIT_CODE : signaled ? SIGNAL_EXIT_CODE : probeSucceeded ? 0 : leaderCode,
-      success: !timedOut && !signaled && (leaderCode === 0 || probeSucceeded),
+      exitCode: timedOut ? TIMEOUT_EXIT_CODE : signaled ? SIGNAL_EXIT_CODE
+        : stopReason !== null ? STDERR_STOP_EXIT_CODE : probeSucceeded ? 0 : leaderCode,
+      success: !timedOut && !signaled && stopReason === null && (leaderCode === 0 || probeSucceeded),
       ...(timedOut ? { timedOut: true as const } : {}),
       ...(probeSucceeded ? { stoppedAfterOutput: true as const } : {}),
     };

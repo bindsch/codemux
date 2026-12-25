@@ -27,6 +27,7 @@ import {
   type SessionFatal,
 } from "./process.js";
 import { MAX_ARGV_PROMPT_BYTES } from "../process-runner.js";
+import { STDERR_STOP_EXIT_CODE } from "../process-stderr-stop.js";
 import {
   applyAuthorPrefix,
   buildEvent,
@@ -156,6 +157,16 @@ export class TurnAgentSessionDriver extends TurnDriverTurns {
       `unusable harness output (${fatal.kind}, ${fatal.bytes} bytes): ${fatal.excerpt}`
     );
     void this.finish("crash", 1);
+  }
+
+  /** A stderr stop rule fired for the open turn's process
+   * (src/process-stderr-stop.ts): the harness cannot honor the launch, so
+   * the session ends with the rule's reason and the end path stops the
+   * turn's own process tree. */
+  handleStderrStop(reason: string): void {
+    if (this.settled || this.finished) return;
+    this.emitError(true, "codemux", reason);
+    void this.finish("crash", STDERR_STOP_EXIT_CODE);
   }
 
   /** One framed line from the caller's stdin. Never throws. The honest

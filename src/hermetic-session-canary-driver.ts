@@ -128,12 +128,14 @@ export async function runCanarySession(
   }
   const target = createTerminationTarget(proc, true);
   const timers: ReturnType<typeof setTimeout>[] = [];
+  // One read: the SIGKILL timer and the give-up wait below agree.
+  const forceKillMs = forceKillDelayMs();
   const stop = (): void => {
     if (run.stopped) return;
     run.stopped = true;
     run.failure = "the session ran past its deadline and was stopped";
     signalProcess(target, "SIGTERM", "tree");
-    timers.push(setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillDelayMs()));
+    timers.push(setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillMs));
   };
   timers.push(setTimeout(stop, timeoutMs + killGraceMs));
 
@@ -241,7 +243,7 @@ export async function runCanarySession(
     // Judged by the exit: a child that closed stdin before the question.
   }
   const giveUp = new Promise<null>((resolve) => {
-    timers.push(setTimeout(() => resolve(null), timeoutMs + killGraceMs + forceKillDelayMs() + internalBoundMs(5_000)));
+    timers.push(setTimeout(() => resolve(null), timeoutMs + killGraceMs + forceKillMs + internalBoundMs(5_000)));
   });
   run.exitCode = await Promise.race([proc.exited, giveUp]);
   for (const timer of timers) clearTimeout(timer);

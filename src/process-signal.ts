@@ -33,7 +33,9 @@ import { readProcessGroupStates, readProcessTable, type ProcessTable } from "./p
  * has exited and none is reaped yet; `groupHoldsOnlyExited` recognizes
  * that from the table read before the send, and it is silent; with an
  * unreadable table, `groupReadShowsOnlyExited` judges it from a read of
- * that one group.
+ * that one group. That read is asynchronous: `signalProcess` returns
+ * first, and the report is printed when the read ends (or at process
+ * exit, if the read has not ended by then).
  */
 /** Whether the group address `-proc.pid` still names the child's own
  * process group (review round 401, item 8). While the child lives the
@@ -87,8 +89,9 @@ export interface SignalHost {
   readTable(): ProcessTable;
   /** The state column of every member of one process group: `Z...` for a
    * zombie, an empty list when the group has no member, null when the read
-   * failed. Absent: nothing is known. */
-  readGroupStates?(pgid: number): string[] | null;
+   * failed. Absent: nothing is known. Asynchronous: the caller does not
+   * wait for it. */
+  readGroupStates?(pgid: number): Promise<string[] | null>;
   report(line: string): void;
 }
 
@@ -106,16 +109,64 @@ export interface SignalHost {
  * from earlier table reads, so on a host where every table read fails the
  * set is empty and shows nothing. A remembered descendant still keeps the
  * report, as before. Anything uncertain keeps it too: a failed read, a
- * live member, a group id that now names another group. */
+ * live member, a group id that now names another group.
+ *
+ * Returns false at once when no read can settle it, and otherwise a
+ * promise of the read's answer, so the caller never blocks on the read. */
 export function groupReadShowsOnlyExited(
   code: string | undefined,
   target: TerminationTarget,
   host: Pick<SignalHost, "platform" | "readGroupStates">
-): boolean {
+): false | Promise<boolean> {
   if (code !== "EPERM" || host.platform !== "darwin" || host.readGroupStates === undefined) return false;
   if (target.descendants.size > 0) return false;
-  const states = host.readGroupStates(target.proc.pid);
-  return states !== null && states.every((state) => state.startsWith("Z"));
+  let read: Promise<string[] | null>;
+  try {
+    read = host.readGroupStates(target.proc.pid);
+  } catch {
+    return false;
+  }
+  return read.then(
+    (states) => states !== null && states.every((state) => state.startsWith("Z")),
+    () => false
+  );
+}
+
+/** The reports that wait for a group read. `signalProcess` does not block
+ * on the read (it held the event loop for up to the read's bound, 4 s
+ * when throttled, while the SIGKILL escalation and the pipe give-up were
+ * due), so the report is decided when the read ends. A report still
+ * waiting when the process exits is printed then: nothing was learned,
+ * and an unknown outcome keeps the report. */
+const deferredReports = new Set<{ print(): void; settled: Promise<void> }>();
+let exitFlushArmed = false;
+
+/** Print every report whose group read has not ended. Runs at process exit. */
+export function flushDeferredSignalReports(): void {
+  for (const entry of [...deferredReports]) entry.print();
+}
+
+/** Resolves when every group read started so far has ended and its report
+ * is printed or dropped. A caller that is about to exit can wait for it. */
+export async function signalReportsSettled(): Promise<void> {
+  while (deferredReports.size > 0) await Promise.all([...deferredReports].map((entry) => entry.settled));
+}
+
+function deferReport(onlyExited: Promise<boolean>, report: () => void): void {
+  const entry = {
+    print: (): void => {
+      if (deferredReports.delete(entry)) report();
+    },
+    settled: onlyExited.then((drop) => {
+      if (drop) deferredReports.delete(entry);
+      else entry.print();
+    }),
+  };
+  deferredReports.add(entry);
+  if (!exitFlushArmed) {
+    exitFlushArmed = true;
+    process.on("exit", flushDeferredSignalReports);
+  }
 }
 
 const REAL_HOST: SignalHost = {
@@ -148,12 +199,15 @@ export function signalProcess(
   // (an exited process forks nothing), so the refusal can only be macOS's
   // answer for a group of exited, unreaped members.
   if (groupHoldsOnlyExited(code, host.platform, table, target.proc.pid)) return;
-  // The table was unreadable: judge from a read of this one group.
-  if (table.size === 0 && groupReadShowsOnlyExited(code, target, host)) return;
-  host.report(
+  const report = (): void => host.report(
     `codemux: could not send ${signal} to process group ${target.proc.pid}: ` +
       (refusal instanceof Error ? refusal.message : String(refusal))
   );
+  // The table was unreadable: judge from a read of this one group. The
+  // read is not awaited here; its outcome prints or drops the report.
+  const onlyExited = table.size === 0 ? groupReadShowsOnlyExited(code, target, host) : false;
+  if (onlyExited === false) report();
+  else deferReport(onlyExited, report);
 }
 
 /** Deliver the signal. Returns the error a refused group send threw and

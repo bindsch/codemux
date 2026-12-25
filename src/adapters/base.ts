@@ -19,6 +19,7 @@ import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import { resolveTrustedCommand, type ExecutableCheck } from "../executable-security.js";
 import type { RunContext } from "../run-context.js";
 import { UsageRefusalError } from "../validation.js";
+import type { StderrStopRule } from "../process-stderr-stop.js";
 
 export interface SandboxPreparation {
   /** The RESOLVED trust preset of the sandbox the child will run in
@@ -151,6 +152,22 @@ export abstract class BaseAdapter {
    * half-close every stdin-transport harness expects. */
   stdinRepeats(_request: RunRequest): boolean {
     return false;
+  }
+
+  /** Whether the child's stdin is an unnamed regular file that holds
+   * `getStdinInput`, instead of a pipe codemux writes to
+   * (src/process-stdin-file.ts). For a harness that reads its prompt only
+   * from a stdin that is a file or a FIFO (Cline 3.0.77). Default false. */
+  stdinFromFile(_request: RunRequest): boolean {
+    return false;
+  }
+
+  /** A rule that stops this run when the harness reports on stderr that
+   * it cannot honor the launch and continues in another mode
+   * (src/process-stderr-stop.ts). The run, result-json and session turn
+   * paths all ask here. Default: none. */
+  stderrStopRule(_request: RunRequest): StderrStopRule | undefined {
+    return undefined;
   }
 
   supportsTuiModel(): boolean {

@@ -35,7 +35,7 @@ import {
   type RowSeverity,
 } from "./doctor-model.js";
 import type { ScodeFacts } from "./doctor-environment.js";
-import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxShutdownGraceMs, MAX_USAGE_TIMEOUT_SECONDS } from "./usage.js";
+import { doctorUsageBudget, fetchUsageSnapshot } from "./usage.js";
 import { escapeForTerminal, formatUsagePercent } from "./usage-protocol.js";
 import type { AgentId, CodemuxConfig, QuotaPolicy } from "./types.js";
 
@@ -201,27 +201,26 @@ const usageOutcome = async (
   // proceeds ungated (review round 44), never QUOTA-LOW.
   // The budget is the launching agent's entry (quotaTimeoutSecondsFor at
   // launch keys on the agent, not the mapped client; review round 45).
-  const configuredSeconds = policy === null ? null : scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000) / 1_000;
   // A launch accepts an answer that lands inside its shutdown grace after
   // the policy timeout (src/usage.ts), so the row's budget is the same sum
-  // (review round 54).
-  const launchBudgetSeconds = configuredSeconds === null ? null : configuredSeconds + usagemuxShutdownGraceMs() / 1_000;
-  // Never over what usagemux accepts as its own timeout: the scaled grace
-  // added above can pass it on a throttled host.
-  const budgetSeconds = Math.min(
-    MAX_USAGE_TIMEOUT_SECONDS,
-    Math.max(launchBudgetSeconds ?? 0, scaledUsageTimeoutMs(usageClientTimeoutSeconds(client) * 1_000) / 1_000)
+  // (review round 54). The timeout usagemux is given stays at or under its
+  // 300 s maximum; the process bound is that plus the grace, as at launch
+  // (doctorUsageBudget in src/usage.ts).
+  const budget = doctorUsageBudget(
+    policy === null ? null : quotaTimeoutSecondsFor(policy, agent),
+    usageClientTimeoutSeconds(client)
   );
+  const { configuredSeconds, launchBudgetSeconds } = budget;
   const startedAt = Date.now();
   try {
-    const snapshot = await fetchUsageSnapshot([client], budgetSeconds * 1_000);
+    const snapshot = await fetchUsageSnapshot([client], budget.queryMs, undefined, undefined, { processCapMs: budget.processMs });
     const elapsed = (Date.now() - startedAt) / 1_000;
     const seconds = elapsed.toFixed(1);
     if (configuredSeconds !== null && launchBudgetSeconds !== null && elapsed > launchBudgetSeconds) {
       // The entry a launch reads is the launching agent's (review round 52).
       const remedy = `raise quota.timeoutSeconds for ${agent} above ${Math.ceil(elapsed)} s in the configuration`;
       return {
-        line: `${prefix}read in ${seconds} s, past the gate's ${configuredSeconds} s budget (plus its ${usagemuxShutdownGraceMs() / 1_000} s grace): a launch proceeds ungated [${seconds} s]`,
+        line: `${prefix}read in ${seconds} s, past the gate's ${configuredSeconds} s budget (plus its ${budget.graceSeconds} s grace): a launch proceeds ungated [${seconds} s]`,
         verdict: "warn",
         readable: false,
         detail: [remedy],

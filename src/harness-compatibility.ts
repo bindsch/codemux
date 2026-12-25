@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import type { ProbeEnvironment } from "./environment.js";
 import { runOutputProbe, versionAnswer } from "./output-probe.js";
-import { internalBoundMs } from "./throttle.js";
+import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
 import { compareVersions, HarnessVersionError } from "./version-compare.js";
 import { VersionProbeTimeoutError } from "./version-probe-timeout.js";
 import type { AgentId, AutonomyLevel } from "./types.js";
@@ -185,6 +185,26 @@ export const DEFAULT_VERSION_PROBE_TIMEOUT_MS = 30_000;
 /** What the launch gate multiplies the bound by for its one retry after a
  * probe that did not finish. */
 export const VERSION_PROBE_RETRY_FACTOR = 3;
+
+/** The longest the launch gate's version probes of one launch take: the
+ * bound, then the retry under `VERSION_PROBE_RETRY_FACTOR` times the bound.
+ * A launch's `--timeout` starts after them, so a caller that bounds a whole
+ * `codemux` process adds this. 0 for a harness without a contract, which
+ * is not probed. */
+export const versionGateAllowanceMs = (agent: AgentId, bounds: BoundsReader = internalBoundsMs): number =>
+  versionGateAllowanceWith(agent, bounds).versionGateMs;
+
+/** `versionGateAllowanceMs` together with other bounds, all scaled by the
+ * one `bounds` call made here, so by one reading of the throttle factor.
+ * For a caller that adds the allowance to bounds of its own (the live
+ * gate's row bound). `others` come back scaled, in the order given. */
+export const versionGateAllowanceWith = <T extends readonly number[]>(
+  agent: AgentId, bounds: BoundsReader, ...others: T
+): { versionGateMs: number; others: { [K in keyof T]: number } } => {
+  const contract = HARNESS_CONTRACTS[agent];
+  const [boundMs, ...rest] = bounds(contract ? contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS : 0, ...others);
+  return { versionGateMs: contract ? boundMs * (1 + VERSION_PROBE_RETRY_FACTOR) : 0, others: rest as never };
+};
 
 export interface VersionProbeResult {
   version: string | null;

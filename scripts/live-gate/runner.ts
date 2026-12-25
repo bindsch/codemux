@@ -7,7 +7,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ReadableStreamDefaultReader } from "node:stream/web";
 import { signalProcess } from "../../src/process-runner.js";
-import { forceKillDelayMs, pipeGiveUpMs } from "../../src/process-runner-exit.js";
+import { terminationBounds } from "../../src/process-runner-exit.js";
 import { createTerminationTarget, waitForDescendantsGrace, type TerminationTarget } from "../../src/process-tree.js";
 import { isQuotaRefusalTrailer, providerQuotaRefusal } from "./quota.js";
 import { spawnGuarded } from "../../src/guarded-spawn.js";
@@ -201,13 +201,14 @@ export class ProbeRunner {
     const stop = (message: string): void => {
       if (reason) return;
       reason = message;
-      deadline = performance.now() + forceKillDelayMs();
-      killTimer = setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillDelayMs());
+      const { forceKillMs, giveUpMs } = terminationBounds(); // one read: the three waits agree
+      deadline = performance.now() + forceKillMs;
+      killTimer = setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillMs);
       giveUpTimer = setTimeout(() => {
         void stdoutReader.cancel().catch(ignoreRejection);
         void stderrReader.cancel().catch(ignoreRejection);
         giveUpExit();
-      }, forceKillDelayMs() + pipeGiveUpMs());
+      }, giveUpMs);
       signalProcess(target, "SIGTERM", "tree");
     };
     this.active.set(target, stop);

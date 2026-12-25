@@ -5,7 +5,8 @@
  * re-exports the constants, so every existing import path is unchanged.
  */
 import { finishSignaledRun } from "./process-runner-signals.js";
-import { internalBoundMs } from "./throttle.js";
+import { signalReportsSettled } from "./process-signal.js";
+import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
 
 export const FORCE_KILL_DELAY_MS = 2_000;
 // After a timeout's SIGKILL escalation, how much longer to keep reading the
@@ -39,6 +40,15 @@ export const forceKillDelayMs = (): number => internalBoundMs(FORCE_KILL_DELAY_M
 export const pipeGiveUpMs = (): number => internalBoundMs(PIPE_GIVE_UP_MS);
 export const bridgeCloseAbandonMs = (): number => internalBoundMs(BRIDGE_CLOSE_ABANDON_MS);
 export const signaledPeerWaitMs = (): number => internalBoundMs(SIGNALED_PEER_WAIT_MS);
+/** The waits one termination arms, from one reading of the throttle factor:
+ * SIGTERM to SIGKILL, and SIGTERM to abandoning the pipes. One termination
+ * reads this once. Separate reads can straddle the move to background
+ * priority: a 2 s grace deadline beside an 8 s SIGKILL timer ends the
+ * descendant grace wait before SIGKILL is sent. */
+export const terminationBounds = (bounds: BoundsReader = internalBoundsMs): { forceKillMs: number; giveUpMs: number } => {
+  const [forceKillMs, giveUpMs] = bounds(FORCE_KILL_DELAY_MS, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
+  return { forceKillMs, giveUpMs };
+};
 // 128 + SIGTERM: the child tree was terminated after a signal to codemux.
 export const SIGNAL_EXIT_CODE = 143;
 
@@ -57,6 +67,9 @@ export async function exitSignaledRun(options: {
   // receipt is written first: recordCompletedLaunch never runs.
   if (options.cleanupNote) console.error(`Note: ${options.cleanupNote}`);
   if (!finishSignaledRun()) await Bun.sleep(options.peerWaitMs);
+  // A refused group signal may still wait for its one-group read (at most
+  // that read's bound); its report is decided before the exit.
+  await signalReportsSettled();
   console.error("codemux: interrupted; the agent's process tree was terminated");
   process.exit(SIGNAL_EXIT_CODE);
 }

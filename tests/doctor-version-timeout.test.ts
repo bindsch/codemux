@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { unreadableVersionState } from "../src/doctor-harness-row.js";
 import { remedyFor } from "../src/doctor-remedies.js";
 import { HARNESS_CONTRACTS } from "../src/harness-contracts.js";
+import { SESSION_AGENTS } from "../src/session/cli-agents.js";
 import { createFakeBinaryEnv } from "./helpers/cli.js";
 import { fakeScodeHelp, fakeUsagemux, fixtureHome, runDoctor } from "./helpers/doctor.js";
 
@@ -38,10 +39,25 @@ describe("a timed-out version probe in a doctor row", () => {
     expect(refusing).not.toContain("upgrade");
     expect(refusing).not.toContain("CODEMUX_ALLOW_UNTESTED_HARNESS");
     const warning = remedyFor("claude", "VERSION-UNREADABLE", { probeTimedOut: true });
-    expect(warning).toContain("then warns and continues");
-    expect(warning).not.toContain("exits 75");
+    expect(warning).toContain("`codemux run` warns and continues");
     // The remedy for an answer without a version is unchanged.
     expect(remedyFor("claude", "VERSION-UNREADABLE")).toContain("run the harness's own --version");
+  });
+
+  test("the remedy on a harness that only warns on a run says a session exits 75 (review round 3)", () => {
+    // `codemux session` passes a session floor to the launch gate, and a
+    // floor refuses a version that cannot be read on every harness
+    // (tests/version-probe-timeout.test.ts: two timeouts under a session
+    // floor exit 75). The remedy read "warns and continues" for kimi, and
+    // `codemux session -a kimi` then exited 75.
+    expect(HARNESS_CONTRACTS.kimi?.unknownVersion).not.toBe("refuse");
+    expect(SESSION_AGENTS.kimi?.floor).toBeString();
+    const remedy = remedyFor("kimi", "VERSION-UNREADABLE", { probeTimedOut: true, refusesUnknownVersion: false });
+    expect(remedy).toContain("`codemux run` warns and continues");
+    expect(remedy).toContain("`codemux session` exits 75");
+    expect(remedy).not.toContain("then warns and continues");
+    // Every harness with a session driver has a floor, so the sentence holds for each.
+    for (const support of Object.values(SESSION_AGENTS)) expect(support.floor).not.toBe("");
   });
 
   test("doctor shows the timeout with its bound for copilot, and no below-minimum verdict", async () => {

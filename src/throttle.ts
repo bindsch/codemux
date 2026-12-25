@@ -110,12 +110,16 @@ export interface Throttle {
   factor(): number;
   /** An internal bound in milliseconds, scaled when throttled. */
   boundMs(ms: number): number;
+  /** The bounds of one wait, all scaled by one reading of the factor. */
+  boundsMs<T extends readonly number[]>(...ms: T): { [K in keyof T]: number };
 }
 
 /** One throttle state. Once the background band is seen it stays in force
  * for the life of the process: a bound must not shrink between a wait's
  * start and its end. Until then every call reads the priority again,
- * because the move can come after the process started. */
+ * because the move can come after the process started. So two calls can
+ * differ: a wait that uses a bound twice, or two bounds together, reads
+ * them once (one `boundMs` kept in a constant, or one `boundsMs`). */
 export function createThrottle(host: ThrottleHost): Throttle {
   let throttledAt: number | null = null;
   const factor = (): number => {
@@ -134,11 +138,13 @@ export function createThrottle(host: ThrottleHost): Throttle {
     }
     return configured;
   };
+  const scaled = (ms: number, scale: number): number => (scale === 1 ? ms : Math.ceil(ms * scale));
   return {
     factor,
-    boundMs: (ms) => {
+    boundMs: (ms) => scaled(ms, factor()),
+    boundsMs: (...ms) => {
       const scale = factor();
-      return scale === 1 ? ms : Math.ceil(ms * scale);
+      return ms.map((value) => scaled(value, scale)) as never;
     },
   };
 }
@@ -158,6 +164,16 @@ const processThrottle = createThrottle(throttleHost);
  * multiplied by the factor for a throttled one. The one way a call site
  * reads an internal time bound. */
 export const internalBoundMs = (ms: number): number => processThrottle.boundMs(ms);
+
+/** The bounds one wait uses together, scaled by one reading of the factor.
+ * Two separate `internalBoundMs` calls can straddle the move to background
+ * priority and return one bound scaled and the other not. */
+export const internalBoundsMs = <T extends readonly number[]>(...ms: T): { [K in keyof T]: number } =>
+  processThrottle.boundsMs(...ms);
+
+/** What a function that scales several bounds takes in place of
+ * `internalBoundsMs`; tests pass the `boundsMs` of their own throttle. */
+export type BoundsReader = Throttle["boundsMs"];
 
 /** The same for a bound kept in seconds. */
 export const internalBoundSeconds = (seconds: number): number => {

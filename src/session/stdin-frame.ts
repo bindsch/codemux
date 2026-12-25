@@ -42,6 +42,9 @@ export interface SessionDriver {
   run(): Promise<number>;
   handleHarnessLine(line: string): void;
   handleFatal(fatal: SessionFatal): void;
+  /** A stderr stop rule fired for the turn's process: end the session
+   * with its reason. Only drivers whose adapter has such a rule need it. */
+  handleStderrStop?(reason: string): void;
   handleCallerLine(line: string): void;
   handleCallerEnd(error?: unknown): void;
   /** The resume claim succeeded: the driver now owns the record and

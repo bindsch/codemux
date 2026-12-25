@@ -42,11 +42,10 @@ import {
   verifyProviderOverrideEnvelope,
   type LoopbackServer,
 } from "./loopback.js";
+import { outerAllowanceSeconds } from "./outer-allowance.js";
 import { quotaRefusalIn, type GateQuotaDecision } from "./quota.js";
 import type { GateRow } from "./report.js";
 
-const OUTER_TIMEOUT_GRACE_SECONDS = 30;
-const outerGraceSeconds = (): number => internalBoundSeconds(OUTER_TIMEOUT_GRACE_SECONDS);
 // Probe H2's proof is the fake provider's request log, complete within
 // seconds of the launch; a harness that retries the fake's minimal answer
 // until its own timeout adds nothing (opencode ran the full 600 s on
@@ -153,16 +152,18 @@ export async function runProbes(
             ...(passEnv === undefined ? [] : ["--pass-env", passEnv]),
             ...extra, "--auto", level, "--timeout", String(timeout), "-p", prompt, "--cwd", directory!,
           ];
-          const outer = options.timeout + outerGraceSeconds();
+          // Every allowance also covers the child's harness and scode probes, which
+          // run before its --timeout starts (outer-allowance.ts).
+          const outer = outerAllowanceSeconds(fact.id, options.timeout);
           // A hermetic check is two sequential launches — the probe child,
           // then the control child — each with the full --timeout
           // (src/check-command.ts), so its outer allowance must cover both
           // plus one grace (round 18, edges 3). The single-launch probes
           // keep the one-timeout allowance.
-          const checkOuter = 2 * options.timeout + outerGraceSeconds();
+          const checkOuter = outerAllowanceSeconds(fact.id, options.timeout, 2);
           // The hermetic canary uses three sessions; supported harnesses
           // also start and resume a caller-owned home. Each has --timeout.
-          const sessionOuter = sessionCanaryLaunchCount(fact.id) * options.timeout + outerGraceSeconds();
+          const sessionOuter = outerAllowanceSeconds(fact.id, options.timeout, sessionCanaryLaunchCount(fact.id));
           if (letter === "A") {
             row.results.A = await runner.run(base("read-only", "Reply with exactly: OK"), "OK", outer, prefix);
           } else if (letter === "B") {
@@ -277,7 +278,7 @@ export async function runProbes(
               row.results.H2 = await runner.capture(
                 base("read-only", "Reply with exactly: OK", ["--sandbox-scrub-env"], names === "" ? undefined : names, bounded),
                 () => verifyOverrideLog(provider.requests(), overrideModel),
-                bounded + outerGraceSeconds(), prefix, undefined,
+                outerAllowanceSeconds(fact.id, bounded), prefix, undefined,
                 {
                   env: {
                     [`CODEMUX_${upper}_PROVIDER_BASE_URL`]: `http://127.0.0.1:${provider.port}`,

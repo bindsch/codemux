@@ -1,6 +1,7 @@
 import { attachProviderNet, previewProviderNet } from "./provider-net.js";
 import { isAbsolute } from "node:path";
-import { guardedWait, runCapturedCommand, type StdoutSink } from "./process-runner.js";
+import { guardedWait, type StdoutSink } from "./process-runner.js";
+import { runWithStderrStopRetry } from "./process-stderr-retry.js";
 import { withKimiPrivateState } from "./kimi-auth-state.js";
 import { assertExecutablesUnchanged, executableCheck, resolveTrustedCommand, resolveTrustedExecutable, trustCheckedCommandChecks, trustCheckedCommandPaths, type ExecutableCheck } from "./executable-security.js";
 import { activeRedirects, probeEnvironment } from "./environment.js";
@@ -369,15 +370,18 @@ export async function runSandboxedWithStdin(
   nestedExecutable?: ExecutableCheck | null,
   /** The adapter's `stdinRepeats`: feed the block for the child's whole
    * lifetime instead of one write plus the half-close (review round 153;
-   * src/process-stdin-repeat.ts). */
-  stdinRepeats?: boolean,
+   * src/process-stdin-repeat.ts). "file" is the adapter's `stdinFromFile`:
+   * stdin is an unnamed regular file (src/process-stdin-file.ts). */
+  stdinRepeats?: boolean | "file",
   /** The executable an active redirect selected (launchRedirectCheck,
    * review round 331, item 5): pinned beside the command's own positions
    * so a replacement between the version probe and the spawn fails the
    * pre-spawn re-stat. Null when no redirect is active. */
   redirectCheck?: ExecutableCheck | null,
   /** Carries this run's exact resolved command/pins to a read-only metadata follow-up. */
-  onResolvedCommand?: (command: string[], checks: readonly ExecutableCheck[], options: SandboxOptions | undefined) => void
+  onResolvedCommand?: (command: string[], checks: readonly ExecutableCheck[], options: SandboxOptions | undefined) => void,
+  /** The adapter's stderr stop rule (process-stderr-stop.ts). */
+  stderrStop?: import("./process-stderr-stop.js").StderrStopRule
 ): Promise<RunResult> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   assertNoProjectScodePolicy(workdir);
@@ -453,13 +457,15 @@ export async function runSandboxedWithStdin(
   ], [...trustCheckedCommandChecks(resolvedCommand), ...(carriedScodeCheck === null ? [] : [carriedScodeCheck]),
     ...(nestedExecutable == null ? [] : [nestedExecutable]),
     ...(redirectCheck == null ? [] : [redirectCheck])]);
-  return withKimiPrivateState(command, env, workdir, (publishState) => runCapturedCommand(scodeCmd, {
+  return withKimiPrivateState(command, env, workdir, (publishState) => runWithStderrStopRetry(scodeCmd, {
     cwd: workdir,
     env,
     stdinInput: stdinData,
-    stdinRepeats,
+    stdinRepeats: stdinRepeats === true,
+    stdinFile: stdinRepeats === "file",
     timeoutMs,
     stdoutSink,
+    stderrStop,
     onSignaled: async () => { try { publishState(); } finally { await onSignaled?.(); } },
     // The same pin the assert above applied: the runner's own pre-spawn
     // re-stat compares this launch's resolutions, never the process-wide

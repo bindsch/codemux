@@ -10,7 +10,7 @@ import { ROOT, cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv, me
 
 afterAll(cleanupLoggedInHomes);
 
-test("live gate prepares private nonce files and gives the outer deadline 30 extra seconds", async () => {
+test("live gate prepares private nonce files and gives the outer deadline the version probes and 30 extra seconds", async () => {
   const fixture = loggedInEnv();
   const calls: string[][] = [];
   const directories: string[] = [];
@@ -19,7 +19,7 @@ test("live gate prepares private nonce files and gives the outer deadline 30 ext
     async run(command: string[], expected: string, timeout: number, prefix?: string) {
       calls.push(command);
       expect(command[0]).toBe(join(ROOT, "bin/codemux"));
-      expect(timeout).toBe(42);
+      expect(timeout).toBe(12 + 120 + 150 + 30); // --timeout, a 30 s version probe and its 90 s retry, five scode probes, the grace
       expect(command.slice(1, 3)).toEqual(["run", "-a"]);
       expect(command).not.toContain("--no-sandbox");
       expect(command).toContain("--timeout");

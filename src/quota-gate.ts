@@ -396,9 +396,11 @@ export const assertQuotaHeadroom = async (
   // the process cap, since its own setup and cleanup run outside that
   // timeout.
   let recheckBudget: number | undefined;
+  let recheckQueryMs = 0; // one read of the grace: the check and the query below agree
   if (recheck?.timeoutMs !== undefined) {
     recheckBudget = Math.floor(recheck.timeoutMs) - usagemuxTeardownMs();
-    if (recheckBudget - usagemuxShutdownGraceMs() < MIN_RECHECK_QUERY_MS) {
+    recheckQueryMs = recheckBudget - usagemuxShutdownGraceMs();
+    if (recheckQueryMs < MIN_RECHECK_QUERY_MS) {
       warn("quota gate: too little time left to check usage again after the run-slot wait; launching on the earlier check");
       return;
     }
@@ -420,7 +422,7 @@ export const assertQuotaHeadroom = async (
         // misconfigured gate still refuses instead of failing open.
         recheckBudget === undefined
           ? scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000)
-          : Math.min(scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000), recheckBudget - usagemuxShutdownGraceMs()),
+          : Math.min(scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000), recheckQueryMs),
         workdir,
         environment,
         { noCache: recheck !== undefined, processCapMs: recheckBudget }

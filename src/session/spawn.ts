@@ -186,6 +186,7 @@ export async function spawnSessionChild(
     onBytes?: (bytes: Uint8Array) => void;
     onStdoutEnd?: () => void;
     onFatal: (fatal: SessionFatal) => void;
+    onStderr?: (added: string) => void;
   }
 ): Promise<SessionProcess> {
   const workdir = validateWorkingDirectory(options.cwd) ?? process.cwd();

@@ -38,6 +38,7 @@ import type {
   RunRequest,
 } from "../types.js";
 import { CURSOR_DRIVER_PROFILE } from "./cursor-driver.js";
+import { sessionStderrStop } from "./stderr-watch.js";
 import { DROID_DRIVER_PROFILE } from "./droid-driver.js";
 import { PI_DRIVER_PROFILE } from "./pi-driver.js";
 import { QWEN_DRIVER_PROFILE } from "./qwen-driver.js";
@@ -317,6 +318,8 @@ export function createTurnAgentDriver(
       onBytes: agent === "copilot" ? (bytes) => (driver as CopilotRpcSessionDriver).handleHarnessBytes(bytes) : undefined,
       onStdoutEnd: agent === "copilot" ? () => (driver as CopilotRpcSessionDriver).handleHarnessEnd() : undefined,
       onFatal: (fatal) => driver.handleFatal(fatal),
+      // The run path's stderr stop rule, per turn (cursor's Auto-review fallback).
+      ...sessionStderrStop(adapter.stderrStopRule(runLike), (reason) => driver.handleStderrStop?.(reason)),
     });
   };
   const driverOptions: TurnAgentDriverOptions = {

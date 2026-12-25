@@ -100,9 +100,13 @@ export function remedyFor(
         return (
           "the version probe did not finish within its bound: a slow or overloaded machine, not an unsupported " +
           `${agent} release; run doctor again when the machine is less loaded, or with a longer --timeout. ` +
+          // A session launch carries a session floor, so it needs the
+          // version on every harness (assertSupportedHarnessVersion:
+          // `minimumOverride` refuses as `unknownVersion: "refuse"` does).
           (context.refusesUnknownVersion === true
             ? "A launch retries the probe once and exits 75 if that also times out"
-            : "A launch retries the probe once, then warns and continues")
+            : "A launch retries the probe once. If that also times out, `codemux run` warns and continues, " +
+              "and `codemux session` exits 75 (it needs the version to check its session floor)")
         );
       }
       return "the launch gate warns and continues; run the harness's own --version to see why the probe cannot read it";
