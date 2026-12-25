@@ -31,7 +31,7 @@ import {
   shutdownRequested,
   crashSynthesisReason,
   drainFailureMessage,
-  DEFAULT_SHUTDOWN_GRACE_MS,
+  defaultShutdownGraceMs,
   type SessionChildOutcome,
   type SessionProcess,
   type SessionSignalGate,
@@ -231,7 +231,7 @@ export abstract class AiderDriverCore {
       // the hold stopping whatever lands late. Any nonzero or signal
       // exit still fails the session.
       let late: SessionProcess | null = null;
-      const graceMs = this.options.spawnGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
+      const graceMs = this.options.spawnGraceMs ?? defaultShutdownGraceMs();
       const wait = await awaitSpawnWithGrace(spawn, graceMs);
       if (wait.kind === "landed") {
         late = wait.child;

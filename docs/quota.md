@@ -58,7 +58,7 @@ launch. See [configuration.md](configuration.md).
 |---|---|---|
 | `minRemainingPercent` | 10 | Refuse when a bounding window has less than this percent remaining |
 | `weeklyWarnUsedPercent` | 50 | Warn (stderr) when a weekly window is more than this percent used. A window counts as weekly when its kind names a week or its span is one week (10 080 minutes) within an hour of provider rounding; a longer window, such as a monthly cap, never triggers this warning |
-| `timeoutSeconds` | 60 | Per-launch bound on the usagemux query. One number applies to every agent; a per-agent map `{default: 60, claude: 90}` keys by agent ID with `default` required |
+| `timeoutSeconds` | 60 | Per-launch bound on the usagemux query. One number applies to every agent; a per-agent map `{default: 60, claude: 90}` keys by agent ID with `default` required. When codemux itself runs at background priority on macOS, the gate multiplies this bound by 4 (`CODEMUX_THROTTLE_FACTOR`), never past 300 s; see [throttled hosts](harnesses.md#throttled-hosts) |
 | `spendsFrom` | none | Maps an agent to the usagemux client its launches spend from, for agents whose account is another provider's subscription (an opencode install on Claude credentials: `spendsFrom: { opencode: claude }`). The gate asks usagemux about the mapped client and names it in messages |
 
 Decision table, per launch:

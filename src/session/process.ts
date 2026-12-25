@@ -36,9 +36,8 @@ export {
 /** A harness stdout line over this is a tier-3 fatal (design §4.2). */
 export const MAX_HARNESS_LINE_BYTES = 16 * 1024 * 1024;
 
-/** Default grace for the harness to persist before the tree is killed. */
-// Claude Code 2.1.317 can linger after shutdown; allow 30 s before SIGTERM.
-export const DEFAULT_SHUTDOWN_GRACE_MS = 30_000;
+import { defaultShutdownGraceMs, sessionPipeGiveUpMs } from "./shutdown-grace.js";
+export { DEFAULT_SHUTDOWN_GRACE_MS, defaultShutdownGraceMs } from "./shutdown-grace.js";
 /** 128 + SIGTERM, the process runner's convention for a signaled stop. */
 export { SESSION_SIGNAL_EXIT_CODE } from "./shutdown-kill.js";
 
@@ -48,10 +47,7 @@ const DESCENDANT_CAPTURE_MS = 5_000;
  * helper then — in its own process group — and exits before the next
  * tick. Asynchronous; never a synchronous read on the signal path. */
 const DESCENDANT_SAMPLE_AFTER_STOP_MS = 300;
-// After the end path's SIGKILL, how much longer to keep reading stdout
-// before abandoning it: an orphan no signal can reach (reparented before
-// any snapshot) may hold it open forever; settled must still resolve.
-const PIPE_GIVE_UP_MS = 1_000;
+// The stdout give-up after the end path's SIGKILL: shutdown-grace.ts.
 
 export interface SessionProcessOptions {
   command: string[];
@@ -141,7 +137,7 @@ export class SessionProcess {
     ) {
       throw new Error("command must contain non-NUL string arguments");
     }
-    this.graceMs = options.graceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
+    this.graceMs = options.graceMs ?? defaultShutdownGraceMs();
     this.onLine = options.onLine;
     this.onBytes = options.onBytes;
     this.onStdoutEnd = options.onStdoutEnd;
@@ -478,8 +474,8 @@ export class SessionProcess {
       signalProcess(this.target, "SIGKILL", "tree");
       // The tree is dead; give whatever still holds stdout a moment to
       // close it, then abandon the reader so settled always resolves.
-      const giveUpTimer = setTimeout(() => this.giveUpReads(), PIPE_GIVE_UP_MS);
-      await Promise.all([stdoutDone, this.writer.settled(PIPE_GIVE_UP_MS)]);
+      const giveUpTimer = setTimeout(() => this.giveUpReads(), sessionPipeGiveUpMs());
+      await Promise.all([stdoutDone, this.writer.settled(sessionPipeGiveUpMs())]);
       clearTimeout(giveUpTimer);
     } finally {
       this.stopCapture();

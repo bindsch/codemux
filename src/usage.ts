@@ -1,5 +1,6 @@
 import { executableCheck, resolveTrustedExecutable } from "./executable-security.js";
 import { compareVersions } from "./harness-compatibility.js";
+import { internalBoundMs } from "./throttle.js";
 import { OUTPUT_LIMIT_EXIT_CODE, runCapturedCommand, validateTimeout } from "./process-runner.js";
 import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS } from "./process-runner-exit.js";
 import { runOutputProbe, versionAnswer } from "./output-probe.js";
@@ -67,7 +68,17 @@ export const parseUsageTimeoutOption = (value: string): number => {
 };
 
 export const getUsagemuxProcessTimeout = (providerTimeoutMs: number): number =>
-  providerTimeoutMs + USAGEMUX_SHUTDOWN_GRACE_MS;
+  providerTimeoutMs + usagemuxShutdownGraceMs();
+
+/** The quota gate's usagemux timeout for a throttled codemux: the
+ * configured value times the throttle factor, never past the most
+ * usagemux accepts. A value that is already invalid (zero, negative, over
+ * the maximum) is returned as it is, so validation still refuses it. */
+export const scaledUsageTimeoutMs = (configuredMs: number): number => {
+  const maxMs = MAX_USAGE_TIMEOUT_SECONDS * 1_000;
+  if (!(configuredMs > 0) || configuredMs > maxMs) return configuredMs;
+  return Math.min(internalBoundMs(configuredMs), maxMs);
+};
 
 export const buildUsagemuxArguments = (
   clients: readonly AgentId[],
@@ -85,6 +96,9 @@ export const buildUsagemuxArguments = (
  * runner's SIGTERM-to-SIGKILL delay plus its pipe drain. A caller bounding
  * the whole run subtracts it. */
 export const USAGEMUX_TEARDOWN_MS = FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS;
+/** The teardown and shutdown grace in force, scaled as the runner scales its own waits. */
+export const usagemuxTeardownMs = (): number => internalBoundMs(USAGEMUX_TEARDOWN_MS);
+export const usagemuxShutdownGraceMs = (): number => internalBoundMs(USAGEMUX_SHUTDOWN_GRACE_MS);
 
 const resolveUsagemux = (
   workdir: string,

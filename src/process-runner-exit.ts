@@ -5,6 +5,7 @@
  * re-exports the constants, so every existing import path is unchanged.
  */
 import { finishSignaledRun } from "./process-runner-signals.js";
+import { internalBoundMs } from "./throttle.js";
 
 export const FORCE_KILL_DELAY_MS = 2_000;
 // After a timeout's SIGKILL escalation, how much longer to keep reading the
@@ -27,6 +28,17 @@ export const BRIDGE_CLOSE_ABANDON_MS = FORCE_KILL_DELAY_MS + 3 * PIPE_GIVE_UP_MS
 // the interruption receipt's grace), plus a second of margin so a peer
 // that used every deadline still runs its last continuation first.
 export const SIGNALED_PEER_WAIT_MS = FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS + 2 * FORCE_KILL_DELAY_MS + 1_000;
+/** The grace waits in force: the constants above, scaled when codemux
+ * itself runs throttled (src/throttle.ts). A child of a throttled codemux
+ * is throttled too and needs the longer grace to shut down. Call sites
+ * read these, never the raw constants (tests/throttle.test.ts enforces
+ * it). The experiment bridge, relay and server read them too, so the
+ * bridge's abandonment stays later than the runner's and the server's
+ * cleanup under every factor, as it does without scaling. */
+export const forceKillDelayMs = (): number => internalBoundMs(FORCE_KILL_DELAY_MS);
+export const pipeGiveUpMs = (): number => internalBoundMs(PIPE_GIVE_UP_MS);
+export const bridgeCloseAbandonMs = (): number => internalBoundMs(BRIDGE_CLOSE_ABANDON_MS);
+export const signaledPeerWaitMs = (): number => internalBoundMs(SIGNALED_PEER_WAIT_MS);
 // 128 + SIGTERM: the child tree was terminated after a signal to codemux.
 export const SIGNAL_EXIT_CODE = 143;
 

@@ -22,16 +22,14 @@ export const MAX_RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 // review round 401, item 2); re-exported here so every existing import
 // path is unchanged.
 export {
-  BRIDGE_CLOSE_ABANDON_MS,
-  FORCE_KILL_DELAY_MS,
-  PIPE_GIVE_UP_MS,
-  SIGNAL_EXIT_CODE,
+  BRIDGE_CLOSE_ABANDON_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE,
+  bridgeCloseAbandonMs, forceKillDelayMs, pipeGiveUpMs,
 } from "./process-runner-exit.js";
 import {
-  FORCE_KILL_DELAY_MS,
-  PIPE_GIVE_UP_MS,
+  forceKillDelayMs,
+  pipeGiveUpMs,
   SIGNAL_EXIT_CODE,
-  SIGNALED_PEER_WAIT_MS,
+  signaledPeerWaitMs,
   exitSignaledRun,
 } from "./process-runner-exit.js";
 
@@ -192,14 +190,14 @@ export async function runCapturedCommand(
     // Arm forced reaping before protocol code can throw; the server gets
     // SIGTERM before the harness, so it stops accepting work first.
     if (firstTermination) {
-      forceKillDeadline = performance.now() + FORCE_KILL_DELAY_MS;
+      forceKillDeadline = performance.now() + forceKillDelayMs();
       if (!cleanupStarted) {
-        forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), FORCE_KILL_DELAY_MS);
+        forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), forceKillDelayMs());
         giveUpTimer = setTimeout(() => {
           pipesAbandoned = true;
           giveUpReads();
           giveUpExit();
-        }, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
+        }, forceKillDelayMs() + pipeGiveUpMs());
       }
     }
     try { options.stdoutSink?.terminateProtocol?.({ timedOut }); }
@@ -214,7 +212,7 @@ export async function runCapturedCommand(
   let expireProtocolGrace: () => void = () => {};
   const protocolGrace = new Promise<void>((resolve) => { expireProtocolGrace = resolve; });
   const armProtocolGrace = (): void => {
-    if (closingProtocol) protocolGraceTimer ??= setTimeout(expireProtocolGrace, FORCE_KILL_DELAY_MS);
+    if (closingProtocol) protocolGraceTimer ??= setTimeout(expireProtocolGrace, forceKillDelayMs());
   };
   const onSignal = (): void => {
     if (signaled) return;
@@ -359,7 +357,7 @@ export async function runCapturedCommand(
     const stdinGiveUpTimer = setTimeout(() => {
       stdinOrphan = true;
       giveUpStdin();
-    }, PIPE_GIVE_UP_MS);
+    }, pipeGiveUpMs());
     try {
       await Promise.race([stdin.settled(), exitGiveUp, stdinGiveUp]);
     } finally {
@@ -465,7 +463,7 @@ export async function runCapturedCommand(
             new Promise<never>((_, reject) => {
               cleanupDeadline = setTimeout(() => reject(new Error(
                 "adapter cleanup and interruption receipt remain incomplete after the signal cleanup grace"
-              )), FORCE_KILL_DELAY_MS);
+              )), forceKillDelayMs());
             }),
           ]);
         }
@@ -490,7 +488,7 @@ export async function runCapturedCommand(
       if (signaled) console.error(`Note: ${terminationNote}`);
     }
     if (signaled) {
-      await exitSignaledRun({ cleanupNote, peerWaitMs: SIGNALED_PEER_WAIT_MS });
+      await exitSignaledRun({ cleanupNote, peerWaitMs: signaledPeerWaitMs() });
     }
     if (firstError && !failureResult) throw firstError;
     if (protocolAborted && !failureResult) throw new CapturedRunFailure("protocol capture aborted");

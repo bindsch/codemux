@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { ZaiAdapter } from "./adapters/zai.js";
 import { createCanaryScratch, mintCanaryMarker, untrackScratchRemoval } from "./hermetic-canary.js";
 import { carryOpencodeModelState } from "./opencode-hermetic.js";
-import { canarySessionProtocolProblem, runCanarySession, SESSION_KILL_GRACE_MS, sessionFailureDetail } from "./hermetic-session-canary-driver.js";
+import { canarySessionProtocolProblem, runCanarySession, sessionKillGraceMs, sessionFailureDetail } from "./hermetic-session-canary-driver.js";
 import type { HermeticSessionCanaryRequest } from "./hermetic-session-canary.js";
 import { callerHarnessHomeEnvNames } from "./session/harness-home.js";
 import { linkAgyLogin } from "./agy-auth.js";
@@ -220,7 +220,7 @@ export async function runHarnessHomeSessionCanary(
     const label = `${resumed ? "resumed " : ""}${request.agent} --harness-home session`;
     console.error(`Checking ${label}...`);
     const run = await runCanarySession(argv(sessionId), plant.env, HARNESS_HOME_CANARY_PROMPT,
-      request.timeoutMs, request.killGraceMs ?? SESSION_KILL_GRACE_MS);
+      request.timeoutMs, request.killGraceMs ?? sessionKillGraceMs());
     let problem = canarySessionProtocolProblem(run, label);
     if (problem === null && run.privateHome !== plant.home) {
       problem = `the ${label} reported a different private_home instead of the caller home`;

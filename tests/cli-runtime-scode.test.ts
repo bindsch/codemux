@@ -222,7 +222,7 @@ describe("CLI runtime scode resolution and gating", () => {
     const doctor = readFileSync(join(import.meta.dir, "..", "src", "doctor-environment.ts"), "utf8");
     const probes = doctor.split("\n").filter((line) => line.includes("scodeProbe: true"));
     expect(probes).toHaveLength(1);
-    expect(probes[0]).toContain("timeoutMs: SCODE_VERSION_TIMEOUT_MS,");
+    expect(probes[0]).toContain("timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS),");
     expect(SCODE_VERSION_TIMEOUT_MS).toBe(30_000);
   });
 

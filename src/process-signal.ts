@@ -1,5 +1,5 @@
 import { rememberDescendants, signalDescendant, signalDescendants, type TerminationTarget } from "./process-tree.js";
-import { readProcessTable, type ProcessTable } from "./process-table.js";
+import { readProcessGroupStates, readProcessTable, type ProcessTable } from "./process-table.js";
 
 /**
  * Signal the child. `scope: "tree"` also signals its process group (when it
@@ -31,7 +31,9 @@ import { readProcessTable, type ProcessTable } from "./process-table.js";
  * mean the child is gone (round al35, edges major 3). One exception:
  * macOS answers EPERM for a group signal when every member of the group
  * has exited and none is reaped yet; `groupHoldsOnlyExited` recognizes
- * that from the table read before the send, and it is silent.
+ * that from the table read before the send, and it is silent; with an
+ * unreadable table, `groupReadShowsOnlyExited` judges it from a read of
+ * that one group.
  */
 /** Whether the group address `-proc.pid` still names the child's own
  * process group (review round 401, item 8). While the child lives the
@@ -83,7 +85,37 @@ export interface SignalHost {
   /** Send a signal to a process group (`pgid` is the positive group id). */
   killGroup(pgid: number, signal: NodeJS.Signals): void;
   readTable(): ProcessTable;
+  /** The state column of every member of one process group: `Z...` for a
+   * zombie, an empty list when the group has no member, null when the read
+   * failed. Absent: nothing is known. */
+  readGroupStates?(pgid: number): string[] | null;
   report(line: string): void;
+}
+
+/** The second way to judge a refused group signal, for a table that could
+ * not be read (a throttled `/bin/ps -A` runs past its bound). It reads the
+ * states of the members of that one group (`ps -g`), which lists members
+ * of every user and exited members that are not reaped. When every member
+ * is a zombie, or the group has no member left, the EPERM is macOS's
+ * answer for a group of exited members and nothing is printed.
+ *
+ * The judgment rests on the group read alone. The leader's state is not
+ * enough: a group whose leader exited while a member with other
+ * credentials lives (a setuid helper) also answers EPERM, and that report
+ * must stay. The remembered descendants are not enough either: they come
+ * from earlier table reads, so on a host where every table read fails the
+ * set is empty and shows nothing. A remembered descendant still keeps the
+ * report, as before. Anything uncertain keeps it too: a failed read, a
+ * live member, a group id that now names another group. */
+export function groupReadShowsOnlyExited(
+  code: string | undefined,
+  target: TerminationTarget,
+  host: Pick<SignalHost, "platform" | "readGroupStates">
+): boolean {
+  if (code !== "EPERM" || host.platform !== "darwin" || host.readGroupStates === undefined) return false;
+  if (target.descendants.size > 0) return false;
+  const states = host.readGroupStates(target.proc.pid);
+  return states !== null && states.every((state) => state.startsWith("Z"));
 }
 
 const REAL_HOST: SignalHost = {
@@ -96,6 +128,7 @@ const REAL_HOST: SignalHost = {
     process.kill(-pgid, signal);
   },
   readTable: () => readProcessTable(),
+  readGroupStates: (pgid) => readProcessGroupStates(pgid),
   report: (line) => console.error(line),
 };
 
@@ -115,6 +148,8 @@ export function signalProcess(
   // (an exited process forks nothing), so the refusal can only be macOS's
   // answer for a group of exited, unreaped members.
   if (groupHoldsOnlyExited(code, host.platform, table, target.proc.pid)) return;
+  // The table was unreadable: judge from a read of this one group.
+  if (table.size === 0 && groupReadShowsOnlyExited(code, target, host)) return;
   host.report(
     `codemux: could not send ${signal} to process group ${target.proc.pid}: ` +
       (refusal instanceof Error ? refusal.message : String(refusal))

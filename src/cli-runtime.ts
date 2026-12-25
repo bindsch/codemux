@@ -4,7 +4,7 @@ import { guardedWait, runCapturedCommand, type StdoutSink } from "./process-runn
 import { withKimiPrivateState } from "./kimi-auth-state.js";
 import { assertExecutablesUnchanged, executableCheck, resolveTrustedCommand, resolveTrustedExecutable, trustCheckedCommandChecks, trustCheckedCommandPaths, type ExecutableCheck } from "./executable-security.js";
 import { activeRedirects, probeEnvironment } from "./environment.js";
-import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion } from "./harness-compatibility.js";
+import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion, VersionProbeTimeoutError } from "./harness-compatibility.js";
 import { buildSandboxEnv, buildScodeCommand, type SandboxOptions } from "./sandbox.js";
 import type { AgentId, AutonomyLevel, RunResult } from "./types.js";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
@@ -63,7 +63,9 @@ export function isScodeAvailable(): boolean {
  * (64), everything else 1 (review D10, security). One rule for the CLI's
  * error handler and the ledger's failure receipt, so the record's
  * exit_code is the code the process actually exits with (review ul8). */
-export function unexpectedErrorExitCode(error: unknown): 64 | 1 {
+export function unexpectedErrorExitCode(error: unknown): 64 | 75 | 1 {
+  // 75: the version probe timed out twice (a slow machine, not a refusal).
+  if (error instanceof VersionProbeTimeoutError) return error.exitCode;
   return error instanceof UsageRefusalError ? 64 : 1;
 }
 

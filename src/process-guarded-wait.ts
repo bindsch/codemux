@@ -9,7 +9,8 @@ import {
   waitForDescendantsGrace,
   type TerminationTarget,
 } from "./process-tree.js";
-import { FORCE_KILL_DELAY_MS, SIGNAL_EXIT_CODE, validateTimeout } from "./process-runner.js";
+import { SIGNAL_EXIT_CODE, validateTimeout } from "./process-runner.js";
+import { forceKillDelayMs } from "./process-runner-exit.js";
 import { beginGuardedWait, endGuardedWait } from "./process-runner-signals.js";
 
 /** The window inside which three SIGINTs count as the burst that forces the
@@ -30,7 +31,7 @@ function forceKillAfterGrace(
   signalProcess(target, "SIGTERM", termScope);
   return setTimeout(
     () => signalProcess(target, "SIGKILL", "tree"),
-    FORCE_KILL_DELAY_MS
+    forceKillDelayMs()
   );
 }
 
@@ -91,7 +92,7 @@ export async function guardedWait(
     forceKillTimer = forceKillAfterGrace(target, "process");
     // Measured from SIGTERM delivery, after the table read inside it, so a
     // slow enumeration cannot eat into the grace period.
-    forceKillDeadline = performance.now() + FORCE_KILL_DELAY_MS;
+    forceKillDeadline = performance.now() + forceKillDelayMs();
   };
   let sigintCount = 0;
   let sigintTimer: ReturnType<typeof setTimeout> | null = null;

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { internalBoundMs } from "./throttle.js";
 
 /**
  * Process enumeration for the runner's tree-scoped termination: which
@@ -67,6 +68,44 @@ export type ProcessTable = Map<number, ProcessEntry>;
 // session registry's owner checks and the run directory's owner check.
 export const PROCESS_TABLE_TIMEOUT_MS = 5_000;
 
+/** The bound in force: the constant, scaled for a throttled codemux, where
+ * `/bin/ps -A` took 3 to 8 s (src/throttle.ts). */
+export const processTableBoundMs = (): number => internalBoundMs(PROCESS_TABLE_TIMEOUT_MS);
+
+/** The bound of a read of one process group (`ps -g <pgid>`), far cheaper
+ * than the whole table. */
+export const PROCESS_GROUP_READ_MS = 1_000;
+
+/** The outcome of `ps -x -o stat= -g <pgid>` as the group's member states:
+ * one `stat` text per member (`Z` first for a zombie), an empty list when
+ * the group has no member, or null when the read failed and nothing is
+ * known. */
+export function parseProcessGroupStates(exitCode: number | null, stdout: string): string[] | null {
+  const states = stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  // ps exits 1 and prints nothing for a group that has no member.
+  if (exitCode === 1 && states.length === 0) return [];
+  return exitCode === 0 && states.length > 0 ? states : null;
+}
+
+/** The state column of every member of one process group on macOS, of any
+ * user and including exited members that are not reaped; null when the
+ * read failed or timed out. */
+export function readProcessGroupStates(pgid: number): string[] | null {
+  if (process.platform !== "darwin" || !Number.isInteger(pgid) || pgid <= 0 || pgid > MAX_PID) return null;
+  try {
+    const result = Bun.spawnSync(["/bin/ps", "-x", "-o", "stat=", "-g", String(pgid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+      stdin: "ignore",
+      timeout: internalBoundMs(PROCESS_GROUP_READ_MS),
+      env: psEnvironment(process.env),
+    });
+    return parseProcessGroupStates(result.exitCode, result.stdout?.toString() ?? "");
+  } catch {
+    return null;
+  }
+}
+
 let processTableWarned = false;
 
 /** Warn once per process: a silent degrade to the group-only kill is the
@@ -98,12 +137,12 @@ export function processTableReadable(): boolean {
  * the bound of the macOS read; a read that a shortened bound cut off returns
  * the empty map without the warning.
  */
-export function readProcessTable(timeoutMs: number = PROCESS_TABLE_TIMEOUT_MS): ProcessTable {
+export function readProcessTable(timeoutMs: number = processTableBoundMs()): ProcessTable {
   const table: ProcessTable = new Map();
   // A caller with a deadline passes what is left of it. A read that such
   // a shorter bound cut off is the caller's own choice, not a host that
   // cannot be read, and is the one failure that does not warn.
-  const shortened = timeoutMs < PROCESS_TABLE_TIMEOUT_MS;
+  const shortened = timeoutMs < processTableBoundMs();
   if (process.platform === "win32") return table;
   if (process.platform === "linux") return readProcTable(table);
   let result: ReturnType<typeof Bun.spawnSync>;
@@ -114,7 +153,7 @@ export function readProcessTable(timeoutMs: number = PROCESS_TABLE_TIMEOUT_MS): 
       stdout: "pipe",
       stderr: "ignore",
       stdin: "ignore",
-      timeout: Math.max(1, Math.ceil(Math.min(timeoutMs, PROCESS_TABLE_TIMEOUT_MS))),
+      timeout: Math.max(1, Math.ceil(Math.min(timeoutMs, processTableBoundMs()))),
       env: psEnvironment(process.env),
     });
   } catch (error) {
@@ -122,7 +161,11 @@ export function readProcessTable(timeoutMs: number = PROCESS_TABLE_TIMEOUT_MS): 
     return table;
   }
   if (result.exitCode !== 0) {
-    if (!(shortened && psTimedOut(result))) warnProcessTable(`/bin/ps exited ${result.exitCode}`);
+    if (!(shortened && psTimedOut(result))) {
+      warnProcessTable(psTimedOut(result)
+        ? `/bin/ps did not finish within ${processTableBoundMs() / 1_000} s`
+        : `/bin/ps exited ${result.exitCode}`);
+    }
     return table;
   }
   parsePsOutput(result.stdout?.toString() ?? "", table);

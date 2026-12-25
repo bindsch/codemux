@@ -9,7 +9,7 @@ import { codexSessionConfigArgs } from "./session/codex-config.js";
 import { sandboxRestrictsNetwork } from "./sandbox.js";
 import { boundResultEnvelope } from "./result-envelope/common.js";
 import { beginCapturedCommand, endCapturedCommand, noteSignaledRun } from "./process-runner-signals.js";
-import { exitSignaledRun, SIGNALED_PEER_WAIT_MS } from "./process-runner-exit.js";
+import { exitSignaledRun, signaledPeerWaitMs } from "./process-runner-exit.js";
 
 // Native evidence read 2026-11-09, Codex rust-v0.166.0:
 // https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1349
@@ -175,7 +175,7 @@ export async function readCodexNativeCost(
         process.removeListener("SIGTERM", interrupted);
         process.removeListener("SIGHUP", interrupted);
         endCapturedCommand(interrupted);
-        await exitSignaledRun({ peerWaitMs: SIGNALED_PEER_WAIT_MS });
+        await exitSignaledRun({ peerWaitMs: signaledPeerWaitMs() });
       }
     }
     process.removeListener("SIGINT", interrupted);

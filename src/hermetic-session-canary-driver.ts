@@ -13,7 +13,9 @@
 import { claudeCredentialTarget } from "./credentials.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { FORCE_KILL_DELAY_MS, signalProcess } from "./process-runner.js";
+import { signalProcess } from "./process-runner.js";
+import { forceKillDelayMs } from "./process-runner-exit.js";
+import { internalBoundMs } from "./throttle.js";
 import { createTerminationTarget } from "./process-tree.js";
 import { spawnGuarded } from "./guarded-spawn.js";
 import { StreamMarkerScan } from "./stream-marker-scan.js";
@@ -89,6 +91,8 @@ export const SESSION_DRAIN_GRACE_MS = 1_000;
  * the session: the session's end path (shutdown frame, drain, exit)
  * needs room the turn itself did not spend. */
 export const SESSION_KILL_GRACE_MS = 30_000;
+/** The kill grace in force: scaled when codemux itself runs throttled. */
+export const sessionKillGraceMs = (): number => internalBoundMs(SESSION_KILL_GRACE_MS);
 
 /** A shared no-op for the fire-and-forget rejections a killed child's
  * streams produce; one function, not one closure per call site. */
@@ -129,7 +133,7 @@ export async function runCanarySession(
     run.stopped = true;
     run.failure = "the session ran past its deadline and was stopped";
     signalProcess(target, "SIGTERM", "tree");
-    timers.push(setTimeout(() => signalProcess(target, "SIGKILL", "tree"), FORCE_KILL_DELAY_MS));
+    timers.push(setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillDelayMs()));
   };
   timers.push(setTimeout(stop, timeoutMs + killGraceMs));
 
@@ -237,7 +241,7 @@ export async function runCanarySession(
     // Judged by the exit: a child that closed stdin before the question.
   }
   const giveUp = new Promise<null>((resolve) => {
-    timers.push(setTimeout(() => resolve(null), timeoutMs + killGraceMs + FORCE_KILL_DELAY_MS + 5_000));
+    timers.push(setTimeout(() => resolve(null), timeoutMs + killGraceMs + forceKillDelayMs() + internalBoundMs(5_000)));
   });
   run.exitCode = await Promise.race([proc.exited, giveUp]);
   for (const timer of timers) clearTimeout(timer);
@@ -248,7 +252,7 @@ export async function runCanarySession(
   const drained = await Promise.race([
     Promise.allSettled([drainStdout, drainStderr]).then(() => true),
     new Promise<false>((resolve) => {
-      drainTimer = setTimeout(() => resolve(false), SESSION_DRAIN_GRACE_MS);
+      drainTimer = setTimeout(() => resolve(false), internalBoundMs(SESSION_DRAIN_GRACE_MS));
     }),
   ]);
   clearTimeout(drainTimer);

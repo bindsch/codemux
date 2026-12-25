@@ -1,7 +1,7 @@
 import {
   isStillOurs,
   listDescendants,
-  PROCESS_TABLE_TIMEOUT_MS,
+  processTableBoundMs,
   readProcessTable,
   type ProcessEntry,
   type ProcessTable,
@@ -200,7 +200,7 @@ export const GRACE_READ_FLOOR_MS = 250;
 /** The bound of one table read inside the grace wait: what is left of the
  * grace, never under the floor and never over the table read's own bound. */
 export function graceReadBoundMs(remainingMs: number): number {
-  return Math.min(PROCESS_TABLE_TIMEOUT_MS, Math.max(remainingMs, GRACE_READ_FLOOR_MS));
+  return Math.min(processTableBoundMs(), Math.max(remainingMs, GRACE_READ_FLOOR_MS));
 }
 
 /**

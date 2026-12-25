@@ -531,6 +531,7 @@ refused there.
 | 1 | Runtime/protocol/I/O failure or timeout; registry unavailable; unsupported installed harness version; Commander syntax error such as an unknown flag or missing value |
 | 64 | Explicit session usage/validation refusal, including unsupported agents, flags, timeout values, or containment settings |
 | 66 | No recorded entry for the requested resume ID |
+| 75 | The harness version probe timed out twice, so the session floor was not checked and no session started: a slow or throttled machine, not an unsupported harness. Run again; see [throttled hosts](harnesses.md#throttled-hosts) |
 | 78 | Resume policy/trust refusal, including a corrupt or untrusted registry or a live owner |
 | 143 | Codemux's signal-stop convention |
 

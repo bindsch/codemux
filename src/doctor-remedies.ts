@@ -18,6 +18,11 @@ export interface RemedyContext {
   floor?: string;
   /** The resolved binary path, for UNTRUSTED. */
   path?: string;
+  /** For VERSION-UNREADABLE: the probe did not finish within its bound. */
+  probeTimedOut?: boolean;
+  /** For a timed-out probe: the contract refuses an unreadable version, so
+   * a launch whose retry also times out exits 75 instead of warning. */
+  refusesUnknownVersion?: boolean;
 }
 
 /** The harness's own upgrade command, where one exists (report D). */
@@ -91,6 +96,15 @@ export function remedyFor(
         : `upgrade ${agent}; or CODEMUX_ALLOW_UNTESTED_HARNESS=1 for one run`;
     }
     case "VERSION-UNREADABLE":
+      if (context.probeTimedOut === true) {
+        return (
+          "the version probe did not finish within its bound: a slow or overloaded machine, not an unsupported " +
+          `${agent} release; run doctor again when the machine is less loaded, or with a longer --timeout. ` +
+          (context.refusesUnknownVersion === true
+            ? "A launch retries the probe once and exits 75 if that also times out"
+            : "A launch retries the probe once, then warns and continues")
+        );
+      }
       return "the launch gate warns and continues; run the harness's own --version to see why the probe cannot read it";
     case "VERSION-ABOVE-CEILING":
       return "no action; the row names the ceiling so a live gate can move it";

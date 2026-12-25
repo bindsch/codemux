@@ -5,8 +5,8 @@
  * except the claude family's narrower high, claude-session.ts), the
  * session-only floors and refusals, and the caller-stdin framing that feeds
  * the driver. Exit codes: 0 clean; 1 crash, codemux failure, or
- * --timeout expiry (session_ended reason "timeout"); 64 usage;
- * 66 unknown --resume id; 78 policy refusal (any resume guard, including
+ * --timeout expiry (session_ended reason "timeout"); 64 usage; 66 unknown
+ * --resume id; 75 version probe timed out; 78 policy refusal (any resume guard, including
  * an untrusted registry); 143 signal.
  */
 

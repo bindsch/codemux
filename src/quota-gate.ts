@@ -25,7 +25,7 @@ import { readProviderOverride } from "./provider-override.js";
 import type { AgentId, QuotaPolicy } from "./types.js";
 import { escapeForTerminal, formatResetTime } from "./usage-protocol.js";
 import type { UsageSnapshot, UsageWindow } from "./usage-protocol.js";
-import { fetchUsageSnapshot, USAGEMUX_SHUTDOWN_GRACE_MS, USAGEMUX_TEARDOWN_MS, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
+import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxShutdownGraceMs, usagemuxTeardownMs, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
 import { UsageRefusalError } from "./validation.js";
 import { timestampMs } from "./calendar.js";
 
@@ -397,8 +397,8 @@ export const assertQuotaHeadroom = async (
   // timeout.
   let recheckBudget: number | undefined;
   if (recheck?.timeoutMs !== undefined) {
-    recheckBudget = Math.floor(recheck.timeoutMs) - USAGEMUX_TEARDOWN_MS;
-    if (recheckBudget - USAGEMUX_SHUTDOWN_GRACE_MS < MIN_RECHECK_QUERY_MS) {
+    recheckBudget = Math.floor(recheck.timeoutMs) - usagemuxTeardownMs();
+    if (recheckBudget - usagemuxShutdownGraceMs() < MIN_RECHECK_QUERY_MS) {
       warn("quota gate: too little time left to check usage again after the run-slot wait; launching on the earlier check");
       return;
     }
@@ -419,8 +419,8 @@ export const assertQuotaHeadroom = async (
         // policy's own timeout reaches validation unchanged, so a
         // misconfigured gate still refuses instead of failing open.
         recheckBudget === undefined
-          ? quotaTimeoutSecondsFor(policy, agent) * 1_000
-          : Math.min(quotaTimeoutSecondsFor(policy, agent) * 1_000, recheckBudget - USAGEMUX_SHUTDOWN_GRACE_MS),
+          ? scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000)
+          : Math.min(scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000), recheckBudget - usagemuxShutdownGraceMs()),
         workdir,
         environment,
         { noCache: recheck !== undefined, processCapMs: recheckBudget }

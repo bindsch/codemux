@@ -26,7 +26,7 @@ import {
   shutdownRequested,
   crashSynthesisReason,
   drainFailureMessage,
-  DEFAULT_SHUTDOWN_GRACE_MS,
+  defaultShutdownGraceMs,
   type SessionChildOutcome,
   type SessionProcess,
   type SessionSignalGate,
@@ -206,7 +206,7 @@ export abstract class OpenCodeDriverCore {
       // stop on arrival. A spawn that outlasts the grace is given up on
       // below — fatally, and with the hold stopping whatever lands late.
       let late: SessionProcess | null = null;
-      const graceMs = this.options.spawnGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
+      const graceMs = this.options.spawnGraceMs ?? defaultShutdownGraceMs();
       const wait = await awaitSpawnWithGrace(spawn, graceMs);
       if (wait.kind === "landed") {
         late = wait.child;

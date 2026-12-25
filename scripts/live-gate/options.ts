@@ -9,6 +9,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { AGENT_IDS } from "../../src/adapters/index.js";
 import { MAX_RUN_TIMEOUT_MS } from "../../src/process-runner.js";
+import { internalBoundSeconds } from "../../src/throttle.js";
 import type { AgentId } from "../../src/types.js";
 
 import { DEFAULT_PROBES, PROVIDER_OVERRIDE_OPT_IN, parseProbeList, probeApplies, type HarnessFacts, type ProbeLetter } from "./probes.js";
@@ -17,6 +18,8 @@ import { DEFAULT_CODEMUX, escapeControls } from "./runner.js";
 // 600: the codex experiment probe runs its code-mode model for six to
 // eight minutes (395 s and 495 s on 2026-11-02), and the canonical
 // `make live-gate` must be able to run every probe it requires (round 36).
+// The per-row bound when --timeout is not given: an internal bound, scaled
+// when the gate itself runs throttled. A --timeout given is used as it is.
 const DEFAULT_TIMEOUT_SECONDS = 600;
 const MAX_JOBS = 4;
 
@@ -68,7 +71,7 @@ export function parseOptions(args: string[], skipEnv = process.env.LIVE_GATE_SKI
     .name("live-gate")
     .description("Spend quota to check every installed harness under the default sandbox.")
     .option("--codemux <path>", "Codemux executable to test", DEFAULT_CODEMUX)
-    .option("--timeout <seconds>", "Timeout per probe in seconds", positiveInteger(MAX_RUN_TIMEOUT_MS / 1000), DEFAULT_TIMEOUT_SECONDS)
+    .option("--timeout <seconds>", "Timeout per probe in seconds", positiveInteger(MAX_RUN_TIMEOUT_MS / 1000), internalBoundSeconds(DEFAULT_TIMEOUT_SECONDS))
     .option("--jobs <count>", "Concurrent probes (1 to 4)", positiveInteger(MAX_JOBS), MAX_JOBS)
     .option("--skip <agents>", "Comma-separated harnesses to skip (adds to LIVE_GATE_SKIP)")
     .option("--only <agents>", "Run only these comma-separated installed harnesses")

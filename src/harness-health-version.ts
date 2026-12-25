@@ -12,10 +12,12 @@ import { resolveTrustedExecutable } from "./executable-security.js";
 import {
   describeHarnessBreakage,
   evaluateHarnessVersion,
-  probeHarnessVersionDetailed,
+  probeHarnessVersionBounded,
 } from "./harness-compatibility.js";
 import { HARNESS_CONTRACTS, type HarnessBreak, type HarnessContract } from "./harness-contracts.js";
+import { internalBoundMs } from "./throttle.js";
 import type { AgentId } from "./types.js";
+import { boundSeconds } from "./version-probe-timeout.js";
 
 export type VersionVerdictKind =
   | "ok"
@@ -37,6 +39,9 @@ export interface VersionVerdict {
   breakage?: HarnessBreak;
   /** Why an `unreadable` or `untrusted` verdict is one. */
   detail?: string;
+  /** Set on an `unreadable` verdict whose probe did not finish within its
+   * bound, as distinct from one whose output named no version. */
+  timedOut?: boolean;
 }
 
 /** The default per-probe bound for one version verdict. The slowest
@@ -82,15 +87,17 @@ export async function probeVersionVerdict(
   if (contract === undefined) {
     return { kind: "no-contract", version: null, label: "no contract" };
   }
-  let probe: Awaited<ReturnType<typeof probeHarnessVersionDetailed>>;
+  let probe: Awaited<ReturnType<typeof probeHarnessVersionBounded>>;
   try {
-    probe = await probeHarnessVersionDetailed(
+    probe = await probeHarnessVersionBounded(
       trusted,
       contract,
       workdir,
       probeEnvironment(process.env as Record<string, string>),
       binaryName,
-      { timeoutMs: options.timeoutMs ?? VERSION_VERDICT_PROBE_TIMEOUT_MS }
+      // A caller's bound is used as given; the default is an internal
+      // bound, scaled for a throttled process.
+      { timeoutMs: options.timeoutMs ?? internalBoundMs(VERSION_VERDICT_PROBE_TIMEOUT_MS) }
     );
   } catch (error) {
     // One harness's failed probe must not end the whole report: the
@@ -100,7 +107,10 @@ export async function probeVersionVerdict(
     return { kind: "unreadable", version: null, label: `unreadable (${detail})`, detail };
   }
   if (probe.timedOut) {
-    return { kind: "unreadable", version: null, label: "unreadable (timed out)", detail: "timed out" };
+    // The bound is named: a probe that did not finish is a slow machine or
+    // a hung binary, and says nothing about the release.
+    const detail = `timed out after ${boundSeconds(probe.boundMs)}`;
+    return { kind: "unreadable", version: null, label: `unreadable (${detail})`, detail, timedOut: true };
   }
   if (probe.version === null) {
     return { kind: "unreadable", version: null, label: "unreadable", detail: "no version in the probe output" };

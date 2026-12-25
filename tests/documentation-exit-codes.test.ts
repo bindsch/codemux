@@ -27,6 +27,7 @@ import { SESSION_SIGNAL_EXIT_CODE } from "../src/session/process.js";
 import type { ResumeLookup } from "../src/session/registry/resume.js";
 import { USAGEMUX_UNAVAILABLE_EXIT_CODE } from "../src/usage.js";
 import { USAGE_REFUSAL_EXIT_CODE } from "../src/validation.js";
+import { VERSION_PROBE_TIMEOUT_EXIT_CODE } from "../src/version-probe-timeout.js";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
@@ -140,14 +141,15 @@ describe("documented exit codes equal the codes the code emits", () => {
     // probes installed harnesses; read the expression instead of running it.
     const doctorConfig = Number(read("src/doctor-machine-check.ts").match(/configError !== undefined\s*\?\s*(\d+)/)![1]);
     expect(documented).toEqual(sorted([0, EMPTY_ANSWER_EXIT_CODE, doctorConfig, USAGE_REFUSAL_EXIT_CODE,
-      ...await resumeCodes(), USAGEMUX_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE, OUTPUT_LIMIT_EXIT_CODE, SIGNAL_EXIT_CODE]));
+      ...await resumeCodes(), USAGEMUX_UNAVAILABLE_EXIT_CODE, VERSION_PROBE_TIMEOUT_EXIT_CODE, TIMEOUT_EXIT_CODE,
+      OUTPUT_LIMIT_EXIT_CODE, SIGNAL_EXIT_CODE]));
   });
 
   test("the session CLI header lists the codes a session can end with", async () => {
     const header = read("src/session/cli.ts").split("Exit codes:")[1]!.split("*/")[0]!;
     const session = sorted([...header.matchAll(/\b(\d{1,3})\b/g)].map((match) => Number(match[1]!)));
     expect(session).toEqual(sorted([0, EMPTY_ANSWER_EXIT_CODE, USAGE_REFUSAL_EXIT_CODE, ...await resumeCodes(),
-      SESSION_SIGNAL_EXIT_CODE]));
+      VERSION_PROBE_TIMEOUT_EXIT_CODE, SESSION_SIGNAL_EXIT_CODE]));
   });
 });
 

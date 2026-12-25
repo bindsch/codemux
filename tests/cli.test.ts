@@ -390,7 +390,7 @@ describe("CLI - Doctor", () => {
         fake.env
       );
       expect(exitCode).toBe(0);
-      expect(stdout).toContain("unreadable (timed out)");
+      expect(stdout).toContain("unreadable (timed out after ");
     } finally {
       fake.cleanup();
     }

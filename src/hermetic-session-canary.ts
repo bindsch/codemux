@@ -46,7 +46,7 @@ import type { SandboxPolicyOverrides } from "./sandbox-policy.js";
 import { UsageRefusalError } from "./validation.js";
 import { copyClaudeCredentialMirror } from "./claude-credential-mirror.js";
 import { claudeSecureStorageEnv } from "./claude-login.js";
-import { canarySessionProtocolProblem, SESSION_KILL_GRACE_MS, runCanarySession, sessionCanary, sessionFailureDetail, type SessionRun } from "./hermetic-session-canary-driver.js";
+import { canarySessionProtocolProblem, sessionKillGraceMs, runCanarySession, sessionCanary, sessionFailureDetail, type SessionRun } from "./hermetic-session-canary-driver.js";
 import {
   harnessHomeCanaryOwnedEnv, plantHarnessHomeCanary, seedHarnessHomeCanary, runHarnessHomeSessionCanary, supportsHarnessHomeCanary,
   type PlantedHarnessHomeCanary,
@@ -363,7 +363,7 @@ export async function runHermeticSessionCanary(
   const passEnv = [...new Set([...request.passthroughEnv, ...plant.passEnv])];
   const homes = new Set<string>();
   let callerPlant: PlantedHarnessHomeCanary | undefined;
-  const killGraceMs = request.killGraceMs ?? SESSION_KILL_GRACE_MS;
+  const killGraceMs = request.killGraceMs ?? sessionKillGraceMs();
   const timeoutSeconds = String(Math.max(1, Math.ceil(request.timeoutMs / 1000)));
   const sessionArgv = (hermetic: boolean, resume: string | undefined, final: boolean): string[] => [
     "session",

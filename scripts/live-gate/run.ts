@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAdapter } from "../../src/adapters/index.js";
 import { loadConfig } from "../../src/config.js";
+import { internalBoundSeconds } from "../../src/throttle.js";
 import { sessionRegistryPath } from "../../src/session/registry.js";
 import { sessionCanaryLaunchCount } from "../../src/hermetic-session-canary-home.js";
 import type { AgentId, CodemuxConfig } from "../../src/types.js";
@@ -45,6 +46,7 @@ import { quotaRefusalIn, type GateQuotaDecision } from "./quota.js";
 import type { GateRow } from "./report.js";
 
 const OUTER_TIMEOUT_GRACE_SECONDS = 30;
+const outerGraceSeconds = (): number => internalBoundSeconds(OUTER_TIMEOUT_GRACE_SECONDS);
 // Probe H2's proof is the fake provider's request log, complete within
 // seconds of the launch; a harness that retries the fake's minimal answer
 // until its own timeout adds nothing (opencode ran the full 600 s on
@@ -151,16 +153,16 @@ export async function runProbes(
             ...(passEnv === undefined ? [] : ["--pass-env", passEnv]),
             ...extra, "--auto", level, "--timeout", String(timeout), "-p", prompt, "--cwd", directory!,
           ];
-          const outer = options.timeout + OUTER_TIMEOUT_GRACE_SECONDS;
+          const outer = options.timeout + outerGraceSeconds();
           // A hermetic check is two sequential launches — the probe child,
           // then the control child — each with the full --timeout
           // (src/check-command.ts), so its outer allowance must cover both
           // plus one grace (round 18, edges 3). The single-launch probes
           // keep the one-timeout allowance.
-          const checkOuter = 2 * options.timeout + OUTER_TIMEOUT_GRACE_SECONDS;
+          const checkOuter = 2 * options.timeout + outerGraceSeconds();
           // The hermetic canary uses three sessions; supported harnesses
           // also start and resume a caller-owned home. Each has --timeout.
-          const sessionOuter = sessionCanaryLaunchCount(fact.id) * options.timeout + OUTER_TIMEOUT_GRACE_SECONDS;
+          const sessionOuter = sessionCanaryLaunchCount(fact.id) * options.timeout + outerGraceSeconds();
           if (letter === "A") {
             row.results.A = await runner.run(base("read-only", "Reply with exactly: OK"), "OK", outer, prefix);
           } else if (letter === "B") {
@@ -271,11 +273,11 @@ export async function runProbes(
               // the override cannot spend them from env (review round 45);
               // credential files in the harness state dirs remain its
               // documented residual (docs/RELEASE-GATE.md, row H2).
-              const bounded = Math.min(options.timeout, LOOPBACK_TIMEOUT_SECONDS);
+              const bounded = Math.min(options.timeout, internalBoundSeconds(LOOPBACK_TIMEOUT_SECONDS));
               row.results.H2 = await runner.capture(
                 base("read-only", "Reply with exactly: OK", ["--sandbox-scrub-env"], names === "" ? undefined : names, bounded),
                 () => verifyOverrideLog(provider.requests(), overrideModel),
-                bounded + OUTER_TIMEOUT_GRACE_SECONDS, prefix, undefined,
+                bounded + outerGraceSeconds(), prefix, undefined,
                 {
                   env: {
                     [`CODEMUX_${upper}_PROVIDER_BASE_URL`]: `http://127.0.0.1:${provider.port}`,

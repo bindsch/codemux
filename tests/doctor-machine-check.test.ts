@@ -272,7 +272,7 @@ describe("doctor harness rows", () => {
         home: fixtureHome({ ".claude/.credentials.json": claudeMirror(Date.now() + 3_600_000) }),
       });
       expect(result.exitCode).toBe(0);
-      expect(result.output).toContain("unreadable (timed out)");
+      expect(result.output).toContain("unreadable (timed out after ");
       expect(result.output).toContain("| VERSION-UNREADABLE |");
     } finally {
       fake.cleanup();

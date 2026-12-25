@@ -14,6 +14,7 @@ import {
 } from "./cli-runtime.js";
 import { extractScodeVersion, SCODE_DARWIN_FLOOR_REASON, SCODE_VERSION_TIMEOUT_MS, scodeLaunchFloor } from "./cli-runtime/scode.js";
 import { compareVersions } from "./harness-compatibility.js";
+import { internalBoundMs } from "./throttle.js";
 import { remedyFor } from "./doctor-remedies.js";
 import type { EnvironmentRow, HarnessRow, RowSeverity } from "./doctor-model.js";
 import { resolveTrustedExecutable } from "./executable-security.js";
@@ -85,7 +86,7 @@ export const readScodeFacts = async (
       cwd: workdir,
       env: process.env as unknown as Record<string, string>,
       // The launch gate's own limit: doctor must not call broken a scode a launch accepts.
-      timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true, // a version probe prepares no HOME
+      timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true, // a version probe prepares no HOME
     }, (output) => extractScodeVersion(output) !== null);
     const output = `${result.stdout}\n${result.stderr}`.trim();
     if (!result.success) {

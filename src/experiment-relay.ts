@@ -7,7 +7,7 @@ import { ExperimentInventory } from "./experiment-inventory.js";
 import { CatalogDelivery } from "./experiment-relay-catalog.js";
 import { ExperimentFailure, ExperimentFailureCode, experimentFailure, ExperimentRecording, resultContentSha256, type ExperimentRecord } from "./experiment-records.js";
 import { ExperimentServer, MAX_EXPERIMENT_MESSAGE_BYTES, type JsonObject } from "./experiment-server.js";
-import { PIPE_GIVE_UP_MS } from "./process-runner.js";
+import { pipeGiveUpMs } from "./process-runner.js";
 import { ExperimentRelayResponse, RELAY_SSE_KEEPALIVE_MS, RELAY_SSE_SWITCH_MS } from "./experiment-relay-response.js";
 import { MAX_NATIVE_CALL_ID_CHARS, nativeCallIdBytes,
   parseRelayMessage,
@@ -458,7 +458,7 @@ export class ExperimentHttpRelay {
           await Promise.race([(async () => { while (this.inventory.rechecking) await this.inventory.rechecking; })(),
             new Promise<void>((resolve) => { timer = setTimeout(() => {
               this.fail(new ExperimentFailure(ExperimentFailureCode.InventoryMismatch, "experiment tool inventory recheck did not complete before shutdown")); resolve();
-            }, PIPE_GIVE_UP_MS); })]);
+            }, pipeGiveUpMs()); })]);
         } finally { if (timer) clearTimeout(timer); }
       }
       this.terminateProtocol();

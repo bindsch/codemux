@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { BRIDGE_CLOSE_ABANDON_MS, PIPE_GIVE_UP_MS, type StdoutSink } from "./process-runner.js";
+import { bridgeCloseAbandonMs, pipeGiveUpMs, type StdoutSink } from "./process-runner.js";
 import type { ExperimentSpec } from "./experiment-mcp.js";
 import { ExperimentServer, MAX_EXPERIMENT_MESSAGE_BYTES, type JsonObject } from "./experiment-server.js";
 import { canonicalWorkingDirectory, compareSpill } from "./experiment-spill.js";
@@ -409,14 +409,14 @@ export class ExperimentBridge implements StdoutSink {
     // wait is also bounded (review round 331, item 18): a finalization
     // that never settles must not hang the launcher's cleanup after the
     // runner returned the child's result with a note. Past the bound
-    // (BRIDGE_CLOSE_ABANDON_MS) the cleanup is abandoned (abandonClose).
+    // (bridgeCloseAbandonMs) the cleanup is abandoned (abandonClose).
     this.closing ??= this.finalize().catch((error) => {
       this.closeFailure ??= experimentFailure(error);
     });
     if (this.closeGrace === undefined) {
       let expire: () => void = () => {};
       const expired = new Promise<void>((resolve) => { expire = resolve; });
-      const timer = setTimeout(() => { this.abandonClose(); expire(); }, BRIDGE_CLOSE_ABANDON_MS);
+      const timer = setTimeout(() => { this.abandonClose(); expire(); }, bridgeCloseAbandonMs());
       this.closeGrace = { expired, timer };
       // A finalization that settles -- either way -- disarms the grace.
       void this.closing.then(() => clearTimeout(timer));
@@ -461,7 +461,7 @@ export class ExperimentBridge implements StdoutSink {
               timer = setTimeout(() => {
                 this.fail(new ExperimentFailure(ExperimentFailureCode.InventoryMismatch, "experiment tool inventory recheck did not complete before shutdown"));
                 resolve();
-              }, PIPE_GIVE_UP_MS);
+              }, pipeGiveUpMs());
             })]);
           } finally { if (timer) clearTimeout(timer); }
         }

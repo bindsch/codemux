@@ -1,7 +1,7 @@
-// scode resolution and compatibility: executable lookup, version and
-// capability probes, keep-env sandbox option resolution, and the
-// accounting-sink checks. src/cli-runtime.ts owns the run paths that
-// call these.
+// scode resolution and compatibility: executable lookup, version and capability
+// probes, keep-env sandbox option resolution, and the accounting-sink checks.
+// src/cli-runtime.ts owns the run paths that call these.
+import { internalBoundMs } from "../throttle.js";
 import { realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -161,7 +161,7 @@ export async function assertCompatibleScode(
   workdir: string,
   extraEnv?: Record<string, string>,
   callerMinimum = SCODE_MINIMUM_VERSION,
-  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutMs = SCODE_VERSION_TIMEOUT_MS
+  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutMs = internalBoundMs(SCODE_VERSION_TIMEOUT_MS)
 ): Promise<string> {
   const minimumVersion = scodeLaunchFloor(callerMinimum, platform);
   const result = await runOutputProbe([scode, "--version"], {
@@ -210,7 +210,7 @@ export async function assertScodeSupportsAccounting(
   const result = await runOutputProbe([scode, "--help"], {
     cwd: workdir,
     env: buildSandboxEnv(extraEnv),
-    timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
+    timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
   }, helpAnswer(["SCODE_ACCOUNT_FILE"]));
   if (!result.success) {
     // A probe that cannot run proves nothing either way; launching would
@@ -238,7 +238,7 @@ async function probeScodeKeepEnvSupportOnce(scode: string, workdir: string, extr
     result = await runOutputProbe([scode, "--help"], {
       cwd: workdir,
       env: buildSandboxEnv(extraEnv),
-      timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
+      timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
     }, helpAnswer(["--keep-env"]));
   } catch {
     // A probe that cannot run at all proves nothing either way; whether
