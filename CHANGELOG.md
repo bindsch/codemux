@@ -17,6 +17,8 @@ immutable notes and engineering evidence.
 
 ### Fixed
 
+- A Cursor run that the provider refused for a used-up limit ("ActionRequiredError: You've hit your usage limit ...") was recorded like any failed run. The call ledger now closes that row with the finish `provider-quota-refused`, as it does for agy's and Kimi's refusals, and the live gate reports such a row as `SKIP` with the reason instead of `FAIL`. The run's exit code and output are unchanged.
+
 - `codemux doctor` reported "--keep-env unsupported: could not probe the installed scode (--help did not exit cleanly)" on every machine with a real scode, and marked the scode row as a warning. Doctor ran that one probe with an empty environment, and scode refuses to start without a usable `HOME` ("scode: unsafe HOME"). The probe now gets doctor's own environment without the `SCODE_*` variables, like doctor's namespace probe. Launches were not affected: they always passed their environment to the probe.
 
 ## [2.3.0] - 2026-12-23

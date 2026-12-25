@@ -17,7 +17,10 @@ import type { ProbeResult } from "./runner.js";
  *   `Error: quota gate: <agent>: ... below the ...% ceiling`;
  * - agy's `Individual quota reached` and `RESOURCE_EXHAUSTED (code 429)`;
  * - kimi's `provider.api_error: You've reached your weekly (7-day) usage
- *   limit. ...`. The runner decides on the run's final failure diagnostic
+ *   limit. ...`;
+ * - Cursor's `ActionRequiredError: You've hit your usage limit ...` (live
+ *   gate of 2026-12-25: the account's limit for the model Cursor had
+ *   selected). The runner decides on the run's final failure diagnostic
  *   (the `quotaRefusal` field), independently of its bounded first-line
  *   preview. Older callers can still pass that preview.
  * Anything else is a behavior failure and stays a FAIL. */
@@ -34,6 +37,7 @@ export function providerQuotaRefusal(stderr: string): string | null {
     [/Individual quota reached\b/, "the provider refused the run: individual quota reached"],
     [/RESOURCE_EXHAUSTED\s*\(code 429\)/, "the provider refused the run: RESOURCE_EXHAUSTED (code 429)"],
     [/reached your weekly \(7-day\) usage limit/, "the provider refused the run: weekly usage limit reached"],
+    [/ActionRequiredError: You've hit your usage limit/, "the provider refused the run: usage limit reached"],
   ];
   for (const [pattern, label] of patterns) {
     if (pattern.test(stderr)) return label;

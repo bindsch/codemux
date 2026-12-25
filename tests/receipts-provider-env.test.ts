@@ -147,3 +147,26 @@ test("a provider quota refusal in the captured stderr closes the row with that f
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Cursor's usage-limit refusal closes the row as provider-quota-refused (live gate of 2026-12-25)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codemux-receipts-cursor-quota-"));
+  const ledger = join(dir, "calls.jsonl");
+  const savedLog = process.env[CALL_LOG_ENV];
+  const options: LaunchOptions = { sandbox: false, requestedAutonomy: "read-only" };
+  const request: RunRequest = { agent: "cursor", prompt: "p", autonomy: "read-only" };
+  const finishAfter = (stderr: string): string | null => {
+    recordCompletedLaunch("default", request, options, { stdout: "", stderr, exitCode: 1, success: false, usage: emptyUsage() }, Date.now());
+    const entries = readCallLog(ledger).entries;
+    return (entries[entries.length - 1]!.record as { finish: string | null }).finish;
+  };
+  process.env[CALL_LOG_ENV] = ledger;
+  try {
+    expect(finishAfter("ActionRequiredError: You've hit your usage limit You've saved $350 on API model usage this month with Pro+. Switch to a different model or set a Spend Limit to continue with Sonnet. Your usage limits will reset when your monthly cycle ends on 1/23/2027." + "\n")).toBe("provider-quota-refused");
+    expect(finishAfter("ActionRequiredError: You've hit your usage li")).toBeNull();
+    expect(finishAfter("ActionRequiredError: Please sign in again\n")).toBeNull();
+  } finally {
+    if (savedLog === undefined) delete process.env[CALL_LOG_ENV];
+    else process.env[CALL_LOG_ENV] = savedLog;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

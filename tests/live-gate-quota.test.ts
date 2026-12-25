@@ -199,3 +199,16 @@ test("the default policy is what the config defaults to", () => {
   // the gate's pre-spawn rule and a launch's rule agree by construction.
   expect(getDefaultConfig().quota).toEqual(DEFAULT_QUOTA_POLICY);
 });
+
+test("Cursor's usage-limit refusal is a provider quota refusal, not a behavior failure (live gate of 2026-12-25)", () => {
+  // Six Cursor rows were reported FAIL while the account's limit for the
+  // model Cursor had selected was used up.
+  const fail = (stderr: string) => ({ status: "FAIL" as const, seconds: 1, stderr });
+  expect(quotaRefusalIn(fail("ActionRequiredError: You've hit your usage limit You've saved $350 on API model usage this month with Pro+. Switch to a different model or set a Spend Limit to continue with Sonnet. Your usage limits will reset when your monthly cycle ends on 1/23/2027.")))
+    .toBe("the provider refused the run: usage limit reached");
+  // Cut after the phrase still matches; cut inside it does not.
+  expect(quotaRefusalIn(fail("ActionRequiredError: You've hit your usage limit"))).not.toBeNull();
+  expect(quotaRefusalIn(fail("ActionRequiredError: You've hit your usage li"))).toBeNull();
+  // Another ActionRequiredError is an ordinary failure.
+  expect(quotaRefusalIn(fail("ActionRequiredError: Please sign in again"))).toBeNull();
+});

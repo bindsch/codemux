@@ -20,12 +20,14 @@ import type { RunRequest, RunResult } from "../types.js";
  * the live gate of 2026-11-08 (the saved report's agy and kimi rows):
  * agy prints `error: Individual quota reached. ...`, kimi
  * `provider.api_error: You've reached your weekly (7-day) usage
- * limit. ...`. Substring matches, because the captured stderr can be
+ * limit. ...`. Cursor's spelling is from the live gate of 2026-12-25:
+ * `ActionRequiredError: You've hit your usage limit ...`. Substring matches, because the captured stderr can be
  * cut mid-line. codemux's own pre-spawn gate refusal never reaches a
  * receipt: it refuses before the spawn and records nothing. */
 const PROVIDER_QUOTA_REFUSAL: RegExp[] = [
   /Individual quota reached\./,
   /reached your weekly \(7-day\) usage limit/,
+  /ActionRequiredError: You've hit your usage limit/,
 ];
 
 function quotaRefusalFinish(stderr: string): string | null {

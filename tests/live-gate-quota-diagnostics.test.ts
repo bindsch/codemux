@@ -41,7 +41,8 @@ test("late agy quota diagnostics survive warning caps and become SKIP across eig
 
 test("structured rate-limit errors skip; quota warnings and unrelated errors remain failures", async () => {
   const runner = new ProbeRunner();
-  for (const message of ["AGY_ERROR: RESOURCE_EXHAUSTED (code 429)", "provider.api_error: You've reached your weekly (7-day) usage limit"]) {
+  for (const message of ["AGY_ERROR: RESOURCE_EXHAUSTED (code 429)", "provider.api_error: You've reached your weekly (7-day) usage limit",
+    "ActionRequiredError: You've hit your usage limit You've saved $350 on API model usage this month."]) {
     expect(quotaRefusalIn(await runner.run(diagnostic(message), "OK", 5))).not.toBeNull();
   }
   for (const message of ["Warning: RESOURCE_EXHAUSTED (code 429); proceeding", "error: network connection refused", "HTTP 429 from a tool"]) {

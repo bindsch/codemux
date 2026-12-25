@@ -173,8 +173,9 @@ prints one row per harness × probe. A row is `PASS`, `FAIL`, `SKIP`, or
   capability), never a pass, and the row quotes the absent capability.
 - `SKIP` is an operator request, a login or quota pre-check refusal, or a
   provider quota refusal. The reason is recorded, including agy's
-  `RESOURCE_EXHAUSTED (code 429)` / `Individual quota reached` and Kimi's
-  weekly usage limit. The runner checks later stderr lines even after the
+  `RESOURCE_EXHAUSTED (code 429)` / `Individual quota reached`, Kimi's
+  weekly usage limit, and Cursor's `ActionRequiredError: You've hit your
+  usage limit`. The runner checks later stderr lines even after the
   report's warning limit is full; only the last non-Warning stderr line decides (blank lines and
   `Running with` banners are not counted), so a refusal followed by other
   output stays a FAIL. Quota warnings that allow
