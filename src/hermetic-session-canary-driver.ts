@@ -15,11 +15,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { signalProcess } from "./process-runner.js";
 import { forceKillDelayMs } from "./process-runner-exit.js";
-import { internalBoundMs } from "./throttle.js";
+import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
+import { launchProbeAllowanceWith } from "./launch/probe-allowance.js";
+import type { AgentId } from "./types.js";
 import { createTerminationTarget } from "./process-tree.js";
 import { spawnGuarded } from "./guarded-spawn.js";
 import { StreamMarkerScan } from "./stream-marker-scan.js";
 import { escapeForTerminal } from "./usage-protocol.js";
+import { VERSION_PROBE_TIMEOUT_EXIT_CODE, versionProbeTimeoutSentence } from "./version-probe-timeout.js";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -63,7 +66,29 @@ export interface SessionRun {
   ended?: { reason: unknown; exitCode: unknown };
   /** The stream's error and session_ended lines, kept past the stdout cap. */
   failureEvents?: string[];
+  /** The child's version-probe timeout sentence, read from its whole
+   * stderr, past the stderr cap. */
+  probeTimeoutSentence?: string;
 }
+
+/** The child's own sentence when it never started a session because its
+ * harness version probe timed out, or null. The exit code alone does not
+ * decide this: a session's exit code can be its harness's, so the child
+ * must also have printed no session_started event and must have printed
+ * the timeout error on stderr. A child the canary stopped, or whose pipes
+ * stayed open, is judged by that failure instead. */
+export function canarySessionProbeTimeout(
+  run: Pick<SessionRun, "exitCode" | "failure" | "sessionId" | "probeTimeoutSentence">
+): string | null {
+  if (run.failure !== null || run.exitCode !== VERSION_PROBE_TIMEOUT_EXIT_CODE || run.sessionId !== undefined) return null;
+  return run.probeTimeoutSentence ?? null;
+}
+
+/** The check's exit code for a failed canary session: 75 when the session
+ * never started because the version probe timed out (a slow machine, so
+ * the check can be run again), 1 for every other failure. */
+export const canarySessionFailureExitCode = (run: Parameters<typeof canarySessionProbeTimeout>[0]): 1 | 75 =>
+  canarySessionProbeTimeout(run) === null ? 1 : VERSION_PROBE_TIMEOUT_EXIT_CODE;
 
 /** Protocol failures precede any judgment of model context or home state. */
 export function canarySessionProtocolProblem(run: SessionRun, label: string): string | null {
@@ -72,6 +97,8 @@ export function canarySessionProtocolProblem(run: SessionRun, label: string): st
     return `${where} failed: ${run.failure}` +
       (run.rejection === undefined ? "" : ` (input rejected: ${run.rejection})`);
   }
+  const probeTimeout = canarySessionProbeTimeout(run);
+  if (probeTimeout !== null) return `${where} did not start: ${probeTimeout}`;
   if (run.exitCode !== 0) return `${where} exited ${run.exitCode ?? "without an exit status"}`;
   if (run.sessionId === undefined) return `${where} printed no session_started event naming its session id`;
   if (!run.completed) {
@@ -87,25 +114,64 @@ export function canarySessionProtocolProblem(run: SessionRun, label: string): st
 const SESSION_OUTPUT_LIMIT = 512 * 1024;
 const SESSION_STDERR_LIMIT = 8 * 1024;
 export const SESSION_DRAIN_GRACE_MS = 1_000;
-/** Wall allowance past the child's own --timeout before the canary kills
- * the session: the session's end path (shutdown frame, drain, exit)
- * needs room the turn itself did not spend. */
+/** The grace past the child's own --timeout and its probes before the
+ * canary kills the session: the session's end path (shutdown frame,
+ * drain, exit) needs room the turn itself did not spend. */
 export const SESSION_KILL_GRACE_MS = 30_000;
-/** The kill grace in force: scaled when codemux itself runs throttled. */
-export const sessionKillGraceMs = (): number => internalBoundMs(SESSION_KILL_GRACE_MS);
+
+/** What the session check asks for; every session it starts carries it. */
+export interface HermeticSessionCanaryRequest {
+  sandboxLoginStore?: boolean;
+  sandboxNoLoginStore?: boolean;
+  agent: AgentId;
+  model?: string;
+  autonomy: string;
+  effort?: string;
+  passthroughEnv: readonly string[];
+  timeoutMs: number;
+  /** Test override for the whole wall allowance past the child's
+   * --timeout: it replaces sessionCanaryAllowanceMs, probes included. */
+  killGraceMs?: number;
+  /** Test override for the reader that scales the allowance's bounds. */
+  bounds?: BoundsReader;
+}
+
+/**
+ * How long past its own --timeout the canary lets one `codemux session`
+ * child run before it stops the child: the probes the child runs before
+ * its --timeout starts, then the kill grace. The probes are the harness
+ * version probe with its retry and, because every canary session is
+ * sandboxed (`-s`), the scode probes (launchProbeAllowanceWith, the helper
+ * the live gate's row bound uses). Without the probes' share the canary
+ * stopped a child whose version probe timed out twice (30 s, then 90 s)
+ * at --timeout + 30 s = 90 s under the default --timeout, before the child
+ * could exit 75, and the check reported an ordinary failure. All three
+ * bounds are scaled by one `bounds` call, so by one throttle reading.
+ */
+export function sessionCanaryAllowanceMs(agent: AgentId, bounds: BoundsReader = internalBoundsMs): number {
+  const { probesMs, others: [graceMs] } = launchProbeAllowanceWith(agent, true, bounds, SESSION_KILL_GRACE_MS);
+  return probesMs + graceMs;
+}
+
+/** The allowance in force for a request's sessions. Every session-check
+ * variant passes this to runCanarySession as its `allowanceMs`. */
+export const sessionChildAllowanceMs = (request: Pick<HermeticSessionCanaryRequest, "agent" | "killGraceMs" | "bounds">): number =>
+  request.killGraceMs ?? sessionCanaryAllowanceMs(request.agent, request.bounds);
 
 /** A shared no-op for the fire-and-forget rejections a killed child's
  * streams produce; one function, not one closure per call site. */
 const swallow = (): void => {};
 
 /** Drives one codemux session child. The session's own --timeout covers
- * the turn; this wall deadline covers the child. */
+ * the turn; this wall deadline covers the child: `timeoutMs` plus
+ * `allowanceMs` (sessionChildAllowanceMs: the child's probes and the kill
+ * grace). */
 export async function runCanarySession(
   argv: string[],
   env: NodeJS.ProcessEnv,
   prompt: string,
   timeoutMs: number,
-  killGraceMs: number
+  allowanceMs: number
 ): Promise<SessionRun> {
   const run: SessionRun = {
     exitCode: null, stdout: "", stderr: "", stopped: false, failure: null,
@@ -137,7 +203,7 @@ export async function runCanarySession(
     signalProcess(target, "SIGTERM", "tree");
     timers.push(setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillMs));
   };
-  timers.push(setTimeout(stop, timeoutMs + killGraceMs));
+  timers.push(setTimeout(stop, timeoutMs + allowanceMs));
 
   let shutdownSent = false;
   const sendShutdown = (): void => {
@@ -223,14 +289,18 @@ export async function runCanarySession(
   const drainStderr = (async () => {
     const decoder = new TextDecoder();
     const reader = stderrReader;
+    const scan = probeTimeoutLineScanner();
     try {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        const text = decoder.decode(value, { stream: true });
+        run.probeTimeoutSentence ??= scan(text);
         if (stderrHeld.length < SESSION_STDERR_LIMIT) {
-          stderrHeld = (stderrHeld + decoder.decode(value, { stream: true })).slice(0, SESSION_STDERR_LIMIT);
+          stderrHeld = (stderrHeld + text).slice(0, SESSION_STDERR_LIMIT);
         }
       }
+      run.probeTimeoutSentence ??= scan("\n"); // an unterminated last line
     } finally {
       run.stderr = stderrHeld;
       reader.releaseLock();
@@ -243,7 +313,7 @@ export async function runCanarySession(
     // Judged by the exit: a child that closed stdin before the question.
   }
   const giveUp = new Promise<null>((resolve) => {
-    timers.push(setTimeout(() => resolve(null), timeoutMs + killGraceMs + forceKillMs + internalBoundMs(5_000)));
+    timers.push(setTimeout(() => resolve(null), timeoutMs + allowanceMs + forceKillMs + internalBoundMs(5_000)));
   });
   run.exitCode = await Promise.race([proc.exited, giveUp]);
   for (const timer of timers) clearTimeout(timer);
@@ -268,6 +338,35 @@ export async function runCanarySession(
   run.stdout = stdoutHeld;
   run.stderr = stderrHeld;
   return run;
+}
+
+/**
+ * Looks for the version-probe timeout sentence in a child's whole stderr,
+ * so output past the stderr cap cannot hide it. The returned function
+ * takes each decoded piece in order and returns the sentence of the first
+ * complete line in that piece that is one, or undefined. A line longer
+ * than `limit` characters is dropped whole and cannot match: the real
+ * sentence is a few hundred characters, and an unbounded line is not kept
+ * in memory. Call it with "\n" at the end for an unterminated last line.
+ */
+export function probeTimeoutLineScanner(limit = SESSION_STDERR_LIMIT): (text: string) => string | undefined {
+  let line = "";
+  let dropped = false;
+  return (text) => {
+    let found: string | undefined;
+    const parts = text.split("\n");
+    parts.forEach((part, index) => {
+      if (!dropped) {
+        line += part;
+        if (line.length > limit) { dropped = true; line = ""; }
+      }
+      if (index === parts.length - 1) return; // no newline yet: the line goes on
+      if (!dropped) found ??= versionProbeTimeoutSentence(line) ?? undefined;
+      line = "";
+      dropped = false;
+    });
+    return found;
+  };
 }
 
 /** At most this many error and session_ended lines survive per session. */
@@ -302,9 +401,19 @@ function keepFailureEvent(run: Pick<SessionRun, "failureEvents">, line: string):
  * an extra line after the ten diagnostics, so neither displaces the other. The
  * answer is model-chosen text, so its control characters are escaped
  * before it reaches a terminal. */
-export function sessionFailureDetail(run: Pick<SessionRun, "stderr" | "stdout" | "failureEvents" | "assistantText">): string[] {
+export function sessionFailureDetail(
+  run: Pick<SessionRun, "stderr" | "stdout" | "failureEvents" | "assistantText"> &
+    Partial<Pick<SessionRun, "exitCode" | "failure" | "sessionId" | "probeTimeoutSentence">>
+): string[] {
+  // Only a run accepted as a probe timeout has the sentence in the check's
+  // own error line. Any other run keeps it here (an exit 75 after
+  // session_started, a stopped child), or it would be printed nowhere.
+  const reported = run.failure === null && run.exitCode !== undefined
+    ? canarySessionProbeTimeout({ exitCode: run.exitCode, failure: run.failure, sessionId: run.sessionId, probeTimeoutSentence: run.probeTimeoutSentence })
+    : null;
   const lines = run.stderr.split("\n").map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("Warning: quota gate:")).slice(0, 4);
+    .filter((line) => line !== "" && !line.startsWith("Warning: quota gate:"))
+    .filter((line) => reported === null || versionProbeTimeoutSentence(line) !== reported).slice(0, 4);
   for (const line of run.failureEvents ?? run.stdout.split("\n")) {
     let event: { type?: unknown; [key: string]: unknown };
     try { event = JSON.parse(line); } catch { continue; }

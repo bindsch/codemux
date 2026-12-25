@@ -26,8 +26,8 @@
  * high, a level the caller did not ask for.
  *
  * The unloaded list is a startup race, so a run is started again, up to
- * CURSOR_AUTO_REVIEW_RETRIES times, when the stop came before any model
- * output or tool call on stdout (src/process-stderr-retry.ts). The run's
+ * CURSOR_AUTO_REVIEW_RETRIES times, when stdout held nothing but the start
+ * line and the prompt echo at the stop (src/process-stderr-retry.ts). The run's
  * --timeout bounds all attempts together. Only the last attempt's stop
  * fails the run. A session turn is not retried: its events were already
  * sent to the caller and the first attempt's `system` line may have named

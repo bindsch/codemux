@@ -19,9 +19,7 @@
  * own `--timeout` ended, and the row showed a gate timeout instead of the
  * harness's result.
  */
-import { SCODE_VERSION_TIMEOUT_MS } from "../../src/cli-runtime/scode.js";
-import { versionGateAllowanceWith } from "../../src/harness-compatibility.js";
-import { SCODE_LAUNCH_PROBES } from "../../src/launch/scode-floor.js";
+import { launchProbeAllowanceWith } from "../../src/launch/probe-allowance.js";
 import { internalBoundsMs, type BoundsReader } from "../../src/throttle.js";
 import type { AgentId } from "../../src/types.js";
 
@@ -30,15 +28,16 @@ export const OUTER_TIMEOUT_GRACE_SECONDS = 30;
 /** The gate's bound in seconds on a row of `launches` sequential launches,
  * each with `timeoutSeconds` as its `--timeout`. The grace, the harness
  * version bound and the scode probe bound are scaled by one `bounds` call
- * (inside versionGateAllowanceWith), so by one reading of the throttle factor. */
+ * (inside launchProbeAllowanceWith, src/launch/probe-allowance.ts, which the
+ * session check shares), so by one reading of the throttle factor. */
 export function outerAllowanceSeconds(
   agent: AgentId,
   timeoutSeconds: number,
   launches = 1,
   bounds: BoundsReader = internalBoundsMs
 ): number {
-  const { versionGateMs, others: [graceMs, scodeBoundMs] } =
-    versionGateAllowanceWith(agent, bounds, OUTER_TIMEOUT_GRACE_SECONDS * 1_000, SCODE_VERSION_TIMEOUT_MS);
-  const probesSeconds = Math.ceil((versionGateMs + scodeBoundMs * SCODE_LAUNCH_PROBES) / 1_000);
+  const { probesMs, others: [graceMs] } =
+    launchProbeAllowanceWith(agent, true, bounds, OUTER_TIMEOUT_GRACE_SECONDS * 1_000);
+  const probesSeconds = Math.ceil(probesMs / 1_000);
   return launches * (timeoutSeconds + probesSeconds) + Math.ceil(graceMs / 1_000);
 }

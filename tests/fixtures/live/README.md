@@ -176,8 +176,10 @@ result.
   `codemux-live-session/1`, reports a per-session private home, and
   answers with the planted code word only in plain mode.
   `tests/hermetic-session-canary.test.ts`,
-  `tests/hermetic-session-canary-home.test.ts`, and
-  `tests/check-session.test.ts` drive it.
+  `tests/hermetic-session-canary-home.test.ts`,
+  `tests/check-session.test.ts`,
+  `tests/check-session-probe-timeout.test.ts`, and
+  `tests/check-session-probe-allowance.test.ts` drive it.
 - `fake-codex-app-server.ts` — not a recording but a fake harness
   (2026-10-07, the live-sessions item): a scenario-driven fake of the
   codex app-server built from the shapes the step-0 fixture pins

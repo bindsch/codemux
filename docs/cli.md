@@ -269,6 +269,18 @@ Shared launch options apply, except accounting and Playwright. Paired or
 multiple probes each receive the requested timeout, so aggregate runtime can
 exceed it. Controls can fail or be inconclusive; see [testing](TESTING.md).
 
+`check --hermetic --session` starts each of its sessions as a `codemux session`
+child and stops a child that is still running after `--timeout`, plus the
+probes that child runs before its own `--timeout` starts, plus a 30 s grace.
+The probes are the harness version probe with its one retry (30 s, then 90 s;
+5 s and 15 s on Cursor) and five scode probes of 30 s each. With the default
+`--timeout` of 60 that is 360 s per session, 260 s on Cursor, and 240 s on
+Gemini, Goose, Pi and Qwen, which have no version contract and so run no
+version probe. At background
+priority the probes and the grace are four times as long. A child stopped at
+this deadline is a failed check (exit 1); a child that exits 75 within it,
+because its version probe timed out twice, makes the check exit 75.
+
 An accepted Agy diagnostic command is:
 
 ```sh
@@ -419,7 +431,7 @@ These commands may inspect local binaries or execute version/help paths.
 | 64 | Every pre-launch refusal of a caller mistake, with the same code on run, tui, check, session, calls, usage, and verify: unknown agent (also the unknown `--agent` of calls/usage and `--agent` combined with `--all`); a request the named agent cannot carry (model, effort, autonomy without sandbox, hermetic, tools, result JSON, provider override, --experiment-project-settings); prompt refusals ("No prompt provided. Use -p or -f", an unreadable or empty -f file, a malformed, empty, oversized, or terminal -f - read); sandbox policy option rules ("--sandbox-block requires absolute paths", "--sandbox-account requires an absolute path", "--sandbox-account-id without --sandbox-account"); capability and combination refusals ("--enable-playwright-mcp requires --sandbox", "--no-web applies to the" followed by the agents that declare `run.no-web`); "--print-sandbox requires --sandbox"; bad option values (--timeout, --pass-env, --auto, --effort, --tools, --sandbox-trust, an invalid `-m/--model` name, an inaccessible `--cwd`, an explicitly empty value given to any option above); project-execution configuration refusals (a forbidden harness execution knob in the project tree) and the codex multi-agent knob's on/off rule; invalid labels, calls cutoff/grouping/kind, quota-gate refusals, and unsupported session agents; `complete` option refusals (an unset key variable, a key or OAuth token where a variable name belongs, an OAuth token as the key, a bad base URL, budget, cap, port, or price). Parser errors stay exit 1. |
 | 66 | Requested resume identity not found |
 | 69 | Optional usagemux absent or untrusted; a usagemux that exits nonzero is an unreadable query and exits 1 |
-| 75 | The harness version probe timed out twice (the bound, then three times the bound) on a launch that refuses an unreadable version: a slow or throttled machine, not an unsupported harness. Nothing launched; run again. See [throttled hosts](harnesses.md#throttled-hosts) |
+| 75 | The harness version probe timed out twice (the bound, then three times the bound) on a launch that refuses an unreadable version: a slow or throttled machine, not an unsupported harness. Nothing launched; run again. `check --hermetic --session` also exits 75 when one of the `codemux session` children it starts exits for this reason before starting its session; the check prints that child's sentence. See [throttled hosts](harnesses.md#throttled-hosts) |
 | 78 | Session policy/trust refusal; registry access failure can instead be 1 |
 | 124 | Captured run execution timeout, no [run slot](configuration.md#run-slots) free within `--timeout`, or the quota check after a slot wait used the rest of it (nothing launched in either case); session timeout exits 1 |
 | 125 | Captured output limit |

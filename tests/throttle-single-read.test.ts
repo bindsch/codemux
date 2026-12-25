@@ -109,7 +109,16 @@ describe("call sites under a move to background priority", () => {
     const body = readFileSync(join(import.meta.dir, "../scripts/live-gate/outer-allowance.ts"), "utf8")
       .split("export function outerAllowanceSeconds(")[1]!;
     expect(body.match(/\bbounds\b(?!:)/g)).toEqual(["bounds"]);
-    expect(body).toContain("versionGateAllowanceWith(agent, bounds, ");
+    expect(body).toContain("launchProbeAllowanceWith(agent, true, bounds, ");
+    // The shared helper (also the session check's) does the same.
+    const shared = readFileSync(join(import.meta.dir, "../src/launch/probe-allowance.ts"), "utf8")
+      .split("export const launchProbeAllowanceWith = ")[1]!.split("\n};")[0]!;
+    expect(shared.match(/\bbounds\b(?!:)/g)).toEqual(["bounds"]);
+    expect(shared).toContain("versionGateAllowanceWith(agent, bounds, ");
+    const session = readFileSync(join(import.meta.dir, "../src/hermetic-session-canary-driver.ts"), "utf8")
+      .split("export function sessionCanaryAllowanceMs(")[1]!.split("\n}\n")[0]!;
+    expect(session.match(/\bbounds\b(?!:)/g)).toEqual(["bounds"]);
+    expect(session).toContain("launchProbeAllowanceWith(agent, true, bounds, ");
     const helper = readFileSync(join(import.meta.dir, "../src/harness-compatibility.ts"), "utf8")
       .split("export const versionGateAllowanceWith = ")[1]!.split("\n};")[0]!;
     expect(helper.match(/\bbounds\(/g)).toHaveLength(1);
@@ -119,7 +128,7 @@ describe("call sites under a move to background priority", () => {
 describe("no wait reads the same bound twice (finding 2)", () => {
   const ACCESSORS = [
     "forceKillDelayMs", "pipeGiveUpMs", "sessionPipeGiveUpMs", "processTableBoundMs",
-    "usagemuxShutdownGraceMs", "usagemuxTeardownMs", "sessionKillGraceMs", "defaultShutdownGraceMs",
+    "usagemuxShutdownGraceMs", "usagemuxTeardownMs", "defaultShutdownGraceMs",
   ];
   /** Two reads this close together belong to one wait. */
   const WINDOW = 12;

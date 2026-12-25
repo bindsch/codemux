@@ -22,7 +22,7 @@ export interface StderrStopRetry {
   /** How many further attempts follow the first. */
   retries: number;
   /** Whether the stopped attempt's stdout shows that the harness got past
-   * its start: any model output or tool call. Such a run is never retried. */
+   * its start: any line the rule does not count as startup. Never retried then. */
   outputSeen(stdout: string): boolean;
   /** The stderr line codemux prints before attempt `next` of `attempts`. */
   notice(next: number, attempts: number): string;

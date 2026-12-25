@@ -162,7 +162,7 @@ describe("no call site reads a raw internal bound", () => {
     FORCE_KILL_DELAY_MS: ["process-runner-exit.ts", "process-runner.ts", "usage.ts"],
     PIPE_GIVE_UP_MS: ["process-runner-exit.ts", "process-runner.ts", "usage.ts", "session/shutdown-grace.ts"],
     BRIDGE_CLOSE_ABANDON_MS: ["process-runner-exit.ts", "process-runner.ts"],
-    SCODE_VERSION_TIMEOUT_MS: ["cli-runtime/scode.ts", "doctor-environment.ts"],
+    SCODE_VERSION_TIMEOUT_MS: ["cli-runtime/scode.ts", "doctor-environment.ts", "launch/probe-allowance.ts"],
     SESSION_KILL_GRACE_MS: ["hermetic-session-canary-driver.ts"],
     SESSION_DRAIN_GRACE_MS: ["hermetic-session-canary-driver.ts"],
     DEFAULT_SHUTDOWN_GRACE_MS: ["session/shutdown-grace.ts", "session/process.ts"],
@@ -197,6 +197,10 @@ describe("no call site reads a raw internal bound", () => {
             line.includes("internalBoundsMs(") ||
             // A `bounds: BoundsReader` parameter, which defaults to internalBoundsMs.
             /\bbounds\(/.test(line) ||
+            // Handed with that `bounds` parameter to an allowance helper,
+            // which passes both to the one `bounds` call in
+            // versionGateAllowanceWith (tests/throttle-single-read.test.ts).
+            /\b(versionGate|launchProbe)AllowanceWith\(\w+, (true, )?bounds, /.test(line) ||
             new RegExp(`^(export )?const ${name} = `).test(line) ||
             /^\s*(import|export) /.test(line) ||
             // A line of an import or export list: names only.

@@ -30,3 +30,10 @@ export class VersionProbeTimeoutError extends Error {
     this.name = "VersionProbeTimeoutError";
   }
 }
+
+/** The sentence a codemux child printed when it exited for this reason, or
+ * null. The CLI's error handler prints the error as one `Error: ` line on
+ * stderr (handleUnexpectedError, src/cli-runtime.ts). */
+export function versionProbeTimeoutSentence(stderrLine: string): string | null {
+  return /^Error: (the [A-Za-z0-9_-]+ version probe timed out: .+)$/.exec(stderrLine.trim())?.[1] ?? null;
+}

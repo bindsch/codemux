@@ -94,7 +94,6 @@ export function parseProcessGroupStates(exitCode: number | null, stdout: string)
  * are pending, and a synchronous read held them for up to its bound. */
 export async function readProcessGroupStates(pgid: number): Promise<string[] | null> {
   if (process.platform !== "darwin" || !Number.isInteger(pgid) || pgid <= 0 || pgid > MAX_PID) return null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ps = Bun.spawn(["/bin/ps", "-x", "-o", "stat=", "-g", String(pgid)], {
       stdout: "pipe",
@@ -102,11 +101,26 @@ export async function readProcessGroupStates(pgid: number): Promise<string[] | n
       stdin: "ignore",
       env: psEnvironment(process.env),
     });
-    let timedOut = false;
-    timer = setTimeout(() => {
-      timedOut = true;
-      ps.kill("SIGKILL");
-    }, internalBoundMs(PROCESS_GROUP_READ_MS));
+    return await collectProcessGroupStates(ps, internalBoundMs(PROCESS_GROUP_READ_MS));
+  } catch {
+    return null;
+  }
+}
+
+/** The part of the read that `readProcessGroupStates` runs on the spawned
+ * `ps`: its output and exit, bounded. A `ps` that outlives the bound is
+ * killed and the read is null. Separate so that it is testable on every
+ * platform with a stand-in process. */
+export async function collectProcessGroupStates(
+  ps: { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(signal: "SIGKILL"): void },
+  boundMs: number
+): Promise<string[] | null> {
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ps.kill("SIGKILL");
+  }, boundMs);
+  try {
     const [stdout, exitCode] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
     return timedOut ? null : parseProcessGroupStates(exitCode, stdout);
   } catch {

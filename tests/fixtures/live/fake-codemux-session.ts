@@ -35,6 +35,17 @@
  *   crash           — session_started, then exit 1 mid-turn
  *   hang            — session_started and the echoed question, then no
  *                     answer until the canary's deadline kills it
+ *   probe-timeout[-noisy|-control|-resume|-caller|-caller-resume] — the
+ *                     named session (the first one when unnamed) prints
+ *                     the real version-probe timeout error and exits 75
+ *                     before any event, as `codemux session` does; -noisy
+ *                     writes 20 KiB of stderr first, and
+ *                     FAKE_CODEMUX_PROBE_DELAY_MS waits that long first
+ *   exit-75-other   — exit 75 before any event, with another error
+ *   exit-75-oversized-line — exit 75 before any event; the timeout
+ *                     sentence starts a stderr line of more than 10 KiB
+ *   exit-75-started — session_started, then the timeout sentence on
+ *                     stderr and exit 75 mid-turn
  *
  * Env knobs: FAKE_CODEMUX_SCENARIO (default "clean"), the private-home
  * root FAKE_CODEMUX_HOME_ROOT, the state file FAKE_CODEMUX_STATE, and
@@ -46,6 +57,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { harnessHomeCanarySkillPath } from "../../../src/hermetic-session-canary-home.js";
 import type { AgentId } from "../../../src/types.js";
+import { VersionProbeTimeoutError } from "../../../src/version-probe-timeout.js";
 
 const argv = process.argv.slice(2);
 const value = (name: string): string | undefined => {
@@ -179,6 +191,33 @@ if (refuseBeforeEvents) {
   process.exit(64);
 }
 
+// The line handleUnexpectedError prints for a probe that timed out twice.
+const probeTimeoutLine = `Error: ${new VersionProbeTimeoutError(value("-a") ?? "fixture", "/fixture/bin/harness", 10_000, 30_000).message}\n`;
+const probeTimesOut: Record<string, boolean> = {
+  "probe-timeout": !callerArm && hermetic && resume === undefined,
+  "probe-timeout-noisy": !callerArm && hermetic && resume === undefined,
+  "probe-timeout-control": !callerArm && !hermetic,
+  "probe-timeout-resume": !callerArm && hermetic && resume !== undefined,
+  "probe-timeout-caller": callerArm && resume === undefined,
+  "probe-timeout-caller-resume": callerArm && resume !== undefined,
+};
+if (probeTimesOut[scenario] === true) {
+  // The real child reports the timeout only after both probes ran out.
+  await Bun.sleep(Number(process.env.FAKE_CODEMUX_PROBE_DELAY_MS ?? "0"));
+  if (scenario === "probe-timeout-noisy") process.stderr.write(`${"Warning: synthetic stderr line\n".repeat(700)}`);
+  process.stderr.write(probeTimeoutLine);
+  process.exit(75);
+}
+if (scenario === "exit-75-oversized-line") {
+  // The sentence's start, on a line longer than the canary's 8 KiB stderr cap.
+  process.stderr.write(`${probeTimeoutLine.trimEnd()}${"x".repeat(10 * 1024)}\n`);
+  process.exit(75);
+}
+if (scenario === "exit-75-other") {
+  process.stderr.write("Error: synthetic failure that is not a version probe timeout\n");
+  process.exit(75);
+}
+
 if (hermetic && privateHome !== "") {
   // Only a hermetic session gets a private home; the control runs as the
   // operator's own codemux would, on the operator's state.
@@ -237,6 +276,10 @@ process.stdin.on("data", (chunk: string) => {
     if (type !== "user") continue;
     emit({ type: "user_message", input_seq: 1, text: "question received" });
     if (hangAfterEcho) continue;
+    if (scenario === "exit-75-started") {
+      process.stderr.write(probeTimeoutLine);
+      process.exit(75);
+    }
     if (crashMidTurn) {
       process.stderr.write("Error: the harness child died mid-turn\n");
       process.exit(1);

@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import { ZaiAdapter } from "./adapters/zai.js";
 import { createCanaryScratch, mintCanaryMarker, untrackScratchRemoval } from "./hermetic-canary.js";
 import { carryOpencodeModelState } from "./opencode-hermetic.js";
-import { canarySessionProtocolProblem, runCanarySession, sessionKillGraceMs, sessionFailureDetail } from "./hermetic-session-canary-driver.js";
-import type { HermeticSessionCanaryRequest } from "./hermetic-session-canary.js";
+import {
+  canarySessionFailureExitCode, canarySessionProtocolProblem, runCanarySession, sessionChildAllowanceMs, sessionFailureDetail,
+  type HermeticSessionCanaryRequest,
+} from "./hermetic-session-canary-driver.js";
 import { callerHarnessHomeEnvNames } from "./session/harness-home.js";
 import { linkAgyLogin } from "./agy-auth.js";
 import { kimiOperatorBrandHome } from "./kimi-auth-state.js";
@@ -200,7 +202,9 @@ export function seedHarnessHomeCanary(agent: AgentId, plant: PlantedHarnessHomeC
 }
 
 /** A caller-owned home must keep its skill and identity through resume,
- * including --final, while the scratch operator's instructions stay out. */
+ * including --final, while the scratch operator's instructions stay out.
+ * Returns 0, 75 when a session never started because its version probe
+ * timed out, or 1 for every other failure. */
 export async function runHarnessHomeSessionCanary(
   request: HermeticSessionCanaryRequest,
   plant: PlantedHarnessHomeCanary
@@ -216,11 +220,13 @@ export async function runHarnessHomeSessionCanary(
     "-s", "--auto", request.autonomy, "--cwd", plant.cwd, "--timeout", timeout,
   ];
   let sessionId: string | undefined;
+  // Past each child's --timeout: its probes, then the kill grace.
+  const allowanceMs = sessionChildAllowanceMs(request);
   for (const resumed of [false, true]) {
     const label = `${resumed ? "resumed " : ""}${request.agent} --harness-home session`;
     console.error(`Checking ${label}...`);
     const run = await runCanarySession(argv(sessionId), plant.env, HARNESS_HOME_CANARY_PROMPT,
-      request.timeoutMs, request.killGraceMs ?? sessionKillGraceMs());
+      request.timeoutMs, allowanceMs);
     let problem = canarySessionProtocolProblem(run, label);
     if (problem === null && run.privateHome !== plant.home) {
       problem = `the ${label} reported a different private_home instead of the caller home`;
@@ -241,7 +247,7 @@ export async function runHarnessHomeSessionCanary(
       console.error(`Error: ${problem}`);
       const detail = sessionFailureDetail(run);
       if (detail.length > 0) console.error(detail.join("\n"));
-      return 1;
+      return canarySessionFailureExitCode(run);
     }
     sessionId = run.sessionId;
   }

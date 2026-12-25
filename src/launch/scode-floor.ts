@@ -10,8 +10,8 @@ import type { AgentId } from "../types.js";
  * spawned, which is when a run's `--timeout` starts. Each runs under
  * SCODE_VERSION_TIMEOUT_MS (src/cli-runtime/scode.ts), scaled for a
  * throttled process. A caller that bounds a whole `codemux` process (the
- * live gate, scripts/live-gate/outer-allowance.ts) adds this many bounds
- * per launch. tests/scode-preamble-probes.test.ts counts the probes of a
+ * live gate and the session check, through src/launch/probe-allowance.ts)
+ * adds this many bounds per launch. tests/scode-preamble-probes.test.ts counts the probes of a
  * real sandboxed run against these numbers.
  *
  * `--version`, three times: the launch gate before the harness version
