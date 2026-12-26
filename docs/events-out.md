@@ -85,8 +85,10 @@ A harness with no such run refuses the option; see
 | qwen | `--output-format stream-json` lines | full | The legacy `qwen-coder` binary prints text; such a run reports `final-only`. | 2026-12-24 |
 | zai | `--output-format stream-json --verbose` lines | full | The same reader as claude. | 2026-12-24 |
 
-A run reports `final-only` in place of `full` when its stream held no JSON
-event line at all.
+A run reports `final-only` in place of `full` when its stream held at least
+one line that is not JSON (an `output` event) and no event of another type
+than `output` and `message`: no tool call, tool result or usage. A stream
+without a single line keeps the declared level.
 
 ### Harnesses with no live proof
 
@@ -113,7 +115,7 @@ With `--result-json`, the envelope's `codemux` block has an `events` member:
 | `path`, `native_path` | The two files, as absolute paths. |
 | `contents` | `full`, `messages-only` or `final-only`, for this run. |
 | `counts` | The normalized events written, by type. |
-| `native_bytes` | The size of the native file. |
+| `native_bytes` | The bytes of the native stream after redaction. This is the size of the native file, except with `write_error`: the count goes on after the failed write, and the file does not. |
 | `write_error` | Present when a write failed (a full disk). The files end there; the run itself is not failed for it. |
 
 ## Redaction

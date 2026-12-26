@@ -12,10 +12,10 @@
  * file. `google_accounts.json` names the active account and holds no
  * secret; it is copied, never linked.
  */
-import { lstatSync, rmSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { readFileBytesBounded } from "./file-io.js";
-import { writePrivateFile } from "./private-write.js";
+import { removePrivateFile, writePrivateFile } from "./private-write.js";
 import { registerRunSecret } from "./run-secrets.js";
 
 export const GEMINI_LOGIN_FILE = "oauth_creds.json";
@@ -44,7 +44,8 @@ export function writeGeminiAccessOnlyLogin(sourceDir: string, directory: string,
   const source = join(sourceDir, GEMINI_LOGIN_FILE);
   if (!isRegularFile(source)) {
     // The operator logged out: a copy from an earlier turn must not keep authenticating.
-    rmSync(join(directory, GEMINI_LOGIN_FILE), { force: true });
+    // The child can write the private home, so `directory` is checked before the removal.
+    removePrivateFile(directory, GEMINI_LOGIN_FILE);
     return false;
   }
   const bytes = readFileBytesBounded(source, { maxBytes: MAX_BYTES, label: "Gemini OAuth credentials", noFollow: true });

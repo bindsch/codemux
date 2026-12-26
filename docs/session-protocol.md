@@ -314,13 +314,13 @@ emitted for it. The table is `ASKING_RULE` in
 | Claude, Z.AI | `--permission-mode manual` with the stdio prompt tool and no allow rule | Read, Grep, Glob and LS inside the working directory, and the shell commands the harness itself classifies as read-only |
 | Codex | Approval policy `on-request` in a read-only sandbox without network | Every command that fits the read-only sandbox (see below) |
 | Gemini | `--approval-mode default` | Its reading tools |
-| Cline | `--auto-approve false`; codemux answers a request of kind `read` or `search` whose paths are inside the working directory | `read_files`, `search_codebase` inside the working directory |
+| Cline | `--auto-approve false`; codemux answers a request of kind `read` or `search` that names at least one path, all inside the working directory | `read_files`, and a search that names its paths, inside the working directory. A request that names no path codemux recognizes (`path`, `paths`, `files[].path`) is asked |
 | Copilot | `session.permissions.configure`: read requests approved, tool requests not, paths and URLs restricted | Reads inside the working directory |
 | Pi | The `codemux-ask` extension asks before every tool but its reading tools | `read`, `grep`, `find`, `ls` |
 | Qwen | `--approval-mode default` on the stream-json input wire | Its reading tools |
 | Kimi | Manual mode of `kimi acp`, with ask rules for `Write`, `Edit`, `Bash`, `WebSearch`, `FetchURL` in the session's private home | `Read`, `Grep`, `Glob` and its other tools that change nothing |
 | OpenCode | `OPENCODE_PERMISSION` asks for `edit`, `bash`, `webfetch`, `websearch` | `read`, `glob`, `grep`, `list` |
-| Goose | `GOOSE_MODE=approve`; codemux answers `tree` inside the working directory | `tree`; Goose reads files through its shell tool, which asks |
+| Goose | `GOOSE_MODE=approve`; codemux answers `tree` inside the working directory | `tree` with a path inside the working directory (without a path it asks); Goose reads files through its shell tool, which asks |
 | OpenHands | Always-ask mode; codemux answers a request whose pending actions are all reads inside the working directory or thoughts | `file_editor` `view`, `think` |
 | Droid | Autonomy level `off` (Droid's normal mode) in `droid.initialize_session`, on the JSON-RPC wire | Its reading tools |
 | Aider | Aider's own confirmations, read from its output; codemux answers `Add file to the chat?` inside the working directory | Adding a file inside the working directory to the chat; aider executes nothing in a session |

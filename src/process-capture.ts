@@ -87,6 +87,18 @@ function decodeChunk(
   }
 }
 
+/** Cancels captured pipes that no reader was attached to: a run that
+ * failed before its captures started. Their descriptors then close with
+ * the run, not at a later garbage collection (review a35). A stream that
+ * is locked or already closed is left as it is. */
+export function cancelUnreadPipes(...streams: unknown[]): void {
+  for (const stream of streams) {
+    try {
+      void (stream as ReadableStream<Uint8Array>).cancel().catch(() => {});
+    } catch { /* not a stream, or locked: nothing to cancel */ }
+  }
+}
+
 /** Read a stream to its end, or until `giveUp` resolves, in which case the
  * read is canceled and what arrived so far is returned. Without a `sink` the
  * whole stream is captured, bounded at `MAX_CAPTURE_BYTES`; with one, the

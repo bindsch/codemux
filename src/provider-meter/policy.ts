@@ -8,8 +8,9 @@
  * - context cap: refuse a request whose prompt is estimated above the cap
  *   before it is sent. The estimate is the body's bytes divided by a
  *   bytes-per-token ratio that starts low (three bytes per token, so the
- *   first estimate errs toward refusing) and is replaced by the ratio the
- *   provider's own prompt count gives after each response;
+ *   first estimate errs toward refusing) and is replaced, after the first
+ *   counted response, by the run's request bytes over the provider's own
+ *   prompt counts (PromptRatio);
  * - spend cap: refuse every request once the charged responses reach the
  *   limit, or once a response could not be priced. A response is charged
  *   when it ends, so the response that crosses the limit is paid. A
@@ -87,6 +88,32 @@ export interface MeterPolicy {
 }
 
 export const INITIAL_BYTES_PER_TOKEN = 3;
+
+/**
+ * The run's bytes-per-token ratio: the request bytes of every counted
+ * response divided by their prompt tokens. One response's own ratio
+ * replaced it before (review a35), so a single unusual request set the
+ * estimate of the next one, and concurrent requests overwrote each other.
+ * What remains: a response billed for prompt tokens its body did not
+ * carry (a Gemini request that names `cachedContent`) still lowers the
+ * ratio, by its share of the run's bytes and tokens, and a later request
+ * may be refused; it is counted because a prompt the body does not show
+ * must err toward refusing. A body that is mostly binary (a base64 image)
+ * raises the ratio, so a later oversized request may pass the estimate;
+ * the provider's own count then stops the run (`context-cap-exceeded`).
+ */
+export class PromptRatio {
+  value = INITIAL_BYTES_PER_TOKEN;
+  private bytes = 0;
+  private tokens = 0;
+
+  add(requestBytes: number, promptTokens: number): void {
+    if (promptTokens <= 0 || requestBytes <= 0) return;
+    this.bytes += requestBytes;
+    this.tokens += promptTokens;
+    this.value = this.bytes / this.tokens;
+  }
+}
 
 /** The wire of a JSON model request, by its path and body shape; null for anything else. */
 export function requestWire(path: string, body: Json): MeterWire | null {

@@ -17,7 +17,11 @@ beforeEach(() => {
   root = mkdtempSync(resolve("scratch/fix/w1-fixtures/cline-"));
   mkdirSync(join(root, "home"));
   mkdirSync(join(root, "cwd"));
-  mkdirSync(join(root, "cwd", ".git"));
+  // A repository as git judges one (git-certain-root.ts). The fixture is under
+  // the checkout's scratch directory: an empty `.git` is passed, and the walk
+  // then ends at the checkout's own repository root.
+  for (const part of ["objects", "refs"]) mkdirSync(join(root, "cwd", ".git", part), { recursive: true });
+  writeFileSync(join(root, "cwd", ".git", "HEAD"), "ref: refs/heads/main\n");
   mkdirSync(join(root, "bin"));
   const fake = join(root, "bin", "cline");
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";

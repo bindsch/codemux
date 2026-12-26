@@ -112,12 +112,12 @@ export const GOOSE_ACP: AcpAskAgent = {
   },
   // Goose has no setting that leaves reads unasked: permission.yaml sits in the operator's config directory, and
   // smart_approve decides by a model call. Its one reading tool is the developer extension's `tree` (1.50.1); it reads
-  // files through `shell`, which asks.
+  // files through `shell`, which asks. A `tree` call that names no path asks (review a35).
   unasked: (request, calls, cwd) => {
     const meta = calls.find((call) => call.id === request.toolCall["toolCallId"])?.update["_meta"] as { goose?: { toolCall?: { toolName?: unknown; extensionName?: unknown } } } | undefined;
     const call = meta?.goose?.toolCall;
     const input = request.toolCall["rawInput"] as { path?: unknown } | null | undefined;
-    return call?.extensionName === "developer" && call.toolName === "tree" && insideWorkingDirectory(input?.path ?? cwd, cwd);
+    return call?.extensionName === "developer" && call.toolName === "tree" && insideWorkingDirectory(input?.path, cwd);
   },
   readUsage: (sessionId, options) => {
     const directory = sessionId === null ? null : gooseStoreDir(options);

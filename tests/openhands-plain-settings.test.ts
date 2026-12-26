@@ -10,6 +10,7 @@ import { openhandsPublicSkillsCache } from "../src/openhands-skills.js";
 import { RUN_DECLARATIONS } from "../src/parity/declarations-run.js";
 import { TUI_DECLARATIONS } from "../src/parity/declarations-tui.js";
 import { resolveSessionRequest } from "../src/session/cli-request.js";
+import { withHarnessInstalled } from "./helpers/harness-installed.js";
 import { getDefaultConfig } from "../src/config.js";
 import type { RunRequest } from "../src/types.js";
 
@@ -175,7 +176,7 @@ describe("openhands plain run settings", () => {
 
   test("a session accepts an effort value: a plain turn rides the run's private directory (tests/session-effort.test.ts)", () => {
     const { cwd } = fixture();
-    expect(resolveSessionRequest({ agent: "openhands", sandbox: true, auto: "high", cwd, effort: "low" }, getDefaultConfig()).effort).toBe("low");
+    expect(withHarnessInstalled(() => resolveSessionRequest({ agent: "openhands", sandbox: true, auto: "high", cwd, effort: "low" }, getDefaultConfig())).effort).toBe("low");
   });
 
   // Live on 2026-12-11: `check --tui -a openhands -s --auto high --effort low`

@@ -427,7 +427,7 @@ function canonicalMissingSandboxBlockPath(path: string, hops: number): string {
 }
 
 /** Read errors that are the host's state, not the file's trust. */
-const TRANSIENT_READ_CODES: ReadonlySet<string> = new Set([
+export const TRANSIENT_READ_CODES: ReadonlySet<string> = new Set([
   "EMFILE",
   "ENFILE",
   "EIO",

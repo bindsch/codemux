@@ -31,6 +31,7 @@ import { MAX_ID_CHARS } from "../protocol.js";
 import { SAFE_SESSION_ID_PATTERN } from "../id-pattern.js";
 import { NATIVE_ID_AGENTS } from "../rebind-state.js";
 import { resolveRegistryPath, writeRegistryAtomic } from "../registry-io.js";
+import { TRANSIENT_READ_CODES } from "./format.js";
 
 export interface NativeSession {
   /** The harness's own id, when a copy changed it. */
@@ -49,7 +50,7 @@ type Entries = Record<string, Record<string, unknown>>;
  * (not JSON, another shape, not UTF-8, too large). `entries` holds every
  * entry as written; one that fails `validEntry` is skipped by the reader
  * and kept by the writer. */
-type Read = { ok: true; corrupt: boolean; top: Record<string, unknown>; entries: Entries; lost: Unrecovered } | { ok: false; error: string };
+type Read = { ok: true; corrupt: boolean; top: Record<string, unknown>; entries: Entries; lost: Unrecovered } | { ok: false; error: string; transient?: true };
 /** The renamed unreadable files and the sessions whose entries may be in them. */
 interface Unrecovered { files: string[]; sessions: string[] }
 const UNRECOVERED_KEY = "unrecovered";
@@ -95,8 +96,11 @@ function read(registryPath: string): Read {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, corrupt: false, top: {}, entries: {}, lost: { files: [], sessions: [] } };
     if (error instanceof FileContentError) return CORRUPT;
-    const reason = error instanceof FileContentError || error instanceof Error ? error.message : String(error);
-    return { ok: false, error: `cannot read the native-session file ${NATIVE_IDS_FILE}: ${reason}` };
+    const reason = error instanceof Error ? error.message : String(error);
+    // The registry's own read calls these codes the host's state (format.ts): a resume reports
+    // them as unavailable, which a retry may pass, not as a trust refusal (review a35).
+    const transient = TRANSIENT_READ_CODES.has((error as NodeJS.ErrnoException).code ?? "");
+    return { ok: false, error: `cannot read the native-session file ${NATIVE_IDS_FILE}: ${reason}`, ...(transient ? { transient: true } : {}) };
   }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { parsed = null; }
@@ -116,7 +120,7 @@ function read(registryPath: string): Read {
  * skipped. A session without an entry that the file lists as unrecovered
  * is an error too: its entry may be in a file that was renamed
  * (writeNativeSession). */
-export function readNativeSession(registryPath: string, id: string): { ok: true; entry: NativeSession | null } | { ok: false; error: string } {
+export function readNativeSession(registryPath: string, id: string): { ok: true; entry: NativeSession | null } | { ok: false; error: string; transient?: true } {
   const file = read(registryPath);
   if (!file.ok) return file;
   if (file.corrupt) return { ok: false, error: `the native-session file ${NATIVE_IDS_FILE} does not match the expected shape` };
@@ -224,6 +228,26 @@ export function writeNativeSession(registryPath: string, id: string, entry: Nati
 /** Remove the entry a new session's id may have inherited from an earlier
  * session of the same id. Only the harnesses of NATIVE_ID_AGENTS have entries. */
 export function forgetNativeSession(registryPath: string, record: { id: string; agent: string }, sessions: ReadonlyArray<{ id: string }>): string | null {
+  const outcome = forgetNativeSessionForStart(registryPath, record, sessions);
+  return typeof outcome === "string" ? outcome : null;
+}
+
+/** forgetNativeSession for a session start, whose registry write follows.
+ * Returns an error, or a function that puts the removed entry back: the
+ * caller runs it when the registry write that follows fails, so the old
+ * record never stays without its entry (review a35). `keepOthers` keeps
+ * the entries and the unrecovered list of sessions the registry does not
+ * hold: a registry that was reset from a corrupt file holds none, and its
+ * backup can only be restored with their entries. */
+export function forgetNativeSessionForStart(
+  registryPath: string, record: { id: string; agent: string }, sessions: ReadonlyArray<{ id: string }>, keepOthers = false
+): string | (() => void) | null {
   if (!NATIVE_ID_AGENTS.has(record.agent)) return null;
-  return writeNativeSession(registryPath, record.id, null, new Set(sessions.map((entry) => entry.id)));
+  const live = new Set(sessions.map((entry) => entry.id));
+  const before = read(registryPath);
+  if (before.ok && keepOthers) for (const key of [...Object.keys(before.entries), ...before.lost.sessions]) live.add(key);
+  const held: unknown = before.ok && Object.hasOwn(before.entries, record.id) ? before.entries[record.id] : undefined;
+  const error = writeNativeSession(registryPath, record.id, null, live);
+  if (error !== null) return error;
+  return () => { if (validEntry(held)) writeNativeSession(registryPath, record.id, held, live); };
 }

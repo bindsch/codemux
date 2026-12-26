@@ -42,8 +42,8 @@ export const ASKING_RULE: Readonly<Record<AskingAgent, AskingRuleRow>> = {
   codex: { carrier: "setting", how: "approvalPolicy on-request in a read-only sandbox without network",
     unasked: "every command that runs inside the read-only sandbox: it can write nothing and reach no network" },
   gemini: { carrier: "setting", how: "--approval-mode default", unasked: "its reading tools (read_file, list_directory, glob, search_file_content)" },
-  cline: { carrier: "answer", how: "--auto-approve false asks about every call; codemux answers a request of kind `read` or `search` whose paths are inside the working directory",
-    unasked: "read_files and search_codebase inside the working directory" },
+  cline: { carrier: "answer", how: "--auto-approve false asks about every call; codemux answers a request of kind `read` or `search` that names at least one path, all inside the working directory",
+    unasked: "read_files, and a search that names its paths, inside the working directory" },
   copilot: { carrier: "setting", how: "session.permissions.configure: approveAllReadPermissionRequests true, approveAllToolPermissionRequests false, paths and urls restricted",
     unasked: "reads inside the working directory" },
   pi: { carrier: "extension", how: "the codemux-ask extension asks before every tool that is not read, grep, find or ls", unasked: "read, grep, find, ls" },
@@ -103,12 +103,14 @@ function namedPaths(input: unknown): unknown[] {
 /**
  * Whether an ACP tool call is a read inside the working directory: its
  * kind is `read`, or `search`, and every path its arguments name is
- * inside. A `read` that names no path is not recognized and asks.
+ * inside. A call that names no recognized path asks, whatever its kind:
+ * a harness may name the target under a key this rule does not know, so
+ * no path is not proof that the call stays inside (review a35).
  */
 export function acpReadInside(toolCall: JsonObject, cwd: string): boolean {
   const kind = toolCall["kind"];
   if (kind !== "read" && kind !== "search") return false;
   const paths = namedPaths(toolCall["rawInput"]);
-  if (kind === "read" && paths.length === 0) return false;
+  if (paths.length === 0) return false;
   return paths.every((path) => insideWorkingDirectory(path, cwd));
 }

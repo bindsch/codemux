@@ -22,7 +22,7 @@ import { isRedirect } from "../http-redirect.js";
 import { parseJsonKeepingNumbers, stringifyKeepingNumbers } from "../json-numbers.js";
 import { basePathSuffix, forwardedSearch } from "../loopback-base-url.js";
 import {
-  applyGeminiThinkingOff, applyOutputCap, estimatedPromptTokens, INITIAL_BYTES_PER_TOKEN, limitsRun, refusalBody, requestStreamUsage, requestWire,
+  applyGeminiThinkingOff, applyOutputCap, estimatedPromptTokens, limitsRun, PromptRatio, refusalBody, requestStreamUsage, requestWire,
   requestedModel, stopMessage, type MeterPolicy, type MeterStop, type MeterWire,
 } from "./policy.js";
 import { decodeRequestBody, isCompaction, MAX_REQUEST_BYTES, meterBasePath, methodRefusal, pathRefusal, postRefusal, refusalResponse, type MeterRefusal } from "./admission.js";
@@ -82,7 +82,7 @@ export class ProviderMeter {
   private stop: MeterStop | null = null;
   /** Under a spend limit: what the requests in flight may still cost. */
   private readonly reservations = new SpendReservations();
-  private bytesPerToken = INITIAL_BYTES_PER_TOKEN;
+  private readonly ratio = new PromptRatio();
   private readonly suffix: string;
   private readonly noted = new Set<string>();
   /** The endpoint's own path: no request is forwarded outside it. */
@@ -292,7 +292,7 @@ export class ProviderMeter {
       if (this.stop !== null) return stopped(this.stop);
       const cap = this.policy.maxContextTokens;
       if (cap !== undefined) {
-        const estimate = estimatedPromptTokens(bytes!.length, this.bytesPerToken);
+        const estimate = estimatedPromptTokens(bytes!.length, this.ratio.value);
         if (estimate > cap) {
           record.refused = "context-cap";
           this.contextRefusals += 1;
@@ -317,7 +317,7 @@ export class ProviderMeter {
         if (this.stop !== null) return stopped(this.stop);
         if (signal.aborted && !this.finished) return this.refuse(record, wire, "codemux_request_cancelled", "codemux provider meter: the harness closed the request before it was sent");
         // Held from here; nothing below waits before the request is tracked as open.
-        if (!this.finished) this.reservations.hold(record, requestReservation(this.policy, wire, body, record.requestedModel, bytes!.length, this.bytesPerToken));
+        if (!this.finished) this.reservations.hold(record, requestReservation(this.policy, wire, body, record.requestedModel, bytes!.length, this.ratio.value));
       }
     }
     // The copy is read as text, and a held key is looked for in the bytes:
@@ -474,7 +474,7 @@ export class ProviderMeter {
     try { this.policy.onSettled?.(record); } catch { /* a reader's failure is not the request's */ }
     if (usage !== null) {
       const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
-      if (prompt > 0) this.bytesPerToken = requestBytes / prompt;
+      this.ratio.add(requestBytes, prompt);
       const cap = this.policy.maxContextTokens;
       if (cap !== undefined && prompt > cap && this.stop === null) this.stop = "context-cap-exceeded";
     }

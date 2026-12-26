@@ -78,7 +78,11 @@ const CHECKS: Record<AskingAgent, () => Verdicts | Promise<Verdicts>> = {
     const unasked = (toolCall: Record<string, unknown>) => acpReadInside(toolCall, CWD);
     expect(unasked({ kind: "read", rawInput: { files: [{ path: `${CWD}/a.txt` }, { path: `${CWD}/../outside.txt` }] } })).toBe(false);
     expect(unasked({ kind: "read", rawInput: {} })).toBe(false);
-    expect(unasked({ kind: "search", rawInput: { queries: ["x"] } })).toBe(true);
+    // Review a35: a search that names no recognized path asks, like a read; one that names a path inside does not.
+    expect(unasked({ kind: "search", rawInput: { queries: ["x"] } })).toBe(false);
+    expect(unasked({ kind: "search", rawInput: { SearchPath: "/synthetic/elsewhere", Query: "x" } })).toBe(false);
+    expect(unasked({ kind: "search", rawInput: { path: CWD, queries: ["x"] } })).toBe(true);
+    expect(unasked({ kind: "search", rawInput: { path: "/synthetic/elsewhere", queries: ["x"] } })).toBe(false);
     return {
       write: !unasked({ kind: "edit", rawInput: { path: `${CWD}/a.txt`, new_text: "x" } }),
       execute: !unasked({ kind: "execute", rawInput: { commands: ["ls"] } }),
@@ -144,6 +148,7 @@ const CHECKS: Record<AskingAgent, () => Verdicts | Promise<Verdicts>> = {
   goose: () => {
     expect(gooseCall("tree", "developer", { path: "/synthetic/elsewhere" })).toBe(false);
     expect(gooseCall("tree", "other-extension", { path: CWD })).toBe(false);
+    expect(gooseCall("tree", "developer", {})).toBe(false); // review a35: no path asks
     return { write: !gooseCall("write", "developer", { path: `${CWD}/a.txt`, content: "x" }), execute: !gooseCall("shell", "developer", { command: "cat README.md" }),
       network: !gooseCall("fetch", "computercontroller", { url: "https://example.invalid" }), read: !gooseCall("tree", "developer", { path: CWD }) };
   },

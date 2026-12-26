@@ -7,6 +7,7 @@ import { getDefaultConfig } from "../src/config.js";
 import { RUN_DECLARATIONS } from "../src/parity/declarations-run.js";
 import { TUI_DECLARATIONS } from "../src/parity/declarations-tui.js";
 import { resolveSessionRequest } from "../src/session/cli-request.js";
+import { withHarnessInstalled } from "./helpers/harness-installed.js";
 import type { RunRequest } from "../src/types.js";
 
 // `--effort` on gemini 0.60.0 rides modelConfigs.customOverrides in the
@@ -83,7 +84,7 @@ describe("gemini --effort", () => {
 
   test("a session accepts an effort value: a plain turn rides the run's private home (tests/session-effort.test.ts)", () => {
     const { cwd } = fixture();
-    expect(resolveSessionRequest({ agent: "gemini", sandbox: true, auto: "high", cwd, effort: "low" }, getDefaultConfig()).effort).toBe("low");
+    expect(withHarnessInstalled(() => resolveSessionRequest({ agent: "gemini", sandbox: true, auto: "high", cwd, effort: "low" }, getDefaultConfig())).effort).toBe("low");
   });
 
   // Live on 2026-12-11 against the stand-in provider: `-m gemini-2.5-flash-lite

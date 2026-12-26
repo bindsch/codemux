@@ -193,6 +193,13 @@ function defaultStateDir(
   return join(home, ".local", "state", "codemux");
 }
 
+/** Whether `dir` is the default state directory. A relative HOME names no
+ * default, so no directory is it: a ledger relocated with
+ * `CODEMUX_CALL_LOG` does not depend on HOME (review a35). */
+function isDefaultStateDir(dir: string, environment: NodeJS.ProcessEnv): boolean {
+  try { return dir === defaultStateDir(environment, process.platform); } catch { return false; }
+}
+
 /**
  * The state directory experiment recordings share with the ledger: the same
  * relocation and test-redirect chain `appendLedgerPath` applies
@@ -290,7 +297,7 @@ export function appendCallRecord(
       dirExisted = false;
     }
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    tightenDirectory(dir, !dirExisted || dir === defaultStateDir(environment, process.platform));
+    tightenDirectory(dir, !dirExisted || isDefaultStateDir(dir, environment));
     const line = `${JSON.stringify(record)}\n`;
     // A line past the shared bound (call-log-reader.ts) would be skipped
     // and counted by every reader forever — a permanent silent gap. The
@@ -345,8 +352,8 @@ export function appendCallRecord(
       // No lock is held, so nothing repairs the file afterwards: a
       // truncation could cut a record another process appended meanwhile,
       // and a fresh-line probe before the write races the same way (rounds
-      // 83 and 84). The partial line stays; the reader reports it, and any
-      // record that lands on that same line with it, as malformed.
+      // 83 and 84). The partial line stays; once the next append ends it, the
+      // reader reports it, and the record on that same line, as malformed.
       const payload = Buffer.from(line, "utf8");
       const written = writeSync(fd, payload);
       if (written < payload.byteLength) {

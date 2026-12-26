@@ -18,6 +18,7 @@ import { openTurnAgentPrivateHome } from "../src/session/turn-driver-homes.js";
 import { UsageRefusalError } from "../src/validation.js";
 import { removeDir } from "./helpers/session-command.js";
 import { refusingCall } from "./helpers/session-cli-hermetic.js";
+import { withHarnessInstalled } from "./helpers/harness-installed.js";
 
 const conversation = "0f8fad5b-d9cb-469f-a165-70867728950e"; // a synthetic v4 UUID
 const overrideNames = ["CODEMUX_OPENHANDS_PROVIDER_BASE_URL", "CODEMUX_OPENHANDS_PROVIDER_API_KEY", "CODEMUX_OPENHANDS_PROVIDER_MODEL"];
@@ -126,8 +127,9 @@ describe("openhands driver", () => {
 
 describe("openhands session cells that were limitations are supported", () => {
   const cwd = () => { const dir = join(root, "work"); mkdirSync(dir, { recursive: true }); return dir; };
-  const refusal = (options: Partial<SessionCommandOptions>) => refusingCall(() => resolveSessionRequest(
-    { agent: "openhands", sandbox: true, auto: "high", cwd: cwd(), ...options } as SessionCommandOptions, getDefaultConfig()));
+  // An accepted request must not depend on openhands and scode being installed here.
+  const refusal = (options: Partial<SessionCommandOptions>) => withHarnessInstalled(() => refusingCall(() => resolveSessionRequest(
+    { agent: "openhands", sandbox: true, auto: "high", cwd: cwd(), ...options } as SessionCommandOptions, getDefaultConfig())));
   // Interrupt, tool removal, and the Playwright server were proven live on 2026-12-09.
   test.each(["session.interrupt", "session.tools", "session.playwright-mcp"] as const)("%s", (feature) => {
     expect(PARITY.openhands[feature].state).toBe("supported");

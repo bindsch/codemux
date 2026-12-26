@@ -1,7 +1,7 @@
 import { signalProcess } from "./process-signal.js";
 export { signalProcess } from "./process-signal.js";
 import { assertExecutablesUnchanged, type ExecutableCheck } from "./executable-security.js";
-import { captureLimitFailure, OutputLimitError, readBounded } from "./process-capture.js";
+import { cancelUnreadPipes, captureLimitFailure, OutputLimitError, readBounded } from "./process-capture.js";
 import { trackStdinDelivery } from "./process-stdin.js";
 import { writeRunStdin, type RepeatingStdinSink } from "./process-stdin-repeat.js";
 import { openFifoStdin, type FifoStdin } from "./process-stdin-fifo.js";
@@ -268,10 +268,12 @@ export async function runCapturedCommand(
   for (const name of RUN_SIGNALS) process.on(name, onSignal);
   beginCapturedCommand(onSignal);
   const releaseSignals = (): void => { for (const name of RUN_SIGNALS) process.off(name, onSignal); endCapturedCommand(onSignal); };
-  let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null, leftoverTimer: ReturnType<typeof setTimeout> | null = null;
+  let disarmed = false; // set when the captures finish: no pipe is left to wait for, so the leftover timer goes too (review a35)
   const disarmTimeout = (): void => {
     if (timeoutTimer !== null) clearTimeout(timeoutTimer);
-    timeoutTimer = null;
+    if (leftoverTimer !== null) clearTimeout(leftoverTimer);
+    timeoutTimer = null; disarmed = true;
   };
   const needsStdin = options.stdinInput != null || Boolean(options.stdoutSink?.start);
   let spawned: Bun.Subprocess<"pipe" | "ignore", "pipe", "pipe"> | undefined;
@@ -318,9 +320,9 @@ export async function runCapturedCommand(
   }
   const proc = spawned;
   const childStdin: RepeatingStdinSink | undefined = fifo?.sink ?? (proc.stdin || undefined);
-  let leftoverTimer: ReturnType<typeof setTimeout> | null = null;
   const leaderExited = proc.exited.then((code) => {
     leaderExit = code;
+    if (disarmed) return code;
     // A process the leader left running may hold a captured pipe open. It
     // gets LEFTOVER_OUTPUT_MS; then the tree is stopped (SIGTERM, the
     // grace, SIGKILL, the pipe give-up) and the run keeps this exit status.
@@ -360,6 +362,7 @@ export async function runCapturedCommand(
       await waitForDescendantsGrace(target, forceKillDeadline);
       signalProcess(target, "SIGKILL", "tree");
       await Promise.race([proc.exited, exitGiveUp]);
+      cancelUnreadPipes(proc.stdout, proc.stderr); // no capture ever read them
       throw new CapturedRunFailure(error);
     }
     const [stdoutResult, stderrResult, exitCode] = await Promise.all([
@@ -375,10 +378,7 @@ export async function runCapturedCommand(
     let stdinOrphan = false;
     let giveUpStdin: () => void = () => {};
     const stdinGiveUp = new Promise<void>((resolve) => { giveUpStdin = resolve; });
-    const stdinGiveUpTimer = setTimeout(() => {
-      stdinOrphan = true;
-      giveUpStdin();
-    }, PIPE_GIVE_UP_MS);
+    const stdinGiveUpTimer = setTimeout(() => { stdinOrphan = true; giveUpStdin(); }, PIPE_GIVE_UP_MS);
     try {
       await Promise.race([stdin.settled(), exitGiveUp, stdinGiveUp]);
     } finally {
@@ -424,7 +424,6 @@ export async function runCapturedCommand(
   } finally {
     cleanupStarted = true;
     disarmTimeout();
-    if (leftoverTimer) clearTimeout(leftoverTimer);
     endTreeWatch();
     if (forceKillTimer) clearTimeout(forceKillTimer);
     if (giveUpTimer) clearTimeout(giveUpTimer);

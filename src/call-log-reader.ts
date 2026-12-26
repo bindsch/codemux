@@ -239,24 +239,27 @@ const fatalUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true
 
 /** Decodes and parses one ledger line into an entry and a malformed
  * count, the one rule both readers share. Invalid labels keep the record
- * (labels replaced with null) and count as malformed, exactly as before. */
-function readLedgerLine(line: Buffer): { entry: CallLogEntry; malformed: boolean } {
+ * (labels replaced with null) and count as malformed, exactly as before.
+ * `open`: the line is the file's last and has no newline. One that holds
+ * no record is then null: a record still being appended, which the next
+ * read sees whole, not a corrupt line (review a35). */
+function readLedgerLine(line: Buffer, open = false): { entry: CallLogEntry; malformed: boolean } | null {
   let text: string;
   try {
     text = fatalUtf8Decoder.decode(line);
   } catch {
-    return { entry: { line: line.toString("utf8"), record: null }, malformed: true };
+    return open ? null : { entry: { line: line.toString("utf8"), record: null }, malformed: true };
   }
   const parsed = parseLine(text);
-  return { entry: { line: text, record: parsed.record }, malformed: parsed.malformed };
+  return open && parsed.record === null ? null : { entry: { line: text, record: parsed.record }, malformed: parsed.malformed };
 }
 
 /** Splits the read window into lines at the byte level: 0x0a cannot
  * appear inside a multi-byte UTF-8 sequence, so the cut points are the
  * ones a decoded split would find, and each line's bytes reach the fatal
- * decoder whole. A final line without a trailing newline is a line; a
- * trailing newline adds no empty final line. `dropFirstLine` carries the
- * tail window's partial-line rule. */
+ * decoder whole. A final line without a trailing newline is a line when
+ * it holds a record (readLedgerLine); a trailing newline adds no empty
+ * final line. `dropFirstLine` carries the tail window's partial-line rule. */
 function splitLineBytes(windowBytes: Buffer, dropFirstLine: boolean): Buffer[] {
   let start = 0;
   if (dropFirstLine) {
@@ -268,7 +271,7 @@ function splitLineBytes(windowBytes: Buffer, dropFirstLine: boolean): Buffer[] {
   for (;;) {
     const newline = windowBytes.indexOf(0x0a, start);
     if (newline === -1) {
-      if (start < windowBytes.length) lines.push(windowBytes.subarray(start));
+      if (start < windowBytes.length && readLedgerLine(windowBytes.subarray(start), true) !== null) lines.push(windowBytes.subarray(start));
       return lines;
     }
     lines.push(windowBytes.subarray(start, newline));
@@ -343,7 +346,7 @@ export function readCallLog(path: string): CallLogContents {
     const entries: CallLogEntry[] = [];
     let malformed = 0;
     for (const line of splitLineBytes(windowBytes, dropFirstLine)) {
-      const read = readLedgerLine(line);
+      const read = readLedgerLine(line)!;
       if (read.malformed) malformed++;
       entries.push(read.entry);
     }
@@ -436,15 +439,13 @@ export function streamCallLog(
     let oversized = false;
     let malformed = 0;
     let position = 0;
-    const emit = (line: Buffer): void => {
-      const read = readLedgerLine(line);
+    const emit = (line: Buffer, open = false): void => {
+      const read = readLedgerLine(line, open);
+      if (read === null) return;
       if (read.malformed) malformed++;
       visit(read.entry);
     };
-    const dropCarry = (): void => {
-      carryParts = [];
-      carryBytes = 0;
-    };
+    const dropCarry = (): void => { carryParts = []; carryBytes = 0; };
     for (;;) {
       const room = Math.min(chunk.length, endAt - position);
       if (room <= 0) break;
@@ -485,7 +486,7 @@ export function streamCallLog(
       }
     }
     if (oversized) malformed++;
-    else if (carryBytes > 0) emit(Buffer.concat(carryParts));
+    else if (carryBytes > 0) emit(Buffer.concat(carryParts), true);
     // The pinned size is what this pass read, not what it meant to read: a
     // ledger that shrank under the pass reached EOF early, and a second
     // pass pinned to the planned end would read bytes the first never saw

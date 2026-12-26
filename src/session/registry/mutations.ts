@@ -6,7 +6,7 @@ import { chmodSync, lstatSync, linkSync, mkdirSync, readdirSync, unlinkSync } fr
 import { basename, dirname, join } from "node:path";
 import { readProcessTable } from "../../process-table.js";
 import { LOCK_ATTEMPTS, LOCK_RETRY_MS, REGISTRY_DIR_MODE, LockBusyError, acquireLock, currentProcessIdentity, processIdentityAlive, registryPlacementProblem, resolveRegistryPath, writeRegistryAtomic, type LockHandle, type LockOptions } from "../registry-io.js";
-import { forgetNativeSession } from "./native-ids.js";
+import { forgetNativeSessionForStart } from "./native-ids.js";
 import { readRegistry, validRegistryFile, REGISTRY_MAX_BYTES, REGISTRY_MAX_ENTRIES, type RegistryFile, type SessionRecord } from "./format.js";
 
 /** The bytes one record adds to the written file: its pretty-printed
@@ -113,7 +113,10 @@ export function updateRegistry(
   originalPath: string,
   mutate: (file: RegistryFile) => string | null | false,
   onCorrupt: "backup-and-reset" | "fail",
-  lockOptions?: LockOptions
+  lockOptions?: LockOptions,
+  /** A write beside the registry's, made once the payload is known to be valid (review a35). `reset`: the registry
+   * was corrupt and starts empty. Returns an error, or how to undo the write when the registry's own write fails. */
+  beforeWrite?: (file: RegistryFile, reset: boolean) => string | (() => void) | null
 ): UpdateOutcome {
   let lock: LockHandle | null = null;
   try {
@@ -192,7 +195,9 @@ export function updateRegistry(
     if (validRegistryFile(file) === null || Buffer.byteLength(payload) > REGISTRY_MAX_BYTES) {
       return { ok: false, error: "the update would leave a session registry no reader accepts; nothing was written", kind: "untrusted" };
     }
-    writeRegistryAtomic(path, payload);
+    const undo = beforeWrite?.(file, corruptBackup !== null) ?? null;
+    if (typeof undo === "string") return { ok: false, error: undo, kind: "untrusted" };
+    try { writeRegistryAtomic(path, payload); } catch (error) { undo?.(); throw error; }
     if (corruptBackup !== null) pruneCorruptBackups(path);
     return { ok: true };
   } catch (error) {
@@ -263,6 +268,7 @@ export function recordSessionStart(
 ): UpdateOutcome {
   const now = new Date().toISOString();
   const identity = currentProcessIdentity();
+  let forget = false;
   return updateRegistry(
     path,
     (file) => {
@@ -284,9 +290,7 @@ export function recordSessionStart(
       ) {
         return `session ${record.id} is still owned by live process ${existing.owner_pid} (session_busy)`;
       }
-      // A new session, not this process's resume, drops a native id left under its id.
-      const stale = existing?.owner_pid === identity.pid ? null : forgetNativeSession(path, record, file.sessions);
-      if (stale !== null) return stale;
+      forget = existing?.owner_pid !== identity.pid;
       const full: SessionRecord = {
         ...record,
         // The session's one network mode (src/provider-net-env.ts): set by
@@ -320,7 +324,9 @@ export function recordSessionStart(
       return null;
     },
     "backup-and-reset",
-    lockOptions
+    lockOptions,
+    // A new session, not this process's resume, drops a native id left under its id.
+    (file, reset) => (forget ? forgetNativeSessionForStart(path, record, file.sessions, reset) : null)
   );
 }
 
@@ -416,9 +422,7 @@ export function touchSession(path: string, id: string, lockOptions?: LockOptions
     path,
     (file) => {
       const entry = file.sessions.find((candidate) => candidate.id === id);
-      if (entry === undefined) {
-        return "the session registry does not contain that session";
-      }
+      if (entry === undefined) return "the session registry does not contain that session";
       entry.last_activity = new Date().toISOString();
       return null;
     },
@@ -437,9 +441,7 @@ export function recordSessionEnd(path: string, id: string, final = false, lockOp
     path,
     (file) => {
       const entry = file.sessions.find((candidate) => candidate.id === id);
-      if (entry === undefined) {
-        return "the session registry does not contain that session";
-      }
+      if (entry === undefined) return "the session registry does not contain that session";
       entry.ended = new Date().toISOString();
       entry.last_activity = entry.ended;
       if (final) entry.final = true;
@@ -491,9 +493,7 @@ export function discardUnconfirmedRecord(path: string, id: string): void {
     "fail"
   );
   if (!outcome.ok) {
-    console.error(
-      `codemux: cannot remove the unconfirmed session record ${id} (${outcome.error})`
-    );
+    console.error(`codemux: cannot remove the unconfirmed session record ${id} (${outcome.error})`);
     releaseSessionRecord(path, id);
   }
 }

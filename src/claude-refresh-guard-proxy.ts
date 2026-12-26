@@ -16,13 +16,17 @@
 // unchanged and client bytes follow only after the upstream answers 2xx,
 // when they are inside the tunnel; any other answer is passed back and
 // the connection ends. A plain-HTTP head goes with `Connection: close` in
-// place of the client's connection headers. The proxy adds no
+// place of the client's connection headers. With or without an upstream
+// proxy, a plain-HTTP head is followed by its one body and nothing more:
+// the bytes its Content-Length declares, or a chunked body up to its last
+// chunk. A head whose body length cannot be told (both headers, two
+// lengths, another transfer coding) is answered 400. The proxy adds no
 // credentials of its own (review 25): it listens on loopback without a
 // login, so credentials it added would be lent to every local process.
 // The child sends the upstream's credentials itself, from the proxy URL
 // the guard gives it (claude-refresh-guard.ts).
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { originForm, parseProxyRequest } from "./provider-net-proxy.js";
+import { originForm, parseProxyRequest, plainBodyLength } from "./provider-net-proxy.js";
 
 export interface RefreshGuardUpstream {
   host: string;
@@ -87,6 +91,61 @@ function singleRequestHead(head: Buffer, end: number): Buffer {
   const lines = head.subarray(0, end).toString("latin1").split("\r\n")
     .filter((line, index) => index === 0 || !/^(proxy-connection|connection):/i.test(line));
   return Buffer.from(`${[...lines, "Connection: close", "Proxy-Connection: close"].join("\r\n")}\r\n\r\n`, "latin1");
+}
+
+/**
+ * How much of each chunk of client bytes belongs to the body of the one
+ * plain-HTTP request whose head this is: a function that returns the
+ * count for the next chunk, and 0 once the body has ended. Null when the
+ * head does not state the body's length in one way: a Content-Length
+ * beside a Transfer-Encoding, two lengths, a malformed one, or a transfer
+ * coding other than `chunked`. A chunked body ends after its last chunk
+ * and trailer lines; framing this reader cannot follow ends it at once.
+ */
+export function plainBodyTaker(headText: string): ((chunk: Buffer) => number) | null {
+  const lines = headText.split("\r\n").slice(1);
+  const codings = lines.filter((line) => /^transfer-encoding:/i.test(line));
+  if (codings.length === 0) {
+    const length = plainBodyLength(headText);
+    if (length === null) return null;
+    let remaining = length;
+    return (chunk) => { const count = Math.min(remaining, chunk.length); remaining -= count; return count; };
+  }
+  if (codings.length > 1 || !/^transfer-encoding:[ \t]*chunked[ \t]*$/i.test(codings[0]!)) return null;
+  if (lines.some((line) => /^content-length:/i.test(line))) return null;
+  // "size": a chunk-size line; "data": chunk bytes; "after": the line end
+  // behind them; "trailer": the lines after the last chunk; "done".
+  let state: "size" | "data" | "after" | "trailer" | "done" = "size";
+  let line = "";
+  let left = 0;
+  return (chunk) => {
+    let at = 0;
+    while (at < chunk.length && state !== "done") {
+      if (state === "data") {
+        const count = Math.min(left, chunk.length - at);
+        at += count;
+        left -= count;
+        if (left === 0) state = "after";
+        continue;
+      }
+      const byte = chunk[at++]!;
+      if (byte !== 0x0a) {
+        line += String.fromCharCode(byte);
+        if (line.length > 4096) state = "done";
+        continue;
+      }
+      const text = line.endsWith("\r") ? line.slice(0, -1) : line;
+      line = "";
+      if (state === "after") state = text === "" ? "size" : "done";
+      else if (state === "trailer") { if (text === "") state = "done"; }
+      else {
+        const size = /^([0-9a-f]{1,12})(?:[ \t]*;.*)?$/i.exec(text);
+        left = size === null ? 0 : Number.parseInt(size[1]!, 16);
+        state = size === null ? "done" : left === 0 ? "trailer" : "data";
+      }
+    }
+    return at;
+  };
 }
 
 /** A CONNECT through the upstream proxy. The head goes on as sent. Until
@@ -170,6 +229,11 @@ export async function startRefreshGuardProxy(
         answer(client, "400 Bad Request", "not a proxy request this proxy serves");
         return;
       }
+      const take = request.connect ? null : plainBodyTaker(headText);
+      if (!request.connect && take === null) {
+        answer(client, "400 Bad Request", "the length of this plain-HTTP request's body cannot be told from its head");
+        return;
+      }
       const via = upstream !== null && upstream.direct?.(request.target.host) !== true ? upstream : null;
       const socket = via === null ? dial(request.target.host, request.target.port) : dial(via.host, via.port);
       socket.unref();
@@ -189,17 +253,30 @@ export async function startRefreshGuardProxy(
         clearTimeout(connectTimer);
         established = true;
         const rest = head.subarray(end + 4);
-        if (via !== null) {
-          // The upstream proxy answers the request itself, credentials and all.
-          if (request.connect) { tunnelAfterUpstreamAccepts(client, socket, head, end); return; }
-          socket.write(Buffer.concat([singleRequestHead(head, end), rest]));
-        } else if (request.connect) {
+        // The upstream proxy answers a CONNECT itself, credentials and all.
+        if (via !== null && request.connect) { tunnelAfterUpstreamAccepts(client, socket, head, end); return; }
+        if (take === null) {
           client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
           if (rest.length > 0) socket.write(rest);
+          pipeBoth(client, socket);
         } else {
-          socket.write(Buffer.concat([originForm(head, end, request.target), rest]));
+          // Plain HTTP: the head and its one body go on, and nothing after
+          // them. A second request sent on the connection would reach the
+          // upstream unread, whatever `Connection: close` asks of it
+          // (review a35).
+          socket.write(via !== null ? singleRequestHead(head, end) : originForm(head, end, request.target));
+          const pass = (chunk: Buffer): void => {
+            const part = chunk.subarray(0, take(chunk));
+            if (part.length > 0 && !socket.write(part)) {
+              client.pause();
+              socket.once("drain", () => client.resume());
+            }
+          };
+          pass(rest);
+          client.on("data", pass);
+          client.on("end", () => { if (!socket.destroyed) socket.end(); });
+          socket.pipe(client);
         }
-        pipeBoth(client, socket);
         client.resume();
       });
     };

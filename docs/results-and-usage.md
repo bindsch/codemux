@@ -169,7 +169,11 @@ codemux keeps `--max-budget-usd` from Cursor's own record of the run:
 - The figure is a list-price estimate, not Cursor's bill. Cursor charges
   its plan's rates, and cache reads and cache writes are one count on its
   wire, priced as cache reads.
-- A session and the TUI refuse the flag.
+- The TUI accepts the flag and reads the same chat records
+  (`codemux tui -a cursor --max-budget-usd`). A session refuses it: no
+  live session has reached its limit, so the carrier is on the unproven
+  list (`src/unproven-carriers.ts`), and `CODEMUX_TRY_UNPROVEN=1` lets
+  the launch through with a notice.
 
 #### The spend limit on Antigravity's own login
 

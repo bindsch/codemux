@@ -213,8 +213,10 @@ export function claimForResume(path: string, id: string, probe: ResumeProbe): Re
         const failure = !known.ok ? known.error : known.entry === null && moving && copies
           ? writeNativeSession(path, id, { cwd: entry.cwd }, new Set(file.sessions.map((session) => session.id))) : null;
         if (!known.ok || failure !== null) {
-          verdict = { outcome: "untrusted", reason: failure ?? "the native-session file did not read" };
-          return verdict.reason;
+          // A read the host failed (EMFILE, EIO) judged nothing: unavailable, as the registry's own read reports it.
+          const reason = failure ?? "the native-session file did not read";
+          verdict = { outcome: !known.ok && known.transient === true ? "unavailable" : "untrusted", reason };
+          return reason;
         }
         const held = known.entry?.cwd ?? entry.cwd;
         const movePending = copies && held !== (moving ? probe.cwd : entry.cwd);
