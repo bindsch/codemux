@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAdapter } from "../src/adapters/index.js";
 import { HERMETIC_SHADOW_NAMES, hermeticShadowPaths, shadowHermeticInstructions, shadowsHermeticInstructions } from "../src/hermetic-shadow.js";
@@ -40,6 +40,25 @@ test("OpenHands instruction names match in any letter case", () => {
   const found = hermeticShadowPaths("openhands", cwd);
   for (const path of expected) expect(found).toContain(path);
   expect(found).not.toContain(join(cwd, "notes.md"));
+});
+
+// CI run of 2026-12-26 on macOS: Kimi's table names AGENTS.md and
+// agents.md, a file system that ignores letter case answers for both, and
+// one file was blocked under two spellings.
+test("a file is hidden once, under the spelling its directory lists", () => {
+  const { cwd } = project("spelling");
+  file(join(cwd, "AGENTS.md"));
+  const ignoresCase = existsSync(join(cwd, "agents.MD"));
+  expect(hermeticShadowPaths("kimi", cwd)).toEqual([join(cwd, "AGENTS.md")]);
+  // Two entries that differ only in case are two files where the file system keeps them apart.
+  if (!ignoresCase) {
+    file(join(cwd, "agents.md"));
+    expect(hermeticShadowPaths("kimi", cwd)).toEqual([join(cwd, "AGENTS.md"), join(cwd, "agents.md")]);
+  }
+  // A spelling no table names: where case is ignored the harness opens it, and the block names the entry itself.
+  const other = project("spelling-other").cwd;
+  file(join(other, ".Agents/Skills/x"));
+  expect(hermeticShadowPaths("codex", other)).toEqual(ignoresCase ? [join(other, ".Agents/Skills")] : []);
 });
 
 test("only a sandboxed hermetic run without project settings is shadowed", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAdapter } from "../src/adapters/index.js";
@@ -22,9 +22,10 @@ import { buildClaudeSessionCommand } from "../src/session/claude-session.js";
 // that directory and the browser install directory.
 
 function fixture(): { binDir: string; home: string; cwd: string; binary: string; cleanup: () => void } {
-  const binDir = mkdtempSync(join(tmpdir(), "codemux-pws-bin-"));
-  const home = mkdtempSync(join(tmpdir(), "codemux-pws-home-"));
-  const cwd = mkdtempSync(join(tmpdir(), "codemux-pws-cwd-"));
+  // Canonical spellings: the entry names the resolved binary (macOS: /private/var for /var).
+  const binDir = realpathSync(mkdtempSync(join(tmpdir(), "codemux-pws-bin-")));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "codemux-pws-home-")));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "codemux-pws-cwd-")));
   const binary = join(binDir, "playwright-mcp");
   writeFileSync(binary, "#!/bin/sh\nexit 0\n");
   chmodSync(binary, 0o755);
@@ -192,7 +193,7 @@ describe("the Playwright socket directory", () => {
 
 describe("the sandbox grants of a launch that attaches the server", () => {
   test("the browser directory follows PLAYWRIGHT_BROWSERS_PATH, then the platform default, and must exist", () => {
-    const home = mkdtempSync(join(tmpdir(), "codemux-pws-home-"));
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "codemux-pws-home-")));
     try {
       expect(playwrightBrowsersDir({ HOME: home }, "darwin")).toBeNull();
       const mac = join(home, "Library/Caches/ms-playwright");
@@ -242,7 +243,7 @@ describe("the sandbox grants of a launch that attaches the server", () => {
   });
 
   test("the scode argv allows the socket and browser directories, and only for such a launch", () => {
-    const home = mkdtempSync(join(tmpdir(), "codemux-pws-home-"));
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "codemux-pws-home-")));
     try {
       const browsers = join(home, "Library/Caches/ms-playwright");
       mkdirSync(browsers, { recursive: true });
@@ -276,7 +277,7 @@ describe("the sandbox grants of a launch that attaches the server", () => {
   });
 
   test("a caller block over either directory is refused, in both directions", () => {
-    const home = mkdtempSync(join(tmpdir(), "codemux-pws-home-"));
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "codemux-pws-home-")));
     try {
       const browsers = join(home, "browsers");
       mkdirSync(join(browsers, "chromium"), { recursive: true });

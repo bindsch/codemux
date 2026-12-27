@@ -4,13 +4,15 @@
 // 3.0.74 tests `fstat(0).isFIFO() || isFile()` before it reads stdin, and
 // with a socket it runs on the argv prompt alone and ends with "prompt
 // cannot be empty". A shell pipeline gives a FIFO, so this module gives
-// the same thing: a named FIFO, opened at both ends and unlinked before
+// the same thing: on macOS an anonymous pipe (process-stdin-pipe.ts says
+// why), elsewhere a named FIFO, opened at both ends and unlinked before
 // the child starts.
 import { closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveTrustedExecutable } from "./executable-security.js";
 import { spawnSyncGuarded } from "./guarded-spawn.js";
+import { openAnonymousPipe, type PipeEnds } from "./process-stdin-pipe.js";
 import type { RepeatingStdinSink } from "./process-stdin-repeat.js";
 
 /** Where mkfifo is on macOS and on Linux systems with the usual layout. */
@@ -40,19 +42,40 @@ export interface FifoStdin {
   abandon(): void;
   /** The child has exited. A write still pending shortly afterwards can
    * never be delivered: it is rejected with EPIPE and the write end is
-   * closed. Linux reports that case itself; on macOS a pending FIFO write
-   * stays pending after the last reader has gone, and the run would
-   * report success with the prompt undelivered. */
+   * closed. Linux reports that case itself. On macOS a pending write on a
+   * named FIFO stays pending after the last reader has gone; macOS now
+   * uses an anonymous pipe, which reports it too, so there the rejection
+   * is a second guard against reporting success with the prompt
+   * undelivered. */
   readerExited(graceMs?: number): void;
 }
 
 /** How long a write may still settle after the child's exit. */
 export const READER_EXIT_GRACE_MS = 250;
 
-/** Create a FIFO in a private directory and open both ends. The name is
- * removed before this returns, so nothing else can open the pipe and
- * nothing is left on disk. Throws when the platform has no mkfifo. */
-export function openFifoStdin(directory: string = tmpdir(), mkfifo: string = resolveMkfifo()): FifoStdin {
+/** Both ends of a pipe for a child's stdin. On macOS it is an anonymous
+ * pipe (`ends`), and a macOS without one throws: the named FIFO is the
+ * carrier whose end an event-loop reader never sees there, so falling
+ * back to it would make the child wait until the run's timeout. Elsewhere
+ * it is a FIFO created in a private directory: the name is removed before
+ * this returns, so nothing else can open the pipe and nothing is left on
+ * disk, and a platform with no mkfifo throws. mkfifo is looked up only
+ * when the named FIFO is used. */
+export function openFifoStdin(directory: string = tmpdir(), mkfifo?: string,
+  ends: PipeEnds | null = openAnonymousPipe(), platform: NodeJS.Platform = process.platform): FifoStdin {
+  if (ends === null && platform === "darwin") {
+    throw new Error("could not create the stdin pipe: the C library's pipe call is not available on this macOS");
+  }
+  const { readFd, writeFd } = ends ?? openNamedFifo(directory, mkfifo ?? resolveMkfifo());
+  if (!fstatSync(readFd).isFIFO()) {
+    closeSync(readFd);
+    closeSync(writeFd);
+    throw new Error("the stdin pipe is not a FIFO");
+  }
+  return fifoStdin(readFd, writeFd);
+}
+
+function openNamedFifo(directory: string, mkfifo: string): PipeEnds {
   const holder = mkdtempSync(join(directory, "codemux-stdin-"));
   const path = join(holder, "in");
   let writeFd: number | null = null;
@@ -76,7 +99,6 @@ export function openFifoStdin(directory: string = tmpdir(), mkfifo: string = res
     readFd = openSync(path, constants.O_RDONLY);
     closeSync(bootstrapFd);
     bootstrapFd = null;
-    if (!fstatSync(readFd).isFIFO()) throw new Error("the stdin pipe is not a FIFO");
   } catch (error) {
     if (bootstrapFd !== null) closeSync(bootstrapFd);
     if (writeFd !== null) closeSync(writeFd);
@@ -85,6 +107,10 @@ export function openFifoStdin(directory: string = tmpdir(), mkfifo: string = res
     throw error;
   }
   rmSync(holder, { recursive: true, force: true });
+  return { readFd, writeFd };
+}
+
+function fifoStdin(readFd: number, writeFd: number): FifoStdin {
   const writer = Bun.file(writeFd).writer();
   let readOpen = true;
   const closeReadEnd = (): void => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getAdapter } from "../src/adapters/index.js";
 import { runCapturedCommand } from "../src/process-runner.js";
 import { openFifoStdin } from "../src/process-stdin-fifo.js";
+import { openAnonymousPipe } from "../src/process-stdin-pipe.js";
 import { AGENT_IDS } from "../src/types.js";
 
 // System tools only: no harness and no model is started.
@@ -109,8 +110,8 @@ test("the write end is closed once: a later end() does not close a descriptor th
   const fifo = openFifoStdin(root);
   const stuck = fifo.sink.write("x".repeat(3_000_000));
   const verdict = (stuck as Promise<unknown>).then(() => "delivered", (error: Error & { code?: string }) => error.code ?? error.message);
-  // The read end stays open here, so the write is still pending on Linux
-  // too when the reader is reported gone, as it is on macOS in a real run.
+  // The read end stays open here, so the write is still pending on every
+  // platform when the reader is reported gone.
   fifo.readerExited(1);
   expect(await verdict).toBe("EPIPE");
   // The write end is closed now. The lowest free numbers go to these opens.
@@ -136,7 +137,30 @@ test("an abandoned pipe closes both ends", () => {
 });
 
 test("a directory that cannot hold the pipe is an error and leaves nothing open", () => {
-  expect(() => openFifoStdin(join(root, "absent"))).toThrow();
+  // The named FIFO, which macOS no longer uses by default.
+  expect(() => openFifoStdin(join(root, "absent"), undefined, null, "linux")).toThrow(/ENOENT/);
+});
+
+// CI run of 2026-12-26 on macOS: after the writer closed a named FIFO,
+// kqueue never reported the end, so a Bun or Node child waited forever
+// (eight Cline fixture runs timed out). macOS now gets an anonymous pipe.
+test("the pipe is anonymous on macOS and named elsewhere, and an event-loop reader sees its end beside another child", async () => {
+  expect(openAnonymousPipe("linux")).toBeNull();
+  const ends = openAnonymousPipe();
+  expect(ends === null).toBe(process.platform !== "darwin");
+  if (ends !== null) { closeSync(ends.readFd); closeSync(ends.writeFd); }
+  const fifo = openFifoStdin(root);
+  const reader = [process.execPath, "--no-env-file", "--eval",
+    'let text = ""; for await (const chunk of process.stdin) text += chunk; console.log("end after", text);'];
+  const child = Bun.spawn(reader, { stdin: fifo.readFd, stdout: "pipe", env });
+  // A child started while the pipe is open must not hold the write end, or the reader never sees the end.
+  const other = Bun.spawn(["/bin/sleep", "30"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env });
+  try {
+    fifo.closeReadEnd();
+    fifo.sink.write("prompt");
+    await fifo.sink.end();
+    expect((await new Response(child.stdout).text()).trim()).toBe("end after prompt");
+  } finally { other.kill(); child.kill(); }
 });
 
 test("the runner gives a FIFO only when asked, and a socket otherwise", async () => {
@@ -164,4 +188,14 @@ test("a protocol sink writes through the FIFO too", async () => {
 test("only Cline asks for a real pipe", () => {
   const asking = AGENT_IDS.filter((agent) => getAdapter(agent, { PATH: "" }).stdinNeedsPipe({ agent, prompt: "p" }));
   expect(asking).toEqual(["cline"]);
+});
+
+test("macOS without an anonymous pipe refuses; it never falls back to the named FIFO or looks up mkfifo", () => {
+  // Review of 2026-12-26: the named FIFO is the carrier that hangs an
+  // event-loop reader on macOS, so the fallback would wait out the timeout.
+  const missing = "/nonexistent/mkfifo";
+  expect(() => openFifoStdin(root, missing, null, "darwin")).toThrow(/pipe call is not available/);
+  expect(readdirSync(root).filter((name) => name.startsWith("codemux-stdin-"))).toEqual([]);
+  // Another platform does use the named FIFO, and reports a mkfifo it cannot run.
+  expect(() => openFifoStdin(root, missing, null, "linux")).toThrow();
 });

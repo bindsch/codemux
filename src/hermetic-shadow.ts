@@ -88,6 +88,28 @@ function projectRoot(agent: AgentId, directory: string): boolean {
   try { return gitRoot(directory); } catch { return false; }
 }
 
+/** `directory/name` as the directories list it. On a file system that
+ * ignores letter case (the macOS default) a lookup succeeds for every
+ * spelling of an entry, so two table names that differ only in case
+ * (`AGENTS.md`, `agents.md`) named one file twice, and neither had to be
+ * the spelling on disk. Each component that is not listed exactly is
+ * replaced by the one entry that equals it without regard to case. A
+ * component whose directory cannot be listed, or that has no such single
+ * entry, stays as the table spells it, so the path is still blocked. The
+ * comparison lowercases both names; a file system's own folding of other
+ * characters is not modeled, and such a name also stays as the table
+ * spells it. */
+function listedSpelling(directory: string, name: string): string {
+  let path = directory;
+  for (const part of name.split("/")) {
+    let entries: string[] = [];
+    try { entries = readdirSync(path); } catch { /* kept as spelled */ }
+    const matches = entries.includes(part) ? [] : entries.filter((entry) => entry.toLowerCase() === part.toLowerCase());
+    path = join(path, matches.length === 1 ? matches[0]! : part);
+  }
+  return path;
+}
+
 /** Every path the harness would load from `start` up to the project root
  * (the first directory that is a Git root, or the filesystem root). */
 export function hermeticShadowPaths(agent: AgentId, start: string, maxBelow = HERMETIC_SHADOW_MAX_DIRECTORIES_BELOW): string[] {
@@ -97,7 +119,7 @@ export function hermeticShadowPaths(agent: AgentId, start: string, maxBelow = HE
   const paths: string[] = [];
   let directory = start;
   for (;;) {
-    for (const name of table.names) if (present(agent, directory, name)) paths.push(join(directory, name));
+    for (const name of table.names) if (present(agent, directory, name)) paths.push(listedSpelling(directory, name));
     if (anyCase.size > 0) {
       // Names matched in any letter case need the listing: without it no
       // spelling can be ruled out, so the launch is refused, as the

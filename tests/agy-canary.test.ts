@@ -16,7 +16,8 @@ import { createFakeBinaryEnv, runCli } from "./helpers/cli.js";
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const dispose of cleanup.splice(0).reverse()) dispose(); });
 function setup() {
-  const home = mkdtempSync(join(tmpdir(), "agy-candidate-test-"));
+  // The canonical spelling, as a launch resolves its working directory (macOS: /private/var for /var).
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "agy-candidate-test-")));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const cwd = join(home, "work");
   mkdirSync(cwd);

@@ -60,8 +60,18 @@ export function accountHome(): string | null {
  * falls back to HOME and adds no account-home block, and this returns
  * null, so neither side blocks. */
 export function scodeAccountHome(): string | null {
+  if (scodeHomeForTests !== undefined) return scodeHomeForTests;
   if (cachedForScode === undefined) {
     try { cachedForScode = lookup(true); } catch { cachedForScode = null; }
   }
   return cachedForScode;
+}
+
+let scodeHomeForTests: string | null | undefined;
+
+/** Tests only: the account home scodeAccountHome reports, so a fixture
+ * does not depend on where the checkout or the temporary directory is
+ * relative to the real account home. `undefined` restores the lookup. */
+export function setScodeAccountHomeForTests(home: string | null | undefined): void {
+  scodeHomeForTests = home;
 }

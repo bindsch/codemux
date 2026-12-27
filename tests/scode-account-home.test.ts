@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { accountHome } from "../src/account-home.js";
+import { accountHome, setScodeAccountHomeForTests } from "../src/account-home.js";
 import { applyHarnessHomeSandboxBlocks } from "../src/launch/harness-home-sandbox.js";
 import { buildScodeCommand, scodeAccountHomeBlock, type SandboxOptions } from "../src/sandbox.js";
 
@@ -31,24 +31,35 @@ test.skipIf(accountHome() === null)("the account home comes from the password da
   }
 });
 
-test.skipIf(accountHome() === null)("a synthetic HOME grants the harness binary under the account home", () => {
-  const account = accountHome()!;
+// The account home is a fixture directory, so the result does not depend
+// on the machine's own home. The grant is read-only: the writable grant
+// this test first expected is now a refusal (CI run of 2026-12-26).
+test("a synthetic HOME grants the harness binary under the account home, read-only", () => {
+  const base = join(process.cwd(), "scratch", "fix", "account-home-grant");
+  mkdirSync(join(base, "account", ".opencode", "bin"), { recursive: true });
+  const account = realpathSync(join(base, "account"));
   const binary = join(account, ".opencode", "bin", "opencode");
-  const synthetic = join(process.cwd(), "scratch", "fix", "synthetic-home");
-  const privateHome = join(process.cwd(), "scratch", "fix", "caller");
+  const synthetic = join(base, "synthetic-home");
+  const privateHome = join(base, "caller");
   mkdirSync(synthetic, { recursive: true });
   const options: SandboxOptions = {};
   applyHarnessHomeSandboxBlocks(options, privateHome, [join(synthetic, ".opencode")]);
   const command = ["/usr/bin/env", `HOME=${privateHome}`, binary, "run"];
-  const allows = (env: NodeJS.ProcessEnv) => {
-    const argv = buildScodeCommand(command, process.cwd(), "read-only", options, undefined, env);
-    return argv.flatMap((arg, i) => arg === "--allow" ? [argv[i + 1]] : []);
-  };
+  const build = (env: NodeJS.ProcessEnv, readOnlyGrants: boolean) =>
+    buildScodeCommand(command, process.cwd(), "read-only", options, undefined, env, readOnlyGrants, false, false, "darwin");
+  const values = (argv: string[], flag: string) => argv.flatMap((arg, i) => arg === flag ? [argv[i + 1]] : []);
+  setScodeAccountHomeForTests(account);
   try {
-    expect(allows({ HOME: synthetic })).toContain(binary);
+    const granted = build({ HOME: synthetic }, true);
+    expect(values(granted, "--allow-ro")).toContain(binary);
+    // Never writable: a scode without read-only grants refuses the launch.
+    expect(values(granted, "--allow")).not.toContain(binary);
+    expect(() => build({ HOME: synthetic }, false)).toThrow("never grants it writable");
     // With the real HOME, scode adds no account-home block, so no grant either.
-    expect(allows({ HOME: account })).not.toContain(binary);
+    const real = build({ HOME: account }, true);
+    expect([...values(real, "--allow-ro"), ...values(real, "--allow")]).not.toContain(binary);
   } finally {
-    rmSync(synthetic, { recursive: true, force: true });
+    setScodeAccountHomeForTests(undefined);
+    rmSync(base, { recursive: true, force: true });
   }
 });

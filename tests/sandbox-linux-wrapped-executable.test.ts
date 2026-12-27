@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setScodeAccountHomeForTests } from "../src/account-home.js";
 import { buildScodeCommand } from "../src/sandbox.js";
 import { hiddenFromLinuxSandbox } from "../src/sandbox-command.js";
 
@@ -100,12 +101,25 @@ test("linux: a Python harness gets its hidden base interpreter, whether or not t
   const env = { HOME: home, PATH: "/usr/bin:/bin" };
   const grants = (command: string[], agentId: "openhands" | "aider" | "claude", platform: NodeJS.Platform = "linux") =>
     values(buildScodeCommand(command, cwd, "low", { agentId }, "scode", env, true, false, false, platform), "--allow-ro");
-  // The environment under HOME is visible already; only the interpreter beside HOME is granted.
-  expect(grants([launcher], "openhands")).toContain(python);
-  expect(grants([launcher], "openhands")).not.toContain(venv);
-  expect(grants(["/usr/bin/env", "HOME=/private-home", launcher], "aider")).toContain(python);
-  expect(grants([launcher], "claude")).not.toContain(python);
-  expect(grants([launcher], "openhands", "darwin")).not.toContain(python);
+  // The launch keeps the operator's HOME, as the live one did. Without
+  // this the result depended on the checkout: under the real account home
+  // (a GitHub runner, a developer machine) scode blocks that home for the
+  // fixture HOME, and the interpreter inside it is rightly not granted.
+  setScodeAccountHomeForTests(home);
+  try {
+    // The environment under HOME is visible already; only the interpreter beside HOME is granted.
+    expect(grants([launcher], "openhands")).toContain(python);
+    expect(grants([launcher], "openhands")).not.toContain(venv);
+    expect(grants(["/usr/bin/env", "HOME=/private-home", launcher], "aider")).toContain(python);
+    expect(grants([launcher], "claude")).not.toContain(python);
+    expect(grants([launcher], "openhands", "darwin")).not.toContain(python);
+    // A HOME that is not the account home: scode blocks the account home,
+    // and an interpreter inside it is not reopened as a directory.
+    setScodeAccountHomeForTests(root);
+    expect(grants([launcher], "openhands")).not.toContain(python);
+  } finally {
+    setScodeAccountHomeForTests(undefined);
+  }
 });
 
 // Seen live on 2026-12-09 with a codemux checkout beside HOME: "aider:
