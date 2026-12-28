@@ -77,7 +77,9 @@ function inodeOf(path: string): number | null {
 /** The login file as the check saw it. */
 interface LoginIdentity { dev: number; ino: number }
 
-function assertRealLoginFile(path: string): LoginIdentity {
+/** `remedy` is what else authenticates the launch: `codex exec` reads
+ * CODEX_API_KEY, and the `codex app-server` of a session does not. */
+function assertRealLoginFile(path: string, remedy: string): LoginIdentity {
   let stat;
   try {
     stat = lstatSync(path);
@@ -85,7 +87,7 @@ function assertRealLoginFile(path: string): LoginIdentity {
     const code = (error as NodeJS.ErrnoException).code;
     throw new Error(
       `codex hermetic runs need a file login: ${path} ${code === "ENOENT" || code === "ENOTDIR" ? "does not exist" : "could not be inspected"}. ` +
-        "Use an existing file credential with cli_auth_credentials_store = \"file\", or set CODEX_API_KEY. " +
+        "Use an existing file credential with cli_auth_credentials_store = \"file\", or " + remedy + ". " +
         "Native authentication has not been checked."
     );
   }
@@ -121,7 +123,7 @@ function assertLinkedLogin(kind: "hard" | "symlink", sourceAuth: string, authLin
 /**
  * Creates the private home. `sourceCodexHome` is the real CODEX_HOME whose
  * auth.json the run may use (and refresh). With `apiKeyAuth`, the run
- * authenticates through OPENAI_API_KEY in its environment and the home
+ * authenticates through CODEX_API_KEY in its environment and the home
  * holds no login at all, even when a file login exists: an API-key run
  * stays API-key-only and never touches the account login.
  */
@@ -132,7 +134,7 @@ export function createCodexHermeticHome(
 ): HermeticHome {
   const sourceAuth = join(sourceCodexHome, "auth.json");
   const linkLogin = !apiKeyAuth;
-  const checkedLogin = linkLogin ? assertRealLoginFile(sourceAuth) : null;
+  const checkedLogin = linkLogin ? assertRealLoginFile(sourceAuth, "set CODEX_API_KEY") : null;
 
   const parent = prepareRunDirParent(sourceCodexHome, PARENT_DIR_NAME);
   // Recorded for the finalizer's revalidation (src/safe-remove.ts).
@@ -253,7 +255,7 @@ export function populateCodexHermeticSessionHome(
   loginLinks: LoginLinkOperations = realLoginLinks
 ): { codexHome: string } {
   const sourceAuth = join(sourceCodexHome, "auth.json");
-  if (!apiKeyAuth) assertRealLoginFile(sourceAuth);
+  if (!apiKeyAuth) assertRealLoginFile(sourceAuth, "configure a provider override (a session does not read CODEX_API_KEY)");
   const codexHome = join(dir, ".codex");
   linkAccountKeychain(dir); // the session child's HOME is this home
   mkdirSync(codexHome, { mode: 0o700 });

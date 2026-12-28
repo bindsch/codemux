@@ -135,6 +135,7 @@ export function registerTuiCommand(
         }
 
         const adapter = getAdapter(agentId);
+        adapter.interactiveCommand = true;
 
         const caps = adapter.capabilities();
         // Presence is `!== undefined` so an explicit `--model ""` reaches

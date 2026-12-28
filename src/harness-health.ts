@@ -130,8 +130,13 @@ export function claudeLoginState(home: string, environment: NodeJS.ProcessEnv = 
     : { state: "expired", store, refreshPresent: false, note: "the readable file holds an expired access token without a refresh token" };
 }
 
-/** codex: `~/.codex/auth.json` (the file hermetic runs link), or an API
- * key in the environment. Reads `auth_mode` and the presence of non-empty
+/** The one variable Codex itself reads as a login, on `codex exec`
+ * (CodexAdapter.apiKeyAuth). An OPENAI_API_KEY in the environment is passed
+ * on for a provider that names it, and does not log Codex in. */
+const CODEX_KEY_ENV = ["CODEX_API_KEY"] as const;
+
+/** codex: `~/.codex/auth.json` (the file hermetic runs link), or
+ * `CODEX_API_KEY` in the environment. Reads `auth_mode` and the presence of non-empty
  * `tokens.refresh_token`/`tokens.access_token` strings only. */
 export function codexLoginState(home: string, environment: NodeJS.ProcessEnv): LoginState {
   const store = "~/.codex/auth.json";
@@ -149,7 +154,7 @@ export function codexLoginState(home: string, environment: NodeJS.ProcessEnv): L
     // An empty file store cannot rule out native authentication elsewhere.
     if (!refreshToken && !accessToken && !apiKey) {
       // An API key in the environment still logs codex in (review round 47).
-      const envName = firstSetEnv(environment, ALLOWED_CREDENTIAL_ENV.codex);
+      const envName = firstSetEnv(environment, CODEX_KEY_ENV);
       return envName === null
         ? { ...storeUnconfirmed(store), note: "auth.json carries no token; native authentication has not been checked" }
         : { state: "logged-in", store: envName, note: "auth.json exists but carries no token; the environment key logs codex in" };
@@ -164,7 +169,7 @@ export function codexLoginState(home: string, environment: NodeJS.ProcessEnv): L
   if (parsed === "unreadable") {
     return { state: "unknown", store, note: "auth.json exists but is not a readable object" };
   }
-  const envName = firstSetEnv(environment, ALLOWED_CREDENTIAL_ENV.codex);
+  const envName = firstSetEnv(environment, CODEX_KEY_ENV);
   return envName === null
     ? storeUnconfirmed(store)
     : { state: "logged-in", store: envName, note: "API key in the environment" };

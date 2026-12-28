@@ -6,7 +6,8 @@
  */
 import { internalBoundMs } from "./throttle.js";
 
-/** How long a killed child is given to be reaped. Unscaled. */
+/** How long a killed child is given to be reaped, before `internalBoundMs`
+ * scales it for a codemux at background priority. */
 export const EXIT_GIVE_UP_MS = 5_000;
 
 export interface BoundedExit<T> {

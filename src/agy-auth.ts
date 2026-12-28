@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { readFileBytesBounded } from "./file-io.js";
-import { refuseExposedLogin, withdrawLogin } from "./home-login-withdraw.js";
+import { openLoginParents, refuseExposedLogin, withdrawLogin } from "./home-login-withdraw.js";
 import { NATIVE_LOGIN_PATHS, nativeLoginPaths } from "./native-login-paths.js";
 import { makePrivateDirectory } from "./own-directory.js";
 import { UsageRefusalError } from "./validation.js";
@@ -303,6 +303,7 @@ export function mirrorAgyUnifiedSessionMarker(home: string, source: string, owne
  * (darwin-keychain-home.ts). */
 export function withdrawAgyLogin(home: string, source: string, owner: AgyHomeOwner): void {
   const token = join(home, AGY_FILE_TOKEN), operatorToken = join(source, AGY_FILE_TOKEN);
+  openLoginParents(home, AGY_FILE_TOKEN);
   if (owner === "codemux" && lstatSync(token, { throwIfNoEntry: false })?.isSymbolicLink() === true && readlinkSync(token) === operatorToken) {
     // Checked before the removal, so it never happens outside the home.
     ensureAgyLinkParent(home, AGY_FILE_TOKEN);
@@ -311,8 +312,13 @@ export function withdrawAgyLogin(home: string, source: string, owner: AgyHomeOwn
   withdrawLogin(home, AGY_FILE_TOKEN, operatorToken, "symlink");
   const marker = join(home, AGY_UNIFIED_SESSION_MARKER);
   let left;
-  // A parent that is a file means there is nothing at this place.
-  try { left = lstatSync(marker, { throwIfNoEntry: false }); } catch { return; }
+  openLoginParents(home, AGY_UNIFIED_SESSION_MARKER);
+  try { left = lstatSync(marker, { throwIfNoEntry: false }); }
+  catch (error) {
+    // A parent that is a file means there is nothing at this place.
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return;
+    throw error;
+  }
   if (left === undefined) return;
   if (left.isFile() && left.size === 0 && (owner === "codemux" || madeByCodemux(home, marker))) {
     // Checked before the removal, so it never happens outside the home.

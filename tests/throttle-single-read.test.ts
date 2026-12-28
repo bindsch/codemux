@@ -135,7 +135,7 @@ describe("call sites under a move to background priority", () => {
     const session = readFileSync(join(import.meta.dir, "../src/hermetic-session-canary-driver.ts"), "utf8")
       .split("export function sessionCanaryAllowanceMs(")[1]!.split("\n}\n")[0]!;
     expect(session.match(/\bbounds\b(?!:)/g)).toEqual(["bounds"]);
-    expect(session).toContain("launchProbeAllowanceWith(agent, { sandboxed: true, quotaSeconds }, bounds, ");
+    expect(session).toContain("launchProbeAllowanceWith(agent, { sandboxed: true }, bounds, ");
     const helper = readFileSync(join(import.meta.dir, "../src/harness-compatibility.ts"), "utf8")
       .split("export const versionGateAllowanceWith = ")[1]!.split("\n};")[0]!;
     expect(helper.match(/\bbounds\(/g)).toHaveLength(1);

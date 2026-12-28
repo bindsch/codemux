@@ -132,8 +132,6 @@ export interface HermeticSessionCanaryRequest {
   /** Test override for the whole wall allowance past the child's
    * --timeout: it replaces sessionCanaryAllowanceMs, probes included. */
   killGraceMs?: number;
-  /** The usage timeout of a session child's quota gate (canaryQuotaSeconds). */
-  quotaSeconds?: number;
   /** Test override for the reader that scales the allowance's bounds. */
   bounds?: BoundsReader;
 }
@@ -147,18 +145,19 @@ export interface HermeticSessionCanaryRequest {
  * the live gate's row bound uses). Without the probes' share the canary
  * stopped a child whose version probe timed out twice (30 s, then 90 s)
  * at --timeout + 30 s = 90 s under the default --timeout, before the child
- * could exit 75, and the check reported an ordinary failure. All of them,
- * the usage query of the child's quota gate included, are scaled by one `bounds` call, so by one throttle reading.
+ * could exit 75, and the check reported an ordinary failure. They
+ * are scaled by one `bounds` call, so by one throttle reading. The child runs
+ * no quota gate: the check passed it once for all of its sessions.
  */
-export function sessionCanaryAllowanceMs(agent: AgentId, bounds: BoundsReader = internalBoundsMs, quotaSeconds?: number): number {
-  const { probesMs, others: [graceMs] } = launchProbeAllowanceWith(agent, { sandboxed: true, quotaSeconds }, bounds, SESSION_KILL_GRACE_MS);
+export function sessionCanaryAllowanceMs(agent: AgentId, bounds: BoundsReader = internalBoundsMs): number {
+  const { probesMs, others: [graceMs] } = launchProbeAllowanceWith(agent, { sandboxed: true }, bounds, SESSION_KILL_GRACE_MS);
   return probesMs + graceMs;
 }
 
 /** The allowance in force for a request's sessions. Every session-check
  * variant passes this to runCanarySession as its `allowanceMs`. */
-export const sessionChildAllowanceMs = (request: Pick<HermeticSessionCanaryRequest, "agent" | "killGraceMs" | "bounds" | "quotaSeconds">): number =>
-  request.killGraceMs ?? sessionCanaryAllowanceMs(request.agent, request.bounds, request.quotaSeconds);
+export const sessionChildAllowanceMs = (request: Pick<HermeticSessionCanaryRequest, "agent" | "killGraceMs" | "bounds">): number =>
+  request.killGraceMs ?? sessionCanaryAllowanceMs(request.agent, request.bounds);
 
 /** A shared no-op for the fire-and-forget rejections a killed child's
  * streams produce; one function, not one closure per call site. */

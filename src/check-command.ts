@@ -29,7 +29,7 @@ import {
   runHermeticSessionCanary,
 } from "./hermetic-session-canary.js";
 import { launchRunRequest, type LaunchOptions } from "./launch.js";
-import { assertQuotaHeadroomForLaunch, canaryQuotaSeconds, resolveQuotaGate } from "./quota-gate.js";
+import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
 import { UsageRefusalError } from "./validation.js";
 import { AGENT_IDS, type AgentId, type CodemuxConfig, type RunRequest, type RunResult } from "./types.js";
 import { SESSION_AGENTS } from "./session/cli-agents.js";
@@ -347,7 +347,6 @@ export function registerCheckCommand(
             effort,
             passthroughEnv,
             timeoutMs,
-            quotaSeconds: canaryQuotaSeconds(config.quota, agentId),
           });
           return;
         }

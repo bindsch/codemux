@@ -103,9 +103,8 @@ export const quotaTimeoutSecondsFor = (
   return policy.timeoutSeconds[agent] ?? policy.timeoutSeconds.default!;
 };
 
-/** The usage query a session-check child can make. The child reads the
- * configuration under a HOME that can be a scratch one, so either the
- * operator's timeout or the default applies: the longer one counts. */
+/** The longest usage query a session check can make, for the live gate's
+ * bound on that row: the operator's timeout or the default. */
 export const canaryQuotaSeconds = (quota: QuotaPolicy | false | undefined, agent: AgentId): number =>
   Math.max(quotaTimeoutSecondsFor(DEFAULT_QUOTA_POLICY, agent), quota ? quotaTimeoutSecondsFor(quota, agent) : 0);
 

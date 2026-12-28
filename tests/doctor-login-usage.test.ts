@@ -77,6 +77,8 @@ describe("doctor login rows over fixture stores", () => {
     ["codex", { ".codex/auth.json/placeholder": "x" }, {}, "unknown (~/.codex/auth.json)", "| LOGIN-UNKNOWN |", 0],
     // A tokenless file with an environment key still logs codex in (review round 47).
     ["codex", { ".codex/auth.json": "{}" }, { CODEX_API_KEY: "synthetic-key" }, "logged-in (CODEX_API_KEY)", "| OK |", 0],
+    // Codex does not read OPENAI_API_KEY from the environment as a login.
+    ["codex", { ".codex/auth.json": "{}" }, { OPENAI_API_KEY: "synthetic-key" }, "unknown (~/.codex/auth.json)", "| LOGIN-UNKNOWN |", 0],
     ["codex", { ".codex/auth.json": '{"auth_mode":"apikey","OPENAI_API_KEY":"synthetic"}' }, {}, "logged-in (~/.codex/auth.json)", "| OK |", 0],
     // agy: the file token must be a regular, non-empty file (review round 44).
     ...["", "/placeholder"].map((suffix) => ["agy", { [`.gemini/antigravity-cli/antigravity-oauth-token${suffix}`]: suffix ? "x" : "" }, {},
@@ -382,6 +384,7 @@ describe("doctor usage rows over a fake usagemux", () => {
           },
           homes
         ),
+        env: { CODEMUX_THROTTLE_FACTOR: "off" }, // the timeouts below are the unscaled ones
       });
       expect(result.exitCode).toBe(0);
       const calls = readPathMarker(fake.env, "usagemux-calls.log");

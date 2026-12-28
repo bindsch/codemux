@@ -23,6 +23,13 @@ export abstract class AdapterRoutes {
    * (src/session/session-meter.ts, src/tui-meter.ts); without one their
    * adapters keep refusing both. */
   meteredCommand = false;
+  /** True on the adapter of a `session` or `tui` launch, whose harness can
+   * authenticate differently from a headless run (codex-policy.ts). */
+  interactiveCommand = false;
+  /** On a `--harness-home` session, the environment in which the harness reads
+   * its own configuration (callerHarnessHomeConfigEnvironment): the route its
+   * requests take is decided by the files of that home, not the operator's. */
+  callerHomeEnvironment: NodeJS.ProcessEnv | undefined = undefined;
   /** Arguments a TUI launch's spend-limit carrier adds after the TUI command (src/tui-budget.ts). */
   tuiExtraArgs: readonly string[] = [];
   /** The environment object this adapter reads its override from: the key of its run's meter route. */
@@ -30,16 +37,16 @@ export abstract class AdapterRoutes {
   /** The endpoint this harness's own login uses, when a setting can put codemux's
    * meter in front of it (provider-meter/launch.ts); null without such a carrier. */
   defaultRouteUpstream(request?: RunRequest): string | null {
-    const route = ownRoute(this.id, request, this.environment);
+    const route = ownRoute(this.id, request, this.callerHomeEnvironment ?? this.environment);
     return route !== null && "upstream" in route ? route.upstream : null;
   }
   defaultRouteRefusal(request?: RunRequest): string | null {
-    const route = ownRoute(this.id, request, this.environment);
+    const route = ownRoute(this.id, request, this.callerHomeEnvironment ?? this.environment);
     return route !== null && "unknown" in route ? route.unknown : null;
   }
   /** The endpoint, or endpoints, this run's own configuration names (src/own-route.ts); null when not known. */
   ownEndpoint(request?: RunRequest): string | string[] | null {
-    const route = ownRoute(this.id, request, this.environment);
+    const route = ownRoute(this.id, request, this.callerHomeEnvironment ?? this.environment);
     return route !== null && "upstream" in route ? route.routes?.map((entry) => entry.upstream) ?? route.upstream : null;
   }
   /** The loopback URL of this launch's default-route meter, when it has one. */

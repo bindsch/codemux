@@ -17,9 +17,10 @@ function ownDirectory(path: string, uid: number): boolean {
 }
 
 /** The account home on Linux when /etc/passwd does not list the user (LDAP,
- * SSSD): `getent` asks every configured source. */
-export function getentHome(uid: number): string | null {
-  for (const getent of ["/usr/bin/getent", "/bin/getent"]) {
+ * SSSD): `getent` asks every configured source. `programs` are the places it
+ * is looked for; a test names its own. */
+export function getentHome(uid: number, programs: readonly string[] = ["/usr/bin/getent", "/bin/getent"]): string | null {
+  for (const getent of programs) {
     let line: string;
     try {
       line = spawnSyncGuarded([getent, "passwd", String(uid)],

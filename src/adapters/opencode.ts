@@ -152,8 +152,8 @@ export class OpencodeAdapter extends BaseAdapter {
     return this.modelFor(model);
   }
 
-  override defaultRouteUpstream(request?: RunRequest): string | null { return opencodeDefaultRouteUpstream(request?.model, this.environment, this.homeDirectory, opencodeRouteScope(request)); }
-  override defaultRouteRefusal(request?: RunRequest): string | null { return opencodeDefaultRouteRefusal(request?.model, this.environment, this.homeDirectory, opencodeRouteScope(request)); }
+  override defaultRouteUpstream(request?: RunRequest): string | null { return opencodeDefaultRouteUpstream(request?.model, this.environment, this.homeDirectory, opencodeRouteScope(request, this.callerHomeEnvironment)); }
+  override defaultRouteRefusal(request?: RunRequest): string | null { return opencodeDefaultRouteRefusal(request?.model, this.environment, this.homeDirectory, opencodeRouteScope(request, this.callerHomeEnvironment)); }
 
   buildRunCommand(request: RunRequest, context?: RunContext): string[] {
     const cmd: string[] = [];

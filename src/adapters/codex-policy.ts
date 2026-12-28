@@ -1,5 +1,6 @@
 import { codexDefaultRoute, codexDefaultRouteFlags, type CodexRouteReading } from "../codex-default-route.js";
 import { shadowsHermeticInstructions } from "../hermetic-shadow.js";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { previewFinalize } from "../run-preview.js";
 import { isAbsolute, join } from "node:path";
@@ -133,10 +134,15 @@ export abstract class CodexPolicy extends BaseAdapter {
     const reading = this.defaultRoute(request);
     return "route" in reading ? codexDefaultRouteFlags(this.environment, reading.route.provider, reading.route.profile) : [];
   }
-  /** A hermetic run's private CODEX_HOME holds no operator config.toml. */
+  /** A hermetic run's private CODEX_HOME holds no operator config.toml. Only
+   * `codex exec` reads CODEX_API_KEY: the TUI and the `codex app-server` of a
+   * session authenticate with auth.json alone. */
   private defaultRoute(request?: RunRequest): CodexRouteReading {
-    return codexDefaultRoute(this.realCodexHome(request ?? { agent: "codex", prompt: "" }), this.environment,
-      { ...(request === undefined ? {} : { cwd: request.cwd ?? process.cwd() }), ownConfig: request?.hermetic !== true });
+    const own = this.realCodexHome(request ?? { agent: "codex", prompt: "" }), callerHome = this.callerHomeEnvironment?.CODEX_HOME;
+    // A caller home without its own auth.json gets the operator's linked.
+    const loginHome = callerHome !== undefined && existsSync(join(callerHome, "auth.json")) ? callerHome : own;
+    return codexDefaultRoute(callerHome ?? own, this.environment,
+      { loginHome, ...(request === undefined ? {} : { cwd: request.cwd ?? process.cwd() }), ownConfig: request?.hermetic !== true, envKey: !this.interactiveCommand });
   }
 
   protected realCodexHome(request: RunRequest): string {

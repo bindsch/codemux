@@ -95,9 +95,8 @@ pool. systemd removes the runtime directory when the user's last login
 session ends, so runs that continue after it no longer count toward the cap;
 where that matters, or where the home directory is slow or full, name a
 directory on local disk with `CODEMUX_RUN_SLOT_DIR` (below) in every caller.
-(A macOS account whose home
-is on a network volume would share the pool; that setup is not supported for
-the cap.)
+(A macOS account whose home is on a network volume would share the pool; that
+setup is not supported for the cap.)
 On Linux the lock comes from glibc's `libc.so.6` or, on musl systems such
 as Alpine, from `libc.so`. Windows has no `flock`: there every capped run warns that slots are
 unavailable and launches without the cap. The cap itself comes from the

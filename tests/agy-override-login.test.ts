@@ -6,27 +6,30 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { dirname, join } from "node:path";
 import { HARNESS_AUTH_ENV_NAMES, isCredentialEnvName } from "../src/credential-env-names.js";
 import { grantsAgyFileToken, usesOperatorLogin } from "../src/sandbox-login-policy.js";
-import { callerHarnessHomeAuthEnvironment, callerHarnessHomeWithoutLogin, openCallerHarnessHome } from "../src/session/harness-home.js";
+import { callerHarnessHomeAuthEnvironment, callerHarnessHomeLogin, openCallerHarnessHome } from "../src/session/harness-home.js";
 
+const PLACE = { dir: join(import.meta.dir, "../scratch/no-such-caller-home"), cwd: import.meta.dir };
 const KEYS = { GEMINI_API_KEY: "synthetic-api-key", GOOGLE_API_KEY: "synthetic-api-key" };
 
 test("an agy caller home keeps the sign-in with keys set, and not under a provider override", () => {
   for (const env of [{}, KEYS]) {
-    for (const override of [false, true]) expect(callerHarnessHomeWithoutLogin("agy", env, override)).toBe(override);
+    for (const override of [false, true]) expect(callerHarnessHomeLogin("agy", env, override, PLACE)).toBe(override ? "none" : "required");
   }
 });
 
-test("another harness links no native login under an override or with its own key", () => {
-  expect(callerHarnessHomeWithoutLogin("gemini", {}, false)).toBe(false);
-  expect(callerHarnessHomeWithoutLogin("gemini", {}, true)).toBe(true);
-  expect(callerHarnessHomeWithoutLogin("gemini", KEYS, false)).toBe(true);
-  expect(callerHarnessHomeWithoutLogin("gemini", KEYS, true)).toBe(true);
-  expect(callerHarnessHomeWithoutLogin("codex", { CODEX_API_KEY: "synthetic-api-key" }, false)).toBe(true);
+test("another harness links no native login under an override or with a key it is certain to use", () => {
+  expect(callerHarnessHomeLogin("gemini", {}, false, PLACE)).toBe("required");
+  expect(callerHarnessHomeLogin("gemini", {}, true, PLACE)).toBe("none");
+  expect(callerHarnessHomeLogin("gemini", KEYS, false, PLACE)).toBe("none");
+  expect(callerHarnessHomeLogin("gemini", KEYS, true, PLACE)).toBe("none");
+  // A Codex session does not read the key (tests/caller-home-key-login.test.ts).
+  expect(callerHarnessHomeLogin("codex", { CODEX_API_KEY: "synthetic-api-key" }, false, PLACE)).toBe("optional");
 });
 
-test("the session launch judges the login with that one function", () => {
+test("the session launch judges the login with that one function, on the child's environment", () => {
   const launch = readFileSync(join(import.meta.dir, "../src/session/cli-launch.ts"), "utf8");
-  expect(launch).toContain("const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, process.env, override !== null);");
+  expect(launch).toContain("const login = callerHarnessHomeLogin(agentId, harnessEnvironment, override !== null, { dir: options.harnessHome, cwd: workdir });");
+  expect(launch).toContain('const apiKeyAuth = login === "none", loginOptional = login === "optional";');
 });
 
 test("no key is agy's authentication, and the two Google names are still credential names", () => {
@@ -61,7 +64,7 @@ test("opening a caller home under a provider override links neither agy's nor ge
       // The two values cli-launch.ts passes for a session with an override.
       const home = openCallerHarnessHome({
         agent, dir, cwd, sourceHome, blockedPaths: [sourceHome], sourceEnv: { HOME: sourceHome },
-        apiKeyAuth: callerHarnessHomeWithoutLogin(agent, {}, true), providerOverride: true,
+        apiKeyAuth: callerHarnessHomeLogin(agent, {}, true, PLACE) === "none", providerOverride: true,
       });
       home.verify();
       expect(existsSync(join(dir, login))).toBe(false);

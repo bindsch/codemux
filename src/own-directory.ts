@@ -13,6 +13,7 @@
 import { closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { OpenDirectory } from "./nofollow-tree.js";
+import { tightenUnreadableDirectory } from "./unreadable-directory.js";
 
 /** A directory as it was when it was checked. */
 export interface DirectoryIdentity { dev: number; ino: number }
@@ -59,10 +60,17 @@ export function makePrivateDirectory(path: string, recursive = false): void {
 
 /** Sets mode 0700 on a directory of this user through an open descriptor,
  * so a link in its place is refused (ELOOP or ENOTDIR), never followed. A
- * directory that has the mode already is not opened. */
+ * directory that has the mode already is not opened. One this user cannot
+ * read (mode 0300) cannot be opened so, and is repaired without following a
+ * link either (src/unreadable-directory.ts). */
 export function tightenOwnDirectory(path: string): void {
   if ((lstatSync(path).mode & 0o7777) === 0o700) return;
-  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+    return tightenUnreadableDirectory(path);
+  }
   try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
 }
 

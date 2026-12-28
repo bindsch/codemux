@@ -52,7 +52,8 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 import { prepareSessionEnvironment } from "./cli-environment.js";
 import { openOpenCodeSessionHome } from "./opencode-home.js";
 import { opencodeRealDataDir, opencodeRealStateDir } from "../adapters/opencode-home.js";
-import { callerHarnessHomeWithoutLogin, callerHarnessHomeEnvAssignments, callerHarnessHomeSharedLogins, openCallerHarnessHome, type CallerHarnessHome } from "./harness-home.js";
+import { callerHarnessHomeLogin, callerHarnessHomeEnvAssignments, callerHarnessHomeSharedLogins, openCallerHarnessHome, type CallerHarnessHome } from "./harness-home.js";
+import { openLoginParents } from "../home-login-withdraw.js";
 import { applyHarnessHomeSandboxBlocks, harnessHomeBlockedPaths } from "../launch/harness-home-sandbox.js";
 
 export type { SessionEnvironmentBuilder } from "./cli-environment.js";
@@ -350,11 +351,14 @@ export async function prepareSessionLaunch({
     const sourceHome = agentId === "codex" ? codexHome()
       : agentId === "claude" || agentId === "zai" ? claudeLoginDirectory(process.env)
       : process.env.HOME || homedir();
-    const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, process.env, override !== null);
+    const login = callerHarnessHomeLogin(agentId, harnessEnvironment, override !== null, { dir: options.harnessHome, cwd: workdir });
+    const apiKeyAuth = login === "none", loginOptional = login === "optional";
+    // Before the grants are decided: they depend on what the home links.
+    if (loginOptional && options.printSandbox !== true) openLoginParents(options.harnessHome, join(".kimi-code", "credentials"));
     if (sandboxOptions !== undefined) applyHarnessHomeSandboxBlocks(sandboxOptions, options.harnessHome, blockedPaths,
-      callerHarnessHomeSharedLogins(agentId, sourceHome, process.env, workdir, apiKeyAuth));
+      callerHarnessHomeSharedLogins(agentId, sourceHome, process.env, workdir, apiKeyAuth, loginOptional ? options.harnessHome : undefined));
     callerHome = openCallerHarnessHome({
-      agent: agentId, dir: options.harnessHome, cwd: workdir, blockedPaths, sourceHome, apiKeyAuth, providerOverride: override !== null,
+      agent: agentId, dir: options.harnessHome, cwd: workdir, blockedPaths, sourceHome, apiKeyAuth, loginOptional, providerOverride: override !== null,
       resumed: resumeId !== undefined, printOnly: options.printSandbox === true,
     });
     if (agentId === "claude" || agentId === "zai") {
@@ -379,11 +383,9 @@ export async function prepareSessionLaunch({
         idPattern: CODEX_THREAD_ID_PATTERN,
         blockedPaths: [],
         populate: printOnly ? undefined : (dir) => {
-          // API-key auth and provider overrides do not link auth.json.
-          const apiKeyAuth =
-            Boolean(process.env.CODEX_API_KEY?.trim()) || codexOverride !== null;
+          // Only a provider override replaces auth.json: `codex app-server` reads no key variable (caller-home-key.ts).
           const { codexHome: privateCodexHome } =
-            populateCodexHermeticSessionHome(dir, codexHome(), apiKeyAuth);
+            populateCodexHermeticSessionHome(dir, codexHome(), codexOverride !== null);
           if (codexOverride !== null) {
             writeCodexProviderConfigInto(
               privateCodexHome,

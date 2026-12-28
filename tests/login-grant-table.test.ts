@@ -10,7 +10,7 @@ import { buildScodeCommand } from "../src/sandbox.js";
 import { grantsAgyFileToken, grantsLoginStore, sandboxLoginUnavailable, usesOperatorLogin } from "../src/sandbox-login-policy.js";
 import { resolveSandboxOptionsForAgent } from "../src/sandbox-policy.js";
 import { populateAgySessionPrivateHome, verifyAgySessionPrivateHome } from "../src/session/agy-private-home.js";
-import { callerHarnessHomeSharedLogins, callerHarnessHomeWithoutLogin, openCallerHarnessHome } from "../src/session/harness-home.js";
+import { callerHarnessHomeSharedLogins, callerHarnessHomeLogin, openCallerHarnessHome } from "../src/session/harness-home.js";
 import { grantKimiSessionLogin } from "../src/session/kimi-account-home-grants.js";
 import { AGENT_IDS } from "../src/types.js";
 
@@ -93,7 +93,7 @@ test("a caller's own home links no login under a provider override, for every ha
     const operator = operatorHome(`caller-${agent}-operator`);
     const cwd = join(root, `caller-${agent}-work`), dir = join(root, `caller-${agent}`);
     mkdirSync(cwd);
-    const apiKeyAuth = callerHarnessHomeWithoutLogin(agent, {}, true);
+    const apiKeyAuth = callerHarnessHomeLogin(agent, {}, true, { dir, cwd }) === "none";
     expect([agent, apiKeyAuth]).toEqual([agent, true]);
     expect(callerHarnessHomeSharedLogins(agent, operator, { HOME: operator }, cwd, apiKeyAuth)).toEqual([]);
     openCallerHarnessHome({ agent, dir, cwd, blockedPaths: [operator], sourceHome: operator, sourceEnv: { HOME: operator },

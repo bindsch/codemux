@@ -71,6 +71,20 @@ test.each(AGENTS)("%s: an override launch removes the login an earlier launch li
   expect(existsSync(f.linked)).toBe(true);
 });
 
+// Review of 2026-12-28, round 2 of 2.3.5: a key in the environment removed
+// the login too, although the harness may not use the key. Kimi reads one only
+// where its config names it, so a signed-in home stopped working.
+test.each(AGENTS)("%s: a key in the environment without an override keeps the login an earlier launch linked", (agent) => {
+  const f = fixture(agent);
+  f.open(false);
+  openCallerHarnessHome({ agent, dir: f.dir, cwd: join(f.root, "work"), blockedPaths: [f.operator], sourceHome: f.operator,
+    sourceEnv: { HOME: f.operator, OPENAI_API_KEY: "synthetic-key" }, apiKeyAuth: true, providerOverride: false }).verify();
+  expect(existsSync(f.linked)).toBe(true);
+  // The record is kept, so a later override launch still removes it.
+  f.open(true);
+  expect(existsSync(f.linked)).toBe(false);
+});
+
 test.each(AGENTS.filter((agent) => agent !== "kimi"))("%s: the caller's own login stays under an override", (agent) => {
   const f = fixture(agent);
   put(f.linked, JSON.stringify({ callers: "own" }));

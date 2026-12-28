@@ -64,10 +64,13 @@ export function opencodeRouteProvider(model: string | undefined, environment: No
 }
 
 /** Which layers of the operator's own config a run reads. */
-export interface OpencodeRouteScope { cwd?: string; ownConfig?: boolean }
-/** The scope of a request: a hermetic run reads none of the operator's layers. */
-export const opencodeRouteScope = (request?: { cwd?: string; hermetic?: boolean }): OpencodeRouteScope =>
-  request === undefined ? {} : { cwd: request.cwd ?? process.cwd(), ownConfig: request.hermetic !== true };
+export interface OpencodeRouteScope { cwd?: string; ownConfig?: boolean; configEnvironment?: NodeJS.ProcessEnv }
+/** The scope of a request: a hermetic run reads none of the operator's
+ * layers, and a session in a caller home reads that home's
+ * (`configEnvironment`). The login and the catalog are the operator's in both. */
+export const opencodeRouteScope = (request?: { cwd?: string; hermetic?: boolean }, configEnvironment?: NodeJS.ProcessEnv): OpencodeRouteScope => ({
+  ...(request === undefined ? {} : { cwd: request.cwd ?? process.cwd(), ownConfig: request.hermetic !== true }),
+  ...(configEnvironment === undefined ? {} : { configEnvironment }) });
 const CONFIG_NAMES = ["config.json", "opencode.json", "opencode.jsonc"];
 
 /** An http(s) endpoint without credentials or a `{env:...}` template, or null. */
@@ -130,7 +133,7 @@ function configuredEndpoints(provider: string, environment: NodeJS.ProcessEnv, h
 function opencodeDefaultRoute(model: string | undefined, environment: NodeJS.ProcessEnv, home: string | undefined, scope: OpencodeRouteScope): { upstream: string } | { unknown: string } | null {
   const provider = opencodeRouteProvider(model, environment, home);
   if (provider === null) return null;
-  const layers = configuredEndpoints(provider, environment, home, scope);
+  const layers = configuredEndpoints(provider, scope.configEnvironment ?? environment, home, scope);
   if (layers.unreadable !== null) return { unknown: layers.unreadable };
   if (layers.found.length > 0) {
     const upstream = endpoint(layers.found[0]);

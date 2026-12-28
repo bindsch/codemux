@@ -369,6 +369,7 @@ export async function runHermeticSessionCanary(
     ...(hermetic ? ["--hermetic"] : []),
     ...(passEnv.length === 0 ? [] : ["--pass-env", passEnv.join(",")]),
     ...(final ? ["--final"] : []),
+    "--no-quota-gate", // the check passed the gate once, with its own policy
     "-s",
     "--auto", request.autonomy,
     "--cwd", plant.cwd,

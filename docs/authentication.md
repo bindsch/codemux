@@ -108,7 +108,7 @@ A hermetic subscription run creates a private HOME/CODEX_HOME and links the real
 
 The private run pins `cli_auth_credentials_store="file"` and requires the corresponding `auth.json` for subscription authentication. An absent file prevents this private-home path; it does not prove that the native Codex login is missing. Codemux does not inspect its Keychain login or prescribe signing in from that absence alone.
 
-An effective `CODEX_API_KEY` takes precedence and leaves the private home without a linked login. An unrelated `OPENAI_API_KEY` does not select this path. Provider overrides also use a private home without operator auth. A passed-through CODEX_HOME selects the same real home a plain run would use.
+On `run`, an effective `CODEX_API_KEY` takes precedence and leaves the private home without a linked login: `codex exec` reads that variable ahead of any login. A session (`codex app-server`) and the TUI do not read it, so a hermetic session links the login with the variable set too, and is refused when `auth.json` is missing. With `--max-budget-usd` on a session or TUI launch, the provider meter follows the stored login for the same reason. An unrelated `OPENAI_API_KEY` never selects this path. Provider overrides also use a private home without operator auth. A passed-through CODEX_HOME selects the same real home a plain run would use.
 
 Known exits remove one-shot homes. A later launch sweeps dead-owner one-shot homes only after their newest tree modification is at least two days old. Session homes have separate retention and registry rules; see [sessions](sessions.md).
 

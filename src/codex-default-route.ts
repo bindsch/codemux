@@ -129,8 +129,10 @@ function projectRouteLayer(cwd: string, codexHome: string): string | null {
 }
 
 /** Where this run's model requests go. `ownConfig` is false on a run
- * whose CODEX_HOME is a private one without the operator's config.toml. */
-export function codexDefaultRoute(codexHome: string, environment: NodeJS.ProcessEnv, options: { cwd?: string; ownConfig?: boolean } = {}): CodexRouteReading {
+ * whose CODEX_HOME is a private one without the operator's config.toml, and
+ * `envKey` on a launch that reads no key from the environment. `loginHome`
+ * holds the auth.json when it is not in `codexHome` yet. */
+export function codexDefaultRoute(codexHome: string, environment: NodeJS.ProcessEnv, options: { cwd?: string; ownConfig?: boolean; envKey?: boolean; loginHome?: string } = {}): CodexRouteReading {
   const layer = options.cwd === undefined ? null : projectRouteLayer(options.cwd, codexHome);
   if (layer !== null) return { unknown: `the project config ${layer} sets the model provider or its endpoint` };
   let config: Record<string, unknown> = {};
@@ -175,7 +177,7 @@ export function codexDefaultRoute(codexHome: string, environment: NodeJS.Process
     return query === null ? { route: { upstream, provider: null, ...builtIn } } : { unknown: `${path} sets an openai_base_url that ${query}` };
   }
   if (environment.OPENAI_BASE_URL) return { unknown: "OPENAI_BASE_URL is set, and codemux does not know whether this Codex honors it" };
-  return { route: { upstream: codexDefaultRouteUpstream(codexHome, environment), provider: null, ...builtIn } };
+  return { route: { upstream: codexDefaultRouteUpstream(options.loginHome ?? codexHome, options.envKey === false ? {} : environment), provider: null, ...builtIn } };
 }
 
 /** The config override that points Codex at this run's default-route

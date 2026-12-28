@@ -185,6 +185,7 @@ function routeRequest(adapter: BaseAdapter, model: string | undefined, left: num
   const named = model ?? runLike?.model;
   return {
     agent: adapter.id, prompt: "", ...(named === undefined ? {} : { model: named }), ...(left === undefined ? {} : { maxBudgetUsd: left }),
+    ...(runLike?.cwd === undefined ? {} : { cwd: runLike.cwd }),
     ...(runLike?.hermetic === true ? { hermetic: true } : {}), ...(runLike?.passthroughEnv === undefined ? {} : { passthroughEnv: runLike.passthroughEnv }),
   };
 }

@@ -218,6 +218,7 @@ export async function runHarnessHomeSessionCanary(
     ...(request.model === undefined ? [] : ["-m", request.model]),
     ...(request.effort === undefined ? [] : ["--effort", request.effort]),
     ...(request.passthroughEnv.length === 0 ? [] : ["--pass-env", request.passthroughEnv.join(",")]),
+    "--no-quota-gate", // the check passed the gate once, with its own policy
     "-s", "--auto", request.autonomy, "--cwd", plant.cwd, "--timeout", timeout,
   ];
   let sessionId: string | undefined;

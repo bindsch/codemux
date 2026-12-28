@@ -10,7 +10,7 @@
 // directories and symbolic links, replaces an empty Library/Keychains
 // directory by the link, checks that paths exist, and reads the keychain
 // preference file with /usr/bin/plutil (darwin-keychain-preferences.ts).
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, rmdirSync, statSync, symlinkSync } from "node:fs";
 import { makePrivateDirectory } from "./own-directory.js";
 import { dirname, join } from "node:path";
 import { accountHome } from "./account-home.js";
@@ -125,7 +125,7 @@ function linkKeychainDirectory(home: string, source: string, resolved: () => boo
         if (code !== "EEXIST") {
           // Put back the empty directory this call removed: a refused
           // launch leaves the home as it was found.
-          if (removed) { try { mkdirSync(target, { mode: 0o700 }); } catch { /* reported below */ } }
+          if (removed) { try { makePrivateDirectory(target); } catch { /* reported below */ } }
           refuse(home, `the link ${target} cannot be created (${code ?? "error"})`);
         }
       }
