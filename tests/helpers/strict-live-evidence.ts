@@ -67,7 +67,6 @@ export const STRICT_LIVE_OK: Partial<Record<AgentId, Partial<Record<StrictMode, 
   aider: headless("Aider 0.86.2", "Linux", "provider override", { stdout: AIDER_RUN_STDOUT, transcript: true }),
   openhands: headless("OpenHands 1.16.0", "Linux", "provider override"),
   goose: headless("Goose 1.50.1", "Linux", "provider override"),
-  gemini: headless("Gemini 0.60.0", "Linux", "stand-in provider"),
   // 2026-12-11, native binary, clerk model, from the private strict home.
   kimi: headless("Kimi 2.7.2", "macOS", "login", {}, "2026-12-11"),
 };
@@ -92,7 +91,6 @@ export const STRICT_LIVE_TUI_OK: Partial<Record<AgentId, StrictLiveOk>> = {
   opencode: tui("OpenCode 1.19.5", "Linux", "provider override", "OKPSVHPYPQ"),
   qwen: tui("Qwen 0.24.0", "Linux", "provider override", "OKRDSQURAD"),
   goose: tui("Goose 1.50.1", "Linux", "provider override", "OKPPEMDBYT"),
-  gemini: tui("Gemini 0.60.0", "Linux", "stand-in provider", "OKIWYFQSYS"),
   // macOS, 2026-12-13, scode 0.7.1.
   zai: tui("Claude Code 2.1.337", "macOS", "login", "OKASFDRJIV", "0.7.1"),
   cursor: tui("Cursor 2026.12.10", "macOS", "login", "OKKRPTNKYE", "0.7.1"),

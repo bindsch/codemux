@@ -13,8 +13,7 @@ if (agent === "copilot" && args.includes("--headless") && args.includes("--stdio
   const { runFakeCopilotRpc } = await import("./fake-copilot-session-parts/rpc.js");
   const state = mkdtempSync(join(tmpdir(), "w3-copilot-rpc-"));
   let session: unknown = null;
-  const observe = (prompt: string) => writeFileSync(process.env.W3_OBSERVATION!, JSON.stringify({ args, stdin: prompt, policy: null,
-    settings: null, session, provider: providerFile === undefined ? null : JSON.parse(readFileSync(providerFile, "utf8")) }));
+  const observe = (prompt: string) => writeFileSync(process.env.W3_OBSERVATION!, JSON.stringify({ args, stdin: prompt, session, provider: providerFile === undefined ? null : JSON.parse(readFileSync(providerFile, "utf8")) }));
   observe("");
   await runFakeCopilotRpc(state, (name, packet) => {
     const frame = packet as { method?: string; params?: { prompt?: unknown } };
@@ -24,14 +23,10 @@ if (agent === "copilot" && args.includes("--headless") && args.includes("--stdio
   process.exit(0);
 }
 const stdin = readFileSync(0, "utf8");
-const geminiHome = process.env.GEMINI_CLI_HOME;
-const policy = args.includes("--policy") ? readFileSync(value("--policy")!, "utf8") : null;
-const settings = geminiHome === undefined ? null
-  : JSON.parse(readFileSync(join(geminiHome, ".gemini", "settings.json"), "utf8"));
 writeFileSync(process.env.W3_OBSERVATION!, JSON.stringify({
-  args, stdin, policy, settings,
+  args, stdin,
   provider: providerFile === undefined ? null : JSON.parse(readFileSync(providerFile, "utf8")),
-  endpoint: process.env.COPILOT_PROVIDER_BASE_URL ?? process.env.GOOGLE_GEMINI_BASE_URL,
+  endpoint: process.env.COPILOT_PROVIDER_BASE_URL,
 }));
 const usage = { inputTokens: 13, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 0 };
 if (agent === "copilot") {
@@ -40,13 +35,6 @@ if (agent === "copilot") {
   }
   console.log(JSON.stringify({ type: "assistant.message", data: { content: "OK", model: "served" } }));
   console.log(JSON.stringify({ type: "result", exitCode: 0, sessionId: "synthetic-session" }));
-} else if (agent === "gemini") {
-  // The stream-json wire every gemini run launches with.
-  console.log(JSON.stringify({ type: "init", session_id: "synthetic-session", model: "m" }));
-  console.log(JSON.stringify({ type: "message", role: "assistant", content: "OK", delta: true }));
-  console.log(JSON.stringify({ type: "result", status: "success", stats: {
-    input_tokens: 13, output_tokens: 2, cached: 3, total_tokens: 15,
-  } }));
 } else if (agent === "pi") {
   const message = { role: "assistant", model: "served",
     stopReason: "stop", content: [{ type: "text", text: "OK" }],

@@ -101,5 +101,5 @@ test("session help lists every representative per-turn preview, including Qwen",
   const result = await runCli(["session", "--help"]);
   expect(result.exitCode).toBe(0);
   const text = result.stdout.replace(/\s+/g, " ");
-  expect(text).toContain("representative per-turn command for Aider, Cline, Copilot, Cursor, Droid, Gemini, Goose, Kimi, OpenCode, OpenHands, Pi, or Qwen");
+  expect(text).toContain("representative per-turn command for Aider, Cline, Copilot, Cursor, Droid, Goose, Kimi, OpenCode, OpenHands, Pi, or Qwen");
 });

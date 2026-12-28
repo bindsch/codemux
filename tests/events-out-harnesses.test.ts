@@ -1,5 +1,5 @@
 /** `--events-out` on every harness (agy, aider, claude, cline, codex, copilot,
- * cursor, droid, goose, gemini, kimi, opencode, openhands, pi, qwen, zai),
+ * cursor, droid, goose, kimi, opencode, openhands, pi, qwen, zai),
  * against lines of each harness's real output.
  *
  * tests/fixtures/events-out/<harness>.native is cut from the native file of

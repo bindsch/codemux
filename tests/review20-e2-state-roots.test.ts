@@ -49,7 +49,6 @@ const MOVED: Array<[Agent, string, string, string]> = [
   ["openhands", "OPENHANDS_CONVERSATIONS_DIR", "/r/oh-conversations", "/r/oh-conversations"],
   ["cline", "CLINE_DIR", "/r/cline", "/r/cline"],
   ["cursor", "CURSOR_CONFIG_DIR", "/r/cursor", "/r/cursor"],
-  ["gemini", "GEMINI_CLI_HOME", "/r/gemini-home", "/r/gemini-home/.gemini"],
   ["qwen", "QWEN_HOME", "/r/qwen", "/r/qwen"],
   ["qwen", "QWEN_RUNTIME_DIR", "/r/qwen-runtime", "/r/qwen-runtime"],
   ["pi", "PI_CODING_AGENT_DIR", "/r/pi", "/r/pi"],
@@ -57,7 +56,7 @@ const MOVED: Array<[Agent, string, string, string]> = [
 
 const DEFAULTS: Array<[Agent, string]> = [
   ["cline", ".cline"], ["cursor", ".cursor"], ["droid", ".factory"], ["pi", ".pi/agent"], ["qwen", ".qwen"],
-  ["gemini", ".gemini"], ["copilot", ".copilot"], ["goose", ".local/share/goose"], ["openhands", ".openhands/conversations"],
+  ["copilot", ".copilot"], ["goose", ".local/share/goose"], ["openhands", ".openhands/conversations"],
 ];
 
 describe("the store a plain session records", () => {

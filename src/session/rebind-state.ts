@@ -8,10 +8,10 @@ export const CWD_REBIND: { from: string | null; to: string | null } = { from: nu
 
 /** Harnesses whose own resume keeps the creation directory and that move
  * a session only as a copy (src/session/turn-driver-move.ts): one the
- * harness makes under a new id of its own (Goose, Gemini), or one codemux
+ * harness makes under a new id of its own (Goose), or one codemux
  * writes in the new directory's store: under the same id (Qwen, Cursor),
  * or under a new id (Kimi). */
-export const COPY_MOVE_AGENTS: ReadonlySet<string> = new Set(["goose", "gemini", "qwen", "kimi", "cursor"]);
+export const COPY_MOVE_AGENTS: ReadonlySet<string> = new Set(["goose", "qwen", "kimi", "cursor"]);
 
 /** Harnesses whose move is made by a later step of their own, which can
  * fail or never run: the copy-move ones, and Pi, whose first turn in the

@@ -1,14 +1,13 @@
 /** Regressions for the review of 2026-12-24 (runner and session findings).
  * Fixtures only: no harness, no provider, no real credential. */
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { getAdapter } from "../src/adapters/index.js";
 import * as runtime from "../src/cli-runtime.js";
 import { HARNESS_AUTH_ENV_NAMES, isCredentialEnvName } from "../src/credential-env-names.js";
-import { GEMINI_LOGIN_FILE, writeGeminiAccessOnlyLogin } from "../src/gemini-access-login.js";
 import { launchRunRequest } from "../src/launch.js";
 import { runCapturedCommand, type StdoutSink } from "../src/process-runner.js";
 import { normalizeCursorUsage } from "../src/result-envelope/cursor.js";
@@ -147,19 +146,6 @@ describe("every caller-home credential name requires the scrub exemption", () =>
     expect(options.keepEnvRequired).toBe(true);
     expect(options.keepEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
   });
-});
-
-test("gemini: the access-token copy is removed once the operator's login is gone", () => {
-  const source = mkdtempSync(join(root, "gemini-source-"));
-  const home = mkdtempSync(join(root, "gemini-home-"));
-  mkdirSync(home, { recursive: true });
-  writeFileSync(join(source, GEMINI_LOGIN_FILE), JSON.stringify({ access_token: "synthetic-access", refresh_token: "synthetic-refresh", expiry_date: Date.now() + 3_600_000 }));
-  expect(writeGeminiAccessOnlyLogin(source, home)).toBe(true);
-  expect(existsSync(join(home, GEMINI_LOGIN_FILE))).toBe(true);
-  // Logout: the next turn's refresh finds no login.
-  rmSync(join(source, GEMINI_LOGIN_FILE));
-  expect(writeGeminiAccessOnlyLogin(source, home)).toBe(false);
-  expect(existsSync(join(home, GEMINI_LOGIN_FILE))).toBe(false);
 });
 
 test("cursor: an overflowed cache sum is marked, so a later turn does not revive the field", () => {

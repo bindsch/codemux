@@ -26,7 +26,6 @@ Read-only runs under scode `--ro` on every harness; the rows below name each har
 | Cursor | Plan, with force and an allowlist of read and web tools + required scode | Force, with an allowlist of read, edit, and web tools; Cursor's default approvals when the operator's Cursor configuration has allow rules or MCP servers | Auto-review | Force |
 | Droid | Default (read-only mode: no execution without --auto) | Native low | Native medium | Native high |
 | Goose | chat | approve | smart_approve | auto |
-| Gemini | plan, with a policy rule that allows `web_fetch` | default, with the same rule | yolo | yolo |
 | Kimi | Interactive plan | Interactive prompting | Interactive yolo | Interactive auto |
 | OpenHands | Interactive always-ask | Interactive always-ask | Interactive always-ask | Always approve (the headless default) |
 | OpenCode | Plan + required scode | Build | Build | Build + auto |
@@ -74,7 +73,6 @@ What a `run` can do on the web at each level, from live runs through codemux on 
 | Qwen | search | no tool | no tool | no tool | no tool |
 | Cline | fetch | works | denied | works | works |
 | Cline | search | no tool | no tool | no tool | no tool |
-| Gemini | fetch, search | not shown | not shown | not shown | not shown |
 | Droid | fetch, search | not shown | not shown | not shown | not shown |
 | OpenHands, Aider | fetch, search | no tool | no tool | no tool | no tool |
 | OpenCode, Goose, Pi | fetch, search | not shown | not shown | not shown | not shown |
@@ -83,8 +81,8 @@ What a `run` can do on the web at each level, from live runs through codemux on 
 - Claude and Z.AI were shown on hermetic runs. A plain run was not probed here: under the strict sandbox the operator's own prompt hook could not be read and blocked the prompt.
 - Cursor at `medium` asks for approval of each web call and a headless run has no one to answer. Only `--force` allows a fetch, and `--force` removes the review that defines `medium`. At `low`, a run on an operator configuration that has allow rules (`Shell(ls)`) or MCP servers keeps Cursor's default approvals, so those rules work and the web calls are rejected; `--hermetic` runs do not use that configuration.
 - Cline at `low` asks for approval of every tool call on a terminal, and has one approval switch for all tools, so the fetch cannot be allowed alone.
-- Copilot, Gemini and Qwen needed a grant from codemux below `high`: Copilot's URL permission, a Gemini policy rule for `web_fetch` at `read-only` and `low`, and Qwen's `--allowed-tools` for the two web tools at `read-only`, `low` and `medium`. File changes and shell commands keep each level's own gate. A session that asks its caller at `low` gets no such grant: the caller decides.
-- "not shown" for Gemini and Droid: the tools are offered and the calls ran without a denial, but the result comes from the provider (Gemini) or from Factory (Droid), and the probes ran against a stand-in provider without those logins. For OpenCode, Goose and Pi no probe reached a tool call.
+- Copilot and Qwen needed a grant from codemux below `high`: Copilot's URL permission, and Qwen's `--allowed-tools` for the two web tools at `read-only`, `low` and `medium`. File changes and shell commands keep each level's own gate. A session that asks its caller at `low` gets no such grant: the caller decides.
+- "not shown" for Droid: the tools are offered and the calls ran without a denial, but the result comes from Factory, and the probes ran against a stand-in provider without that login. For OpenCode, Goose and Pi no probe reached a tool call.
 - Kimi, Copilot, Qwen and Cline were shown on Linux against a stand-in model: the model's choice of tool was scripted, and the tool ran for real.
 
 ### Medium shell execution
@@ -123,7 +121,7 @@ With scode 0.6.7+, executable exceptions use exact-file `--allow-ro` grants. Str
 | `tui --sandbox-strict` (or `--sandbox-trust untrusted`) on macOS | Scode 0.7.1 or newer. Through 0.7.0 the macOS strict profile refuses terminal control requests, so no TUI can set raw mode. An older scode refuses the launch with exit 64 before any harness process starts. Linux has no such floor. |
 | Native login-store policy | Scode 0.6.8+ receives `--login-store` when the grant is effective, otherwise `--no-login-store`. Older scode receives neither flag. The grant is off by default. |
 | Opted-in macOS launch with an existing `Library/Preferences/com.apple.security.plist` | Requires scode 0.6.7+ for `--allow-ro`. Older versions refuse the launch; codemux never falls back to a writable preference grant. |
-| `--sandbox-strict` | The flag exists in scode 0.2.0. Live runtime grants were checked against scode 0.6.5 and 0.7.0 on macOS; accepting the flag does not certify a harness or customization. Ordinary OpenCode and Cursor launches (run, check, session) answered OK with 0.7.0. On 2026-12-09, run, check, and session answered OK with 0.7.0 for fourteen more harnesses, on Linux and macOS; [harness limitations](harnesses.md#harness-limitations) lists each probe and how it reached a model. |
+| `--sandbox-strict` | The flag exists in scode 0.2.0. Live runtime grants were checked against scode 0.6.5 and 0.7.0 on macOS; accepting the flag does not certify a harness or customization. Ordinary OpenCode and Cursor launches (run, check, session) answered OK with 0.7.0. On 2026-12-09, run, check, and session answered OK with 0.7.0 for twelve more harnesses, on Linux and macOS; [harness limitations](harnesses.md#harness-limitations) lists each probe and how it reached a model. |
 | Any sandboxed Antigravity headless run, including API-key/file-token login | Scode 0.6.0 or newer. |
 | Scrubbed launch whose injected environment carries its only credential, including provider overrides and Z.AI | A scode that documents `--keep-env` in help, introduced in 0.6.0. Missing support refuses before spawn. |
 | Scrubbed launch without a required injected credential | Use `--keep-env` if supported; otherwise omit the unsupported flag and preserve the older scrub behavior. A plain macOS Claude launch is in this row: the `CLAUDE_SECURESTORAGE_CONFIG_DIR` it injects selects a Keychain item and is not a credential, so scode older than 0.6.0 still runs it. Under `--sandbox-trust untrusted` the selector is neither exempted nor passed to the child, since that trust level never receives the login store. |
@@ -206,7 +204,7 @@ Nine harnesses have no list of their own. For them the mode needs a
 [provider override](provider-overrides.md) and is refused without one
 (exit 64, with the reason):
 
-- Antigravity and Gemini reach their provider through `googleapis.com`
+- Antigravity reaches its provider through `googleapis.com`
   hosts. Those share Google's front end with other Google services, and
   that front end answers for another service even when the TLS handshake
   names the allowed host: on 2026-12-06 a request to
@@ -265,7 +263,7 @@ Limits:
   `platform.claude.com`, `api.openai.com`, `auth.openai.com`,
   `chatgpt.com` and `api.kimi.com` answered 403, `api.z.ai` 421, and
   `api2.cursor.sh`, `api.factory.ai` and `dashscope.aliyuncs.com` 404.
-  Google's answered 200, which is why Antigravity and Gemini have no list.
+  Google's answered 200, which is why Antigravity has no list.
   An override's endpoint was not measured; that is the operator's host.
 - The provider itself is reachable, with everything it offers. A provider
   whose model can search or fetch the web on its own servers still can;

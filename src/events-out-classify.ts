@@ -1,14 +1,12 @@
 // Classifies one native line of a headless run's stdout for `--events-out`.
 //
-// Four wires have a per-line reader already, written for sessions, and this
-// module calls them: Claude Code's stream-json (claude, zai), Gemini's
-// stream-json, OpenCode's `run --format json` and Kimi's stream-json. The
+// Three wires have a per-line reader already, written for sessions, and this
+// module calls them: Claude Code's stream-json (claude, zai), OpenCode's `run --format json` and Kimi's stream-json. The
 // other harnesses have only whole-output readers (src/result-envelope/), so
 // their lines are classified by the event's own type field, from the table
 // below. Nothing here reads content beyond the fields a normalized event
 // names; the native payload is carried whole in `raw` by the recorder.
 import { ClaudeStreamParser } from "./session/claude-session/parser.js";
-import { parseGeminiStreamLine } from "./session/gemini-session.js";
 import { parseKimiStreamLine } from "./session/kimi-session.js";
 import { parseOpenCodeRunLine } from "./session/opencode-session.js";
 import type { AgentId, ResultUsageBlock } from "./types.js";
@@ -66,22 +64,6 @@ function claudeFamily(): LineClassifier {
       }
       return [];
     }));
-  };
-}
-
-function gemini(): LineClassifier {
-  let sessionId: string | null = null;
-  return (line, parsed) => {
-    if (parsed?.["type"] === "init") sessionId ??= text(parsed["session_id"]) ?? null;
-    const parse = parseGeminiStreamLine(line, { knownSessionId: sessionId ?? "" });
-    if (parse.kind === "assistant") return [{ type: "message", role: "assistant", text: parse.text, ...(parse.delta ? { delta: true as const } : {}) }];
-    if (parse.kind === "tool_use") return [{ type: "tool_call", call_id: parse.toolId, name: parse.name, input: parse.input }];
-    if (parse.kind === "tool_result") return [{ type: "tool_result", call_id: parse.toolId, output: parse.output, is_error: parse.isError }];
-    if (parse.kind === "error") return [{ type: "error", message: parse.message }];
-    if (parse.kind === "result") {
-      return [{ type: "usage", usage: parse.usage }, ...(parse.errorText === null ? [] : [{ type: "error" as const, message: parse.errorText }])];
-    }
-    return OTHER;
   };
 }
 
@@ -299,7 +281,6 @@ function unwrapped(parsed: Wire): Wire {
 /** The classifier for one run. It keeps the per-run state its reader needs. */
 export function lineClassifier(agent: AgentId): LineClassifier {
   if (agent === "claude" || agent === "zai") return claudeFamily();
-  if (agent === "gemini") return gemini();
   if (agent === "opencode") return opencode();
   if (agent === "kimi") return kimi();
   const byType = BY_TYPE[agent];

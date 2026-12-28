@@ -9,7 +9,7 @@ import type { TurnAgentDriverOptions } from "./turn-driver-types.js";
 import { addUsage } from "./usage.js";
 import { ClineAcpTransport } from "./cline-acp.js";
 import { acpPermissionSubject, CallerPermissions, DEFAULT_PERMISSION_TIMEOUT_MS } from "./caller-permissions.js";
-import { MAX_GEMINI_ACP_LINE_BYTES } from "./gemini-acp.js";
+import { MAX_ACP_LINE_BYTES } from "./acp-transport.js";
 import { buildClineSessionCommand, CLINE_ACP_DRIVER_PROFILE, CLINE_SESSION_ID_PATTERN } from "./cline-session.js";
 import { clineTurnUsage, freshClineUsage, type ClineHistoryRead } from "./cline-usage.js";
 
@@ -167,7 +167,7 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
   private transportFailure(error: Error): void {
     if (!this.active()) return;
     this.turnError ??= error.message;
-    this.emitError(true, "harness", error.message.replaceAll("Gemini ACP", "Cline ACP"));
+    this.emitError(true, "harness", error.message);
     void this.finish("crash", 1);
     // The ACP proxy retains stdin between messages. A failed transport must
     // stop its child explicitly instead of waiting for a prompt response.
@@ -232,7 +232,7 @@ export class ClineSessionDriver extends TurnAgentSessionDriver {
         // frame limit is smaller than the caller protocol's raw-text limit.
         const wire = JSON.stringify({ jsonrpc: "2.0", id: Number.MAX_SAFE_INTEGER, method: "session/prompt",
           params: { sessionId: this.sessionId ?? "x".repeat(MAX_ID_CHARS), prompt: [{ type: "text", text }] } }) + "\n";
-        if (Buffer.byteLength(wire) > MAX_GEMINI_ACP_LINE_BYTES) {
+        if (Buffer.byteLength(wire) > MAX_ACP_LINE_BYTES) {
           this.emit(buildInputAck(++this.seq, this.sessionIdOrEmpty(), this.fsm.nextInputSeq(), false, "text_too_long"));
           return;
         }

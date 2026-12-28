@@ -316,8 +316,8 @@ describe("Config", () => {
       gpt5: { droid: "gpt-5.6-sol", codex: "gpt-5.6", copilot: "gpt-5.6-sol", cursor: "gpt-5.6-sol-medium" },
       "gpt5-codex": { droid: "gpt-5.3-codex", codex: "gpt-5.3-codex", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
       gpt53: { droid: "gpt-5.3-codex", codex: "gpt-5.3-codex", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
-      "gemini-pro": { droid: "gemini-3.1-pro-preview", gemini: "gemini-3.1-pro-preview", copilot: "gemini-3.1-pro-preview", cursor: "gemini-3.1-pro" },
-      "gemini-flash": { droid: "gemini-3.6-flash", gemini: "gemini-3.6-flash", copilot: "gemini-3.6-flash", cursor: "gemini-3.6-flash-high" },
+      "gemini-pro": { droid: "gemini-3.1-pro-preview", copilot: "gemini-3.1-pro-preview", cursor: "gemini-3.1-pro" },
+      "gemini-flash": { droid: "gemini-3.6-flash", copilot: "gemini-3.6-flash", cursor: "gemini-3.6-flash-high" },
     });
   });
 
@@ -410,8 +410,6 @@ describe("resolveModel", () => {
     // One flash model per alias: droid pinned 3.5 through 0.11 while the
     // rest of the table said 3.6, though droid's own catalog serves 3.6.
     expect(resolveModel("gemini-flash", "droid", config))
-      .toBe("gemini-3.6-flash");
-    expect(resolveModel("gemini-flash", "gemini", config))
       .toBe("gemini-3.6-flash");
   });
 

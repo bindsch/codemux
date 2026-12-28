@@ -8,7 +8,7 @@ import { RUN_DECLARATIONS } from "../src/parity/declarations-run.js";
 import { runCli } from "./helpers/cli.js";
 import { createAnswerFakeBinaryEnv as createFakeBinaryEnv } from "./helpers/native-answer-cli.js";
 
-// `--effort none` on claude, zai and gemini: the native thinking-off on a
+// `--effort none` on claude and zai: the native thinking-off on a
 // model where it is verified; on every other model the old behavior (no
 // effort setting, the same exit code) plus one stderr line.
 const WARNING = (agent: string, model: string) =>
@@ -34,9 +34,9 @@ printf 'OK'
 const argvOf = (file: string) => readFileSync(file, "utf8").split("\n");
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 
-describe("native --effort none with a fallback (claude, zai, gemini)", () => {
+describe("native --effort none with a fallback (claude, zai)", () => {
   test("the cells are supported and their notes state both halves", () => {
-    for (const agent of ["claude", "zai", "gemini"] as const) {
+    for (const agent of ["claude", "zai"] as const) {
       const cell = RUN_DECLARATIONS[agent]["run.effort.none-native"];
       expect(cell.state).toBe("supported");
       if (cell.state === "supported") {
@@ -107,19 +107,18 @@ describe("native --effort none with a fallback (claude, zai, gemini)", () => {
     const warn = (line: string) => { lines.push(line); };
     const home = realpathSync(mkdtempSync(join(tmpdir(), "codemux-none-resolve-")));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
-    const gemini = getAdapter("gemini", { HOME: home });
-    const caps = gemini.capabilities();
-    expect(resolveEffortForAdapter("gemini", caps, "none", { adapter: gemini, model: "gemini-2.5-flash-lite", cwd: home, warn })).toBe("none");
+    const claude = getAdapter("claude", { HOME: home });
+    const caps = claude.capabilities();
+    expect(resolveEffortForAdapter("claude", caps, "none", { adapter: claude, model: "claude-sonnet-5", cwd: home, warn })).toBe("none");
     expect(lines).toEqual([]);
-    expect(resolveEffortForAdapter("gemini", caps, "none", { adapter: gemini, model: "gemini-3-pro-preview", cwd: home, warn })).toBeUndefined();
-    expect(resolveEffortForAdapter("gemini", caps, "none", { adapter: gemini, cwd: home, warn })).toBeUndefined();
-    expect(lines).toEqual([`${WARNING("gemini", "gemini-3-pro-preview")}${TAIL}`, `${WARNING("gemini", "default")}${TAIL}`]);
-    expect(resolveEffortForAdapter("gemini", caps, "low", { adapter: gemini, cwd: home, warn })).toBe("low");
-    expect(resolveEffortForAdapter("gemini", caps, "none")).toBe("none");
+    expect(resolveEffortForAdapter("claude", caps, "none", { adapter: claude, model: "sonnet", cwd: home, warn })).toBeUndefined();
+    expect(resolveEffortForAdapter("claude", caps, "none", { adapter: claude, cwd: home, warn })).toBeUndefined();
+    expect(lines).toEqual([`${WARNING("claude", "sonnet")}${TAIL}`, `${WARNING("claude", "default")}${TAIL}`]);
+    expect(resolveEffortForAdapter("claude", caps, "low", { adapter: claude, cwd: home, warn })).toBe("low");
+    expect(resolveEffortForAdapter("claude", caps, "none")).toBe("none");
     // An adapter whose none needs no verification never falls back.
     const codex = getAdapter("codex", { HOME: home });
     expect(codex.nativeNoneFallback()).toBeNull();
-    const claude = getAdapter("claude", { HOME: home });
     expect(claude.nativeNoneFallback("claude-sonnet-5", undefined, home)).toBeNull();
     expect(claude.nativeNoneFallback("claude-sonnet-5", ["CLAUDE_CODE_EXTRA_BODY"], home))
       .toBe("thinking could not be turned off on model 'claude-sonnet-5' (--pass-env CLAUDE_CODE_EXTRA_BODY can change the request)");

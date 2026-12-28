@@ -6,7 +6,6 @@ import { openhandsPlainResult, openhandsResult } from "../src/result-envelope/op
 import { parseOpenhandsSessionTurn } from "../src/session/openhands-session.js";
 import { OPENHANDS_DRIVER_PROFILE } from "../src/session/openhands-driver.js";
 import { engineSession, fakeTurnProcess } from "./helpers/session-turn-engine.js";
-import { geminiResult } from "../src/result-envelope/gemini.js";
 import { copilotResult } from "../src/result-envelope/copilot.js";
 import { turnCleanup } from "../src/session/turn-cleanup.js";
 
@@ -52,10 +51,8 @@ test("OpenHands recovered tool errors do not fail successful runs or sessions", 
   expect(openhandsResult(result(stdout, 2), { agent: "openhands", prompt: "p" }).success).toBe(false);
 });
 
-test.each(["gemini", "copilot"] as const)("%s terminal errors fail even without a readable diagnostic", (agent) => {
-  const output = agent === "gemini"
-    ? geminiResult(result(JSON.stringify({ response: "partial", error: { code: 429 } })), { agent, prompt: "p" })
-    : copilotResult(result(wire([{ type: "assistant.message", data: { content: "partial" } },
+test.each(["copilot"] as const)("%s terminal errors fail even without a readable diagnostic", (agent) => {
+  const output = copilotResult(result(wire([{ type: "assistant.message", data: { content: "partial" } },
       { type: "session.error", data: { errorType: "quota" } }])), { agent, prompt: "p" });
   expect(output.success).toBe(false); expect(output.exitCode).toBe(1);
 });

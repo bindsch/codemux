@@ -1,17 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { CursorAdapter } from "../src/adapters/cursor.js";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
 import { cursorResult } from "../src/result-envelope/cursor.js";
-import { geminiStreamResult } from "../src/result-envelope/gemini.js";
 import { qwenPlainResult, qwenResult } from "../src/result-envelope/qwen.js";
 import { copilotPlainResult, copilotResult } from "../src/result-envelope/copilot.js";
-import { geminiStreamFold } from "../src/gemini-stream-answer.js";
 import { qwenStreamFold } from "../src/qwen-stream-answer.js";
 import { StreamDropFold } from "../src/stream-drop-fold.js";
-import { truncationLine } from "../src/answer-complete.js";
-import type { RunRequest, RunResult } from "../src/types.js";
+import type { RunResult } from "../src/types.js";
 
-// Lane AN1 (run.answer-complete) for cursor, gemini, qwen, and copilot:
+// Lane AN1 (run.answer-complete) for cursor, qwen, and copilot:
 // each stream carries text, a tool call, text, a tool call, and an empty
 // final message. The answer is both texts, a blank line between them; the
 // last (empty) message alone is codemux.final_message.
@@ -45,60 +41,6 @@ describe("cursor", () => {
     const echoed = wire(say("stale"), { type: "user", message: { role: "user", content: [] } }, say("fresh"),
       { type: "result", subtype: "success", is_error: false, result: "stalefresh" });
     expect(JSON.parse(cursorResult(ok(echoed), { agent: "cursor", prompt: "p", resultJson: true }).stdout).result).toBe("fresh");
-  });
-});
-
-describe("gemini", () => {
-  const say = (content: string): unknown => ({ type: "message", role: "assistant", content, delta: true });
-  const events = [
-    { type: "init", session_id: "g1", model: "m" },
-    { type: "message", role: "user", content: "p" },
-    say("Findings "), say("1 to 19."),
-    { type: "tool_use", tool_name: "read", tool_id: "t1", parameters: {} },
-    { type: "tool_result", tool_id: "t1", status: "success", output: "file bytes" },
-    say("Finding 20."),
-    { type: "tool_use", tool_name: "read", tool_id: "t2", parameters: {} },
-    { type: "tool_result", tool_id: "t2", status: "success", output: "more bytes" },
-    { type: "result", status: "success", stats: { input_tokens: 5, output_tokens: 2, cached: 0 } },
-  ];
-  const request: RunRequest = { agent: "gemini", prompt: "p" };
-
-  test("every run launches on stream-json", () => {
-    const adapter = new GeminiAdapter({});
-    expect(adapter.buildRunCommand(request)).toContain("stream-json");
-  });
-
-  test("a plain run prints every message; usage is recorded", () => {
-    const result = geminiStreamResult(ok(wire(...events)), request);
-    expect(result.stdout).toBe(`${FULL}\n`);
-    expect(result.success).toBe(true);
-    expect(result.usage?.output_tokens).toBe(2);
-  });
-
-  test("--result-json splits the answer from the final message", () => {
-    const envelope = JSON.parse(geminiStreamResult(ok(wire(...events)), { ...request, resultJson: true }).stdout);
-    expect(envelope.response).toBe(FULL);
-    expect(envelope.session_id).toBe("g1");
-    expect(envelope.codemux.final_message).toBe("");
-    expect(envelope.codemux.truncated).toBe(false);
-  });
-
-  test("a MAX_TOKENS stop sets truncated and prints one stderr line", () => {
-    const stopped = wire(...events.slice(0, -1),
-      { type: "error", severity: "error", message: "Model response was truncated because it exceeded the token limit. Try using /compress to free up context space." },
-      { type: "result", status: "success", stats: {} });
-    const result = geminiStreamResult(ok(stopped), { ...request, resultJson: true });
-    expect(JSON.parse(result.stdout).codemux.truncated).toBe(true);
-    expect(result.stderr.split(truncationLine("gemini")).length).toBe(2);
-  });
-
-  test("the fold drops tool results and keeps tool calls as boundaries", () => {
-    const fold = geminiStreamFold();
-    const text = wire(...events);
-    for (let i = 0; i < text.length; i += 7) fold.push(text.slice(i, i + 7));
-    const kept = fold.finish();
-    expect(kept).not.toContain("file bytes");
-    expect(geminiStreamResult(ok(kept), request).stdout).toBe(`${FULL}\n`);
   });
 });
 

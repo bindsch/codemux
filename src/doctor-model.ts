@@ -5,6 +5,7 @@
  * definition and never drift (and so no stage imports another stage).
  */
 
+import { unknownAgentMessage } from "./removed-agents.js";
 import type { BaseAdapter } from "./adapters/base.js";
 import type { FeatureFloorKind } from "./harness-contracts.js";
 import { remedyFor } from "./doctor-remedies.js";
@@ -128,9 +129,7 @@ export function validateAgentFilter(
       // would select every harness and pay for each (review round 50).
       if (name === "") throw new UsageRefusalError("--only and --skip take comma-separated agent names; an entry is empty");
       if (!AGENT_IDS.includes(name as AgentId)) {
-        throw new UsageRefusalError(
-          `Unknown agent '${name}'\nAvailable agents: ${AGENT_IDS.join(", ")}`
-        );
+        throw new UsageRefusalError(unknownAgentMessage(name));
       }
       ids.push(name as AgentId);
     }

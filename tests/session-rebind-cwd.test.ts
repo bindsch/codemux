@@ -30,7 +30,7 @@ import { runCli } from "./helpers/cli.js";
 import { craftEntry, makeRoot, newRecord, probe, registryIn, seedRegistry } from "./helpers/session-registry.js";
 
 const PATH_BOUND: AgentId[] = [];
-const MOVABLE: AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
+const MOVABLE: AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
 
 afterEach(() => { Object.assign(CWD_REBIND, { from: null, to: null }); });
 

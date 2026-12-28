@@ -14,7 +14,6 @@ import { CURSOR_SESSION_FLOOR } from "../src/session/cursor-session.js";
 import { DROID_SESSION_FLOOR } from "../src/session/droid-session.js";
 import { PI_SESSION_FLOOR } from "../src/session/pi-session.js";
 import { QWEN_SESSION_FLOOR } from "../src/session/qwen-session.js";
-import { GEMINI_SESSION_FLOOR } from "../src/session/gemini-session.js";
 import { COPILOT_SESSION_FLOOR } from "../src/session/copilot-session.js";
 import { GOOSE_SESSION_FLOOR } from "../src/session/goose-session.js";
 import { CLINE_SESSION_FLOOR } from "../src/session/cline-session.js";
@@ -363,7 +362,7 @@ describe("current documentation set", () => {
       claude: CLAUDE_SESSION_FLOOR, zai: ZAI_SESSION_FLOOR, codex: CODEX_SESSION_FLOOR,
       agy: AGY_SESSION_FLOOR, opencode: OPENCODE_SESSION_FLOOR, aider: AIDER_SESSION_FLOOR,
       kimi: KIMI_SESSION_FLOOR, cursor: CURSOR_SESSION_FLOOR, droid: DROID_SESSION_FLOOR,
-      pi: PI_SESSION_FLOOR, qwen: QWEN_SESSION_FLOOR, gemini: GEMINI_SESSION_FLOOR,
+      pi: PI_SESSION_FLOOR, qwen: QWEN_SESSION_FLOOR,
       copilot: COPILOT_SESSION_FLOOR, goose: GOOSE_SESSION_FLOOR,
       cline: CLINE_SESSION_FLOOR, openhands: openhandsSessionFloor(),
     };

@@ -35,7 +35,6 @@ import {
 } from "./cli-homes.js";
 import { turnAgentStateRoot } from "./turn-driver-homes.js";
 import { isTurnAgent } from "./turn-driver-launch.js";
-import { isGeminiStrictSession } from "./gemini-strict-home.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { sessionKeyedHomePath } from "./private-home-key.js";
 import { CWD_REBIND, NATIVE_SESSION } from "./rebind-state.js";
@@ -186,8 +185,6 @@ export function resolveSessionContext({
   // directory too high (review round 412, blocker).
   const hermeticSessionKey = (parent: string): string =>
     resumeId !== undefined ? sessionKeyedHomePath(parent, resumeId) : parent;
-  const geminiStrict = isGeminiStrictSession({ agent: agentId, hermetic, callerHome: options.harnessHome !== undefined,
-    sandboxed: Boolean(options.sandbox), strict: options.sandboxStrict === true, trust: sandboxTrust });
   const qwenBrand = (): string => turnAgentStateRoot("qwen", passthroughEnv);
   const qwenOwnHome = Boolean(options.sandbox) &&
     (experimentProjectSettings || sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust }));
@@ -241,7 +238,7 @@ export function resolveSessionContext({
                 // the brand root that home is keyed under.
                 ? agentId === "qwen" && qwenOwnHome
                   ? qwenBrand()
-                  : agentId === "qwen" || !(hermetic || geminiStrict)
+                  : agentId === "qwen" || !hermetic
                     ? turnAgentHarnessHome(agentId, passthroughEnv, workdir)
                     : hermeticSessionKey(turnAgentHermeticParent(agentId, passthroughEnv))
               : claudeSessionId !== undefined &&
@@ -324,10 +321,9 @@ export function resolveSessionContext({
       : agentId === "aider" && hermetic ? harnessHome
       : agentId === "qwen" ? qwenResumeSessionHome({ brandHome: qwenBrand(), sessionId: resumeId, sandboxed: Boolean(options.sandbox),
         projectSettings: experimentProjectSettings, strict: sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust }) })
-      // The five hermetic-capable second-wave agents with a home
+      // The hermetic-capable second-wave agents with a home
       // (turn-driver-homes.ts); a plain or hermetic qwen session keeps none.
-      // A strict Gemini session keeps its store in a home of its own too.
-      : isTurnAgent(agentId) && (hermetic || geminiStrict) ? harnessHome
+      : isTurnAgent(agentId) && hermetic ? harnessHome
       : null;
     if (sessionKeyedHome !== null && !existsSync(sessionKeyedHome)) {
       exitWithCode(

@@ -1,5 +1,5 @@
 /** The launcher-level rig for the turn-per-process session agents: the
- * seven second-wave drivers (cursor, droid, pi, qwen, gemini, copilot,
+ * second-wave drivers (cursor, droid, pi, qwen, copilot,
  * goose) and hermetic aider, driven through the real `codemux session`
  * command (tests/helpers/session-command.ts) over the scenario fakes
  * (tests/fixtures/live/fake-*-session.ts, fake-aider-run.ts) on a fake
@@ -26,14 +26,14 @@ import {
 } from "./session-command.js";
 
 export type TurnLaunchAgent =
-  | "cursor" | "droid" | "pi" | "qwen" | "gemini" | "copilot" | "goose" | "aider";
+  | "cursor" | "droid" | "pi" | "qwen" | "copilot" | "goose" | "aider";
 export const TURN_LAUNCH_AGENTS: TurnLaunchAgent[] = [
-  "cursor", "droid", "pi", "qwen", "gemini", "copilot", "goose", "aider",
+  "cursor", "droid", "pi", "qwen", "copilot", "goose", "aider",
 ];
 /** The agents whose hermetic session owns a private home (qwen keeps
  * none — safe mode is its whole hermetic claim; cursor is not
  * hermetic-capable). */
-export const HOME_AGENTS: TurnLaunchAgent[] = ["droid", "pi", "gemini", "copilot", "goose", "aider"];
+export const HOME_AGENTS: TurnLaunchAgent[] = ["droid", "pi", "copilot", "goose", "aider"];
 export const PASS_ENV = ["FAKE_STATE_DIR", "CODEMUX_TEST_SCODE_ARGV"];
 /** The version probe's reply, in each adapter's contract spelling
  * (src/harness-contracts.ts): copilot answers --binary-version with the
@@ -41,7 +41,7 @@ export const PASS_ENV = ["FAKE_STATE_DIR", "CODEMUX_TEST_SCODE_ARGV"];
  * and the rest print the bare calendar or semver build. */
 const versionReplies = {
   cursor: "2026.11.05", droid: "0.221.0", pi: "0.85.1", qwen: "0.24.0",
-  gemini: "0.60.0", copilot: "Copilot binary version: 1.0.85", goose: "1.50.1",
+  copilot: "Copilot binary version: 1.0.85", goose: "1.50.1",
   aider: "aider 0.86.2",
 };
 /** The fake PATH binary's name: cursor resolves through the standalone
@@ -51,7 +51,7 @@ const binaryName = (agent: TurnLaunchAgent): string =>
 const fixtures = {
   cursor: "fake-cursor-session.ts", droid: "fake-droid-session.ts",
   pi: "fake-pi-session.ts", qwen: "fake-qwen-session.ts",
-  gemini: "fake-gemini-session.ts", copilot: "fake-copilot-session.ts",
+  copilot: "fake-copilot-session.ts",
   goose: "fake-goose-session.ts", aider: "fake-aider-run.ts",
 };
 /** The brand state root under the fixture home each agent records as its
@@ -65,7 +65,6 @@ export const stateRoot = (home: string, agent: TurnLaunchAgent): string => {
     // QWEN_HOME routes qwen's brand home into the fixture (the adapter's
     // own resolver honors the variable; homedir() is never consulted).
     case "qwen": return join(home, ".qwen");
-    case "gemini": return join(home, ".gemini");
     case "copilot": return join(home, ".copilot");
     case "goose": return join(home, ".config", "goose");
     case "aider": return join(home, ".aider");
@@ -76,7 +75,6 @@ const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 export interface TurnHomeObservation {
   home: string;
   piDir: string | null;
-  geminiHome: string | null;
   copilotHome: string | null;
   gooseRoot: string | null;
   /** QWEN_HOME as the turn's process saw it. */
@@ -94,20 +92,17 @@ export function turnLaunchFixture(agent: TurnLaunchAgent) {
   const state = join(root, "state");
   const registryFile = join(home, ".codemux", "live-sessions.json");
   for (const dir of [home, workdir, state, join(home, ".codemux"), join(home, ".factory"),
-    join(home, ".pi", "agent"), join(home, ".gemini"), join(home, ".copilot")]) {
+    join(home, ".pi", "agent"), join(home, ".copilot")]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   // The login files each agent's home populate links from (the run
   // path's recipes, turn-driver-homes.ts): droid and pi auth.json,
-  // gemini's two credential files, copilot's config.json. An agent whose
+  // copilot's config.json. An agent whose
   // file is missing links nothing, so only the owning agent's rows
   // matter.
   writeFileSync(join(home, ".factory", "auth.json"), '{"token":"synthetic-login"}\n', { mode: 0o600 });
   mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".pi", "agent", "auth.json"), '{"token":"synthetic-login"}\n', { mode: 0o600 });
-  for (const name of ["oauth_creds.json", "google_accounts.json"]) {
-    writeFileSync(join(home, ".gemini", name), '{"synthetic":true}\n', { mode: 0o600 });
-  }
   writeFileSync(join(home, ".copilot", "config.json"), '{"synthetic":true}\n', { mode: 0o600 });
   const env: Record<string, string | undefined> = {
     HOME: home,

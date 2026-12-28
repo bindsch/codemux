@@ -1,4 +1,5 @@
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
+import { removedAgentLogins } from "../removed-agents.js";
 import { linkSync, readdirSync, readlinkSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -131,10 +132,6 @@ function homeRecipe(agent: HomeAgent, dir: string, source: string, env: HomeEnvi
     // Droid 0.221.0 .local/bin/droid: "FACTORY_HOME_OVERRIDE", ".factory", "auth.json", "settings.json".
     case "droid": return { environment: { FACTORY_HOME_OVERRIDE: dir },
       logins: same(join(root("FACTORY_HOME_OVERRIDE", source), ".factory"), join(dir, ".factory"), ["auth.json"]) };
-    // Gemini 0.60.0 bundle/chunk-VCAJDPDX.js:251982-251990,253147: "GEMINI_CLI_HOME", "google_accounts.json", "oauth_creds.json".
-    case "gemini": return { environment: { GEMINI_CLI_HOME: dir },
-      omissions: ["GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_CLI_SYSTEM_DEFAULTS_PATH"],
-      logins: same(join(root("GEMINI_CLI_HOME", source), ".gemini"), join(dir, ".gemini"), ["oauth_creds.json", "google_accounts.json"]) };
     // Goose 1.50.1 crates/goose/src/config/paths.rs: "GOOSE_PATH_ROOT", "Config"; .local/bin/goose: "secrets.yaml".
     // GOOSE_PATH_ROOT selects root/config directly, without the XDG brand suffix. No login is
     // linked: the installed binary does not establish that secrets.yaml is rewritten in place,
@@ -281,7 +278,8 @@ function operatorSource(agent: AgentId, env: HomeEnvironment, cwd: string): stri
 
 /** A launch that does not use the operator's login, in a home that an
  * earlier launch put one into. The directory is not bound to one agent, so
- * the logins of every agent are taken out: the links and copies that codemux
+ * the logins of every agent are taken out, those of removed agents
+ * (removed-agents.ts) too: the links and copies that codemux
  * recorded are removed, and the next launch with the login makes them again.
  * Any other entry stays, and refuses the launch when it is, or can be, an
  * operator's login. A key in the environment alone removes nothing: only an
@@ -291,6 +289,7 @@ function withdrawEveryLogin(agent: AgentId, dir: string, sourceHome: string, env
     const source = id === agent ? sourceHome : operatorSource(id, env, cwd);
     withdrawLogins(id, dir, source, homeRecipe(id, dir, source, env, cwd, false));
   }
+  for (const login of removedAgentLogins(env.HOME || homedir(), env, cwd)) withdrawLogin(dir, login.relative, login.source, "hardlink");
   withdrawRecordedLogins(dir);
 }
 

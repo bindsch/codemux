@@ -1,7 +1,7 @@
 /** The cost estimate of a metered run: `usage.cost_estimate_usd` with
  * `cost_source: "provider-meter"`, beside a null `cost_usd` only. It is
  * what carries `run.cost` on a provider-override run of copilot, droid,
- * gemini, kimi, openhands and qwen, which report no dollar cost themselves.
+ * kimi, openhands and qwen, which report no dollar cost themselves.
  * Real adapters over a synthetic environment and an in-process endpoint;
  * no harness is run. */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -14,7 +14,7 @@ import type { MeterRecord, MeterSummary } from "../src/provider-meter/proxy.js";
 import { readProviderOverride } from "../src/provider-override.js";
 import type { AgentId, RunRequest, RunResult } from "../src/types.js";
 
-const METER_COST: AgentId[] = ["agy", "copilot", "droid", "gemini", "kimi", "openhands", "qwen"];
+const METER_COST: AgentId[] = ["agy", "copilot", "droid", "kimi", "openhands", "qwen"];
 
 const open: RunMeter[] = [];
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
@@ -141,7 +141,7 @@ describe("run.cost carried by the meter on the override route", () => {
   test("the endpoint's own reported cost is used as it is; a spend limit adds the budget block beside the estimate", async () => {
     const reported = await metered("openhands", environment("openhands", endpoint("served-model", { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11, cost: 0.02 }), true), answered("openhands"));
     expect(JSON.parse(reported.stdout).codemux.usage).toMatchObject({ cost_estimate_usd: 0.02, cost_estimate_price: "endpoint" });
-    const limited = await metered("gemini", environment("gemini", endpoint(), true), answered("gemini"), { maxBudgetUsd: 5 });
+    const limited = await metered("qwen", environment("qwen", endpoint(), true), answered("qwen"), { maxBudgetUsd: 5 });
     const block = JSON.parse(limited.stdout).codemux;
     expect(block.budget).toMatchObject({ limit_usd: 5, requests: 1 });
     expect(block.usage.cost_estimate_usd).toBeCloseTo(block.budget.spent_usd, 9);

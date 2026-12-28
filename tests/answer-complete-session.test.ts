@@ -6,13 +6,11 @@
  */
 import { describe, expect, test } from "bun:test";
 import { CodexStreamParser } from "../src/session/codex-session.js";
-import { GeminiAcpSessionDriver, GEMINI_ACP_DRIVER_PROFILE } from "../src/session/gemini-acp-driver.js";
 import { ClineSessionDriver } from "../src/session/cline-driver.js";
 import { CLINE_ACP_DRIVER_PROFILE } from "../src/session/cline-session.js";
 import { aiderTurnAnswer, aiderTurnAnswerLoose } from "../src/session/aider-turn-answer.js";
 import { aiderHistoryHeader } from "../src/aider-history-text.js";
 import { buildDroidSessionCommand, parseDroidSessionTurn } from "../src/session/droid-session.js";
-import type { TurnAgentDriverOptions } from "../src/session/turn-driver-types.js";
 import { fakeTurnProcess, type FakeTurnProcess } from "./helpers/session-turn-engine.js";
 
 type Event = Record<string, any>;
@@ -38,7 +36,7 @@ function baseOptions(events: Event[], children: FakeTurnProcess[], onSpawn: (chi
   };
 }
 
-/** The ACP update sequence both ACP drivers share. */
+/** The ACP update sequence of one turn. */
 function acpTurn(update: (value: unknown) => void): void {
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Findings 1 " } });
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "to 19." } });
@@ -51,35 +49,6 @@ function acpTurn(update: (value: unknown) => void): void {
 }
 
 describe("lane AN1: session turns carry every assistant message", () => {
-  test("gemini ACP joins the turn's messages with a blank line", async () => {
-    const id = "11111111-2222-4333-8444-555555555555";
-    const events: Event[] = [];
-    const children: FakeTurnProcess[] = [];
-    const options = { ...baseOptions(events, children, () => {}), profile: GEMINI_ACP_DRIVER_PROFILE,
-      mintedSessionId: id } as unknown as TurnAgentDriverOptions;
-    const driver = new GeminiAcpSessionDriver(options);
-    const code = driver.run();
-    const line = (event: unknown) => driver.handleHarnessLine(JSON.stringify(event));
-    const reply = async (result: unknown) => {
-      const request = JSON.parse(children[0]!.wrote.at(-1)!);
-      line({ jsonrpc: "2.0", id: request.id, result });
-      await tick();
-    };
-    try {
-      driver.handleCallerLine(JSON.stringify({ type: "user", text: "audit" }));
-      await tick();
-      await reply({ protocolVersion: 1 });
-      await reply({ sessionId: id });
-      acpTurn((update) => line({ jsonrpc: "2.0", method: "session/update", params: { sessionId: id, update } }));
-      await reply({ stopReason: "end_turn" });
-      const messages = events.filter((event) => event.type === "assistant_message");
-      expect(messages.map((event) => event.text)).toEqual([FULL]);
-      expect(events.find((event) => event.type === "turn_completed")!.finish).toBe("end");
-      driver.handleCallerEnd();
-      expect(await code).toBe(0);
-    } finally { driver.dispose(); }
-  });
-
   test("cline ACP joins the turn's messages with a blank line", async () => {
     const id = "1794230000000_Ab-12_cli";
     const events: Event[] = [];

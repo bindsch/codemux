@@ -1,5 +1,5 @@
 /** Launcher-level session tests for the turn-per-process agents: the
- * seven second-wave drivers (cursor, droid, pi, qwen, gemini, copilot,
+ * six second-wave drivers (cursor, droid, pi, qwen, copilot,
  * goose) and hermetic aider through the real `codemux session` command
  * over the scenario fakes — fresh, resume, and --final sharing one
  * settled private home (tests/helpers/session-turn-launch.ts), the
@@ -83,7 +83,7 @@ describe("turn-per-process sessions through the launcher", () => {
       const initial = s.observations()[0]!;
       // The deferred identities (droid, goose) name no id at spawn, so
       // the home starts run-shaped and settles at the adopt; everyone
-      // else (pi, gemini, copilot, aider) opens the settled name.
+      // else (pi, copilot, aider) opens the settled name.
       if (s.deferred) {
         expect(initial.redirected.startsWith(`${s.parent}/`)).toBe(true);
         expect(initial.redirected).not.toBe(expected);

@@ -18,7 +18,7 @@ test("longer windows never become weekly through their label", () => {
 test("model documentation distinguishes adapter-specific model from served_model", () => {
   const doc = read("docs/results-and-usage.md");
   expect(doc).not.toContain("Model is the served model when reported");
-  expect(doc).toContain("Qwen, Pi, Gemini, Goose, and Copilot");
+  expect(doc).toContain("Qwen, Pi, Goose, and Copilot");
   expect(doc).toContain("selected model");
 });
 

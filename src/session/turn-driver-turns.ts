@@ -3,7 +3,7 @@
  * state and the end path, turn-driver-record.ts the registry record,
  * and turn-driver.ts the caller-facing edges): the per-turn spawn and
  * prompt delivery, the whole-stdout turn verdict with the session
- * identity rules, and the gemini-style line-stream application.
+ * identity rules, and the line-stream application.
  */
 
 import { appendSessionTurnCallRecord } from "../call-log.js";
@@ -61,8 +61,6 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
         mcpExtensionPath: extras.mcpExtensionPath, denyExtensionPath: extras.denyExtensionPath, budgetExtensionPath: extras.budgetExtensionPath, denyPolicy: extras.denyPolicy,
         providerSettingsPath: extras.providerSettingsPath,
         providerModelId: extras.providerModelId,
-        geminiHome: extras.geminiHome,
-        geminiPolicyPath: extras.geminiPolicyPath,
         qwenPlaywrightPath: extras.qwenPlaywrightPath, openhandsPersistenceDir: extras.openhandsPersistenceDir, openhandsOwnRoute: extras.openhandsOwnRoute,
         playwrightMcp: this.options.playwrightMcp === true,
       });
@@ -134,7 +132,7 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
 
   /** The whole-stdout turn verdict: the profile's parse folds the
    * turn's buffered stdout once, then the identity rules and the exit
-   * code decide. Line-stream wires (gemini) never arrive here with a
+   * code decide. Line-stream wires never arrive here with a
    * parse — their verdict reads the events the stream already applied,
    * through the line-stream arm below. */
   protected applyWholeStdoutVerdict(outcome: SessionChildOutcome): void {
@@ -216,7 +214,7 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
     if (peek) this.emit(buildEvent(++this.seq, this.sessionIdOrEmpty(), "delta" in peek ? "assistant_delta" : "usage", null, { ...peek, turn_id: this.fsm.activeTurn }));
   }
 
-  /** The line-stream arm (gemini's stream-json): events apply as they
+  /** The line-stream arm: events apply as they
    * arrive, exactly opencode's parse application mapped through the
    * shared stream vocabulary. */
   private applyStreamEvent(event: TurnAgentStreamEvent, rawLine: string): void {
@@ -286,7 +284,6 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
         if (event.failsTurn && this.turnError === null) this.turnError = event.message;
         return;
       case "result":
-        this.turnResultSeen = true;
         this.turnUsage = event.usage;
         if (event.failed && this.turnError === null) {
           this.turnError = event.failureReason ?? "the harness reported a failed result";
@@ -295,7 +292,7 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
     }
   }
 
-  /** The line-stream turn verdict (gemini): the events already applied;
+  /** The line-stream turn verdict: the events already applied;
    * the exit code and the stream's own error state decide. */
   protected applyStreamVerdict(outcome: SessionChildOutcome): void {
     const exitDetail = outcome.code !== null ? `code ${outcome.code}` : `signal ${outcome.signal ?? "unknown"}`;
@@ -317,12 +314,6 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
         exitDetail
       );
       return;
-    }
-    if (this.options.profile.streamEndsWithResult === true && !this.turnResultSeen && outcome.code === 0 && this.turnError === null) {
-      // Exit 0 without the terminal event: the stream was cut short. The
-      // turn fails, and the session ends nonzero as after a failed process.
-      this.turnError = `the ${this.options.profile.agent} stream ended without its result event (the process exited with ${exitDetail})`;
-      this.sawHarnessFailure = true;
     }
     const failed = outcome.code !== 0 || this.turnError !== null;
     this.completeTurnPair(failed, exitDetail, this.turnUsage ?? emptyUsage());
@@ -376,8 +367,8 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
   /** Adopt the session id from the first output that named one (a
    * fresh deferred session); output that names it confirms a resume or
    * the mint. The private home does NOT settle here: a line-stream
-   * adopt (gemini's init line) lands while the turn's process still
-   * writes through its GEMINI_CLI_HOME path, and the settle rename
+   * adopt lands while the turn's process still
+   * writes through its private home path, and the settle rename
    * would strand every open-after-rename the child still makes — so the
    * settle waits for the turn's completion, when no child is writing
    * (the same place the whole-stdout agents arrive, post-exit). The
@@ -486,7 +477,6 @@ export abstract class TurnDriverTurns extends TurnDriverMove {
     this.turnUsage = null;
     this.turnModelEffective = null;
     this.turnError = null;
-    this.turnResultSeen = false;
     this.turnPrompt = null;
     this.turnStdout = [];
     this.emit(

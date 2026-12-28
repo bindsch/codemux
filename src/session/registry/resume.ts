@@ -1,6 +1,7 @@
 // Resume guard bundle: resume probes and lookups, hold state, and the
 // entry judgment that decides whether a record may be resumed.
 // src/session/registry.ts owns the module surface.
+import { removedAgentMessage } from "../../removed-agents.js";
 import { NATIVE_ID_AGENTS, PENDING_MOVE_AGENTS } from "../rebind-state.js";
 import { readNativeSession, writeNativeSession } from "./native-ids.js";
 import type { AutonomyLevel } from "../../types.js";
@@ -286,6 +287,8 @@ function judgeResumeEntry(
       reason: `session ${id} ran with --final; its private configuration was removed at end and it cannot be resumed`,
     };
   }
+  const removed = removedAgentMessage(entry.agent);
+  if (removed !== null) return { outcome: "refused", reason: removed };
   if (entry.agent !== probe.agent) {
     return {
       outcome: "refused",

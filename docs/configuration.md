@@ -178,8 +178,8 @@ Built-in aliases are `sonnet`, `opus`, `haiku`, `gpt5`, `gpt5-codex`,
 | `haiku` | Claude/Z.AI: haiku; Droid: claude-haiku-4-5-20251001; Copilot: claude-haiku-4.5 |
 | `gpt5` | Codex: gpt-5.6; Droid/Copilot: gpt-5.6-sol; Cursor: gpt-5.6-sol-medium |
 | `gpt5-codex`, `gpt53` | Codex/Droid/Copilot/Cursor: gpt-5.3-codex |
-| `gemini-pro` | Droid/Gemini/Copilot: gemini-3.1-pro-preview; Cursor: gemini-3.1-pro |
-| `gemini-flash` | Droid/Gemini/Copilot: gemini-3.6-flash; Cursor: gemini-3.6-flash-high |
+| `gemini-pro` | Droid/Copilot: gemini-3.1-pro-preview; Cursor: gemini-3.1-pro |
+| `gemini-flash` | Droid/Copilot: gemini-3.6-flash; Cursor: gemini-3.6-flash-high |
 
 ## Environment
 

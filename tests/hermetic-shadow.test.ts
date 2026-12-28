@@ -69,7 +69,7 @@ test("only a sandboxed hermetic run without project settings is shadowed", () =>
   expect(shadowsHermeticInstructions({ ...base, experimentProjectSettings: true })).toBe(false);
   // Aider fails on a hidden configuration file, so it is not in the table.
   expect(shadowsHermeticInstructions({ ...base, agent: "aider" })).toBe(false);
-  expect(Object.keys(HERMETIC_SHADOW_NAMES).sort()).toEqual(["agy", "cline", "codex", "cursor", "droid", "gemini", "kimi", "openhands"]);
+  expect(Object.keys(HERMETIC_SHADOW_NAMES).sort()).toEqual(["agy", "cline", "codex", "cursor", "droid", "kimi", "openhands"]);
 });
 
 test("the blocks join the launch's sandbox options and keep the caller's own apart", () => {
@@ -96,9 +96,9 @@ const env = (agent: AgentId, home: string): NodeJS.ProcessEnv => {
   return { HOME: home, PATH: "", [`${prefix}BASE_URL`]: "https://provider.invalid/v1", [`${prefix}API_KEY`]: "synthetic", [`${prefix}MODEL`]: "synthetic" };
 };
 
-test.each(["agy", "cline", "droid", "gemini", "openhands"] as const)("%s: a sandboxed hermetic run accepts a directory with instruction files and no --cwd; an unsandboxed one refuses", (agent) => {
+test.each(["agy", "cline", "droid", "openhands"] as const)("%s: a sandboxed hermetic run accepts a directory with instruction files and no --cwd; an unsandboxed one refuses", (agent) => {
   const { cwd } = project(`adapter-${agent}`);
-  file(join(cwd, agent === "gemini" ? "GEMINI.md" : "AGENTS.md"));
+  file(join(cwd, "AGENTS.md"));
   const adapter = getAdapter(agent, env(agent, dir(join(root, `home-${agent}`))));
   const request: RunRequest = { agent, prompt: "p", hermetic: true, sandboxed: true, autonomy: "read-only", ...(agent === "agy" ? {} : { model: "synthetic" }) };
   expect(() => adapter.validateRunRequest({ ...request, cwd })).not.toThrow();
@@ -106,18 +106,14 @@ test.each(["agy", "cline", "droid", "gemini", "openhands"] as const)("%s: a sand
   expect(() => adapter.validateRunRequest({ ...request, sandboxed: false, autonomy: "high", cwd })).toThrow();
 });
 
-// Live on 2026-12-09 (Gemini 0.60.0, Linux): a GEMINI.md above the working
-// directory reached the model on a plain run and not on a hermetic one.
-test("gemini: the context file, .gemini, and skill directories are hidden up to the project root; executable configuration stays refused", () => {
-  const { top, cwd } = project("gemini-names");
+test("agy: the context file and the skill directory are hidden up to the project root", () => {
+  const { top, cwd } = project("agy-names");
   const context = file(join(top, "GEMINI.md"));
   const skills = dir(join(cwd, ".agents/skills"));
-  const settings = dir(join(cwd, ".gemini"));
-  expect(hermeticShadowPaths("gemini", cwd).sort()).toEqual([context, skills, settings].sort());
-  const adapter = getAdapter("gemini", env("gemini", dir(join(root, "home-gemini-names"))));
-  const request: RunRequest = { agent: "gemini", prompt: "p", hermetic: true, sandboxed: true, autonomy: "read-only", model: "synthetic", cwd };
-  // An empty .gemini directory is hidden; one that holds settings is refused before launch.
+  const paths = hermeticShadowPaths("agy", cwd);
+  expect(paths).toContain(context);
+  expect(paths.some((path) => path === skills || skills.startsWith(`${path}/`))).toBe(true);
+  const adapter = getAdapter("agy", env("agy", dir(join(root, "home-agy-names"))));
+  const request: RunRequest = { agent: "agy", prompt: "p", hermetic: true, sandboxed: true, autonomy: "read-only", cwd };
   expect(() => adapter.validateRunRequest(request)).not.toThrow();
-  file(join(settings, "settings.json"));
-  expect(() => adapter.validateRunRequest(request)).toThrow("Gemini CLI");
 });

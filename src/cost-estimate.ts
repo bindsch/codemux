@@ -86,8 +86,7 @@ const ESTIMATE_ONLY: Readonly<Record<string, ModelPrice | DatedPrice>> = Object.
  * cache-write count, so its cached and total counts are always unknown. claude and zai report their own figure, on the run or
  * on the session's closing record. opencode, pi, cline, goose, and aider
  * report a cost when they have one, and a null there can mean several
- * models. Copilot sums the tokens of every model a run used. Gemini CLI's
- * output count leaves out thinking tokens, which Google bills as output.
+ * models. Copilot sums the tokens of every model a run used.
  * Droid reports `thinking_tokens` beside `output_tokens`, and no recorded
  * sample shows whether the output count includes them, so it is left out
  * until one does.

@@ -1,10 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import {
-  geminiResult,
-  parseGeminiResultEnvelope,
-  geminiUsageFromStats,
-  GEMINI_ANSWER_FIELD,
-} from "../src/result-envelope/gemini.js";
 import { gooseResult, parseGooseResultEnvelope } from "../src/result-envelope/goose.js";
 import {
   openhandsResult,
@@ -21,7 +15,7 @@ import type { RunRequest, RunResult } from "../src/types.js";
 import { GooseAdapter } from "../src/adapters/goose.js";
 import type { RunContext } from "../src/adapters/base.js";
 
-const request: RunRequest = { agent: "gemini", prompt: "p" };
+const request: RunRequest = { agent: "goose", prompt: "p" };
 const ok = (stdout: string): RunResult => ({
   stdout,
   stderr: "",
@@ -29,76 +23,11 @@ const ok = (stdout: string): RunResult => ({
   success: true,
 });
 
-describe("gemini --result-json", () => {
-  test("the answer-field table carries the parity agents", () => {
-    expect(RESULT_ANSWER_FIELD.gemini).toBe("response");
-    expect(RESULT_ANSWER_FIELD.copilot).toBe("content");
-    expect(RESULT_ANSWER_FIELD.goose).toBe("content");
-    expect(RESULT_ANSWER_FIELD.openhands).toBe("llm_message");
-    expect(RESULT_ANSWER_FIELD.aider).toBe("reply"); // codemux builds Aider's envelope
-  });
-
-  test("parses the envelope: response, session id, stats arithmetic", () => {
-    const stdout = JSON.stringify({
-      session_id: "0e0e0e0e-1111-2222-3333-444444444444",
-      response: "the answer",
-      stats: { input_tokens: 150, output_tokens: 40, cached: 50, total_tokens: 190 },
-    });
-    const parsed = parseGeminiResultEnvelope(stdout);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.envelope[GEMINI_ANSWER_FIELD]).toBe("the answer");
-    expect(parsed!.sessionId).toBe("0e0e0e0e-1111-2222-3333-444444444444");
-    // input_tokens includes the cache reads: the uncached input is 100.
-    expect(parsed!.usage).toEqual({
-      input_tokens: 100,
-      cached_input_tokens: 50,
-      output_tokens: 40,
-      total_tokens: 190,
-      cost_usd: null,
-    });
-  });
-
-  test("an inconsistent cache snapshot nulls the input and the total, never clamps", () => {
-    const usage = geminiUsageFromStats({ input_tokens: 10, output_tokens: 5, cached: 50 });
-    expect(usage.input_tokens).toBeNull();
-    expect(usage.total_tokens).toBeNull();
-    expect(usage.cached_input_tokens).toBe(50);
-    expect(usage.output_tokens).toBe(5);
-  });
-
-  test("stdout that is not the envelope fails the run loudly", () => {
-    const out = geminiResult(ok("not json at all"), request);
-    expect(out.success).toBe(false);
-    expect(out.exitCode).toBe(1);
-    expect(out.stderr).toContain("no result envelope");
-  });
-
-  test("an error result and an empty response fail even though the harness exited 0", () => {
-    const errored = geminiResult(
-      ok(JSON.stringify({ error: { message: "quota" }, stats: {} })),
-      request
-    );
-    expect(errored.success).toBe(false);
-    expect(errored.stderr).toContain("quota");
-    const empty = geminiResult(
-      ok(JSON.stringify({ response: "  \n", stats: {} })),
-      request
-    );
-    expect(empty.success).toBe(false);
-    expect(empty.stderr).toContain("no result text");
-  });
-
-  test("a good run re-emits the envelope with the codemux block", () => {
-    const out = geminiResult(
-      ok(JSON.stringify({ response: "done", stats: { input_tokens: 10, output_tokens: 2, cached: 0 } })),
-      request
-    );
-    expect(out.success).toBe(true);
-    const envelope = JSON.parse(out.stdout);
-    expect(envelope.response).toBe("done");
-    expect(envelope.codemux.agent).toBe("gemini");
-    expect(envelope.codemux.usage.input_tokens).toBe(10);
-  });
+test("the answer-field table carries the parity agents", () => {
+  expect(RESULT_ANSWER_FIELD.copilot).toBe("content");
+  expect(RESULT_ANSWER_FIELD.goose).toBe("content");
+  expect(RESULT_ANSWER_FIELD.openhands).toBe("llm_message");
+  expect(RESULT_ANSWER_FIELD.aider).toBe("reply"); // codemux builds Aider's envelope
 });
 
 describe("goose --result-json", () => {

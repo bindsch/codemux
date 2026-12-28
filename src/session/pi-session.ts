@@ -38,7 +38,7 @@
  *   session with that id.", and creates it:
  *   `SessionManager.create(cwd,sessionDir,{id:parsed.sessionId})`. One
  *   flag therefore resumes AND creates. That is the codemux-minted
- *   identity model (the gemini/claude one, not the deferred goose/kimi
+ *   identity model (the claude one, not the deferred goose/kimi
  *   one): codemux names a UUID before the first spawn and every turn
  *   carries the same `--session-id <minted>` — no first-turn special
  *   case, no adoption state.
@@ -94,7 +94,7 @@ export const PI_SESSION_FLOOR = featureFloor("pi", "sessions");
  * which is also the uuidv7 shape pi itself mints (createSessionId). Pi's
  * own validation accepts the wider alphanumeric class quoted in the
  * header, but codemux only ever names ids it minted, so the pattern pins
- * its own mint — the gemini/claude convention. */
+ * its own mint — the claude convention. */
 export const PI_SESSION_ID_PATTERN = sessionIdPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
 /**
@@ -128,7 +128,7 @@ export function piSessionCapabilities(): SessionCapabilities {
 
 /**
  * The session autonomy mapping, the run adapter's mapAutonomy verbatim
- * (the gemini/goose convention): every turn's process carries the same
+ * (the goose convention): every turn's process carries the same
  * tool boundary a run does, and a unit test pins the two together so
  * they cannot drift.
  */

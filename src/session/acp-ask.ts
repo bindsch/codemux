@@ -4,8 +4,8 @@
  * caller (Kimi, OpenCode, Goose, OpenHands at `--auto low`).
  *
  * The framing, the bounds and the permission answer are the transport the
- * Gemini and Cline drivers already use (gemini-acp.ts). This module adds
- * what the four share on top of it: a harness name in the error texts, a
+ * Cline driver uses (acp-transport.ts). This module adds
+ * what the four share on top of it: a
  * request the transport has no method for (`session/set_mode`,
  * `session/set_config_option`), and the order of one turn: initialize,
  * open or reopen the session, configure it, prompt.
@@ -18,24 +18,23 @@
  * acp_impl/agent/base_agent.py load_session). Updates that arrive before
  * the prompt is sent are never taken for the turn's.
  */
-import { GeminiAcpTransport, MAX_GEMINI_ACP_LINE_BYTES, type GeminiAcpHost, type GeminiAcpPermission } from "./gemini-acp.js";
+import { AcpTransport, MAX_ACP_LINE_BYTES, type AcpHost, type AcpPermission } from "./acp-transport.js";
 
 type JsonObject = Record<string, unknown>;
 const record = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** The shared transport with the harness's own name in its errors and one generic request. */
-export class NamedAcpTransport extends GeminiAcpTransport {
+/** The shared transport with one generic request. */
+export class NamedAcpTransport extends AcpTransport {
   private serial = 0;
   private readonly calls = new Map<string, { method: string; resolve(result: JsonObject): void; reject(error: Error): void }>();
   private ended: Error | null = null;
 
-  constructor(private readonly label: string, private readonly named: GeminiAcpHost) {
-    super({ ...named, onFailure: (error) => {
-      const mapped = new Error(error.message.replaceAll("Gemini ACP", `${label} ACP`));
-      this.ended = mapped;
-      for (const call of this.calls.values()) call.reject(mapped);
+  constructor(label: string, private readonly named: AcpHost) {
+    super(label, { ...named, onFailure: (error) => {
+      this.ended = error;
+      for (const call of this.calls.values()) call.reject(error);
       this.calls.clear();
-      named.onFailure?.(mapped);
+      named.onFailure?.(error);
     } });
   }
 
@@ -46,8 +45,8 @@ export class NamedAcpTransport extends GeminiAcpTransport {
     return new Promise((resolve, reject) => {
       this.calls.set(id, { method, resolve, reject });
       const wire = `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`;
-      if (Buffer.byteLength(wire) > MAX_GEMINI_ACP_LINE_BYTES || !this.named.write(wire)) {
-        this.close(new Error(`Gemini ACP ${method} could not be written`));
+      if (Buffer.byteLength(wire) > MAX_ACP_LINE_BYTES || !this.named.write(wire)) {
+        this.close(new Error(`${this.label} ACP ${method} could not be written`));
       }
     });
   }
@@ -86,7 +85,7 @@ export interface AcpAskTurnHost {
   configure?(call: (method: string, params: JsonObject) => Promise<JsonObject>, sessionId: string): Promise<void>;
   /** One update of the prompt that is running. */
   onUpdate(update: JsonObject, raw: string): void;
-  ask(request: GeminiAcpPermission): Promise<"allow" | "deny"> | "allow" | "deny";
+  ask(request: AcpPermission): Promise<"allow" | "deny"> | "allow" | "deny";
   onFailure(error: Error): void;
 }
 
@@ -113,14 +112,6 @@ export class AcpAskTurn {
    * turn stopped being the open one on the way. Rejects with the
    * harness's error. */
   async run(text: string): Promise<JsonObject | null> {
-    try { return await this.dialogue(text); }
-    catch (error) {
-      // The transport words its errors for the harness it was written for.
-      throw new Error((error instanceof Error ? error.message : String(error)).replaceAll("Gemini ACP", `${this.host.label} ACP`));
-    }
-  }
-
-  private async dialogue(text: string): Promise<JsonObject | null> {
     const host = this.host;
     const initialized = await this.transport.initialize();
     if (!host.current()) return null;
@@ -164,7 +155,7 @@ export class AcpAskTurn {
 /** Whether a serialized prompt fits one ACP frame. */
 export function acpPromptDeliverable(text: string, sessionId: string): boolean {
   const wire = `${JSON.stringify({ jsonrpc: "2.0", id: Number.MAX_SAFE_INTEGER, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } })}\n`;
-  return Buffer.byteLength(wire) <= MAX_GEMINI_ACP_LINE_BYTES;
+  return Buffer.byteLength(wire) <= MAX_ACP_LINE_BYTES;
 }
 
 /** The text of an `agent_message_chunk` update, or null for every other update. */

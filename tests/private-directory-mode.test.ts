@@ -2,7 +2,7 @@
 // swapped for a link between the mkdir and the chmod had its target's mode
 // changed (review of 2.3.3, and of 2026-12-28).
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { ensureAgyLinkParent } from "../src/agy-auth.js";
 import { makePrivateDirectory, tightenOwnDirectory } from "../src/own-directory.js";
@@ -64,6 +64,30 @@ test("the repair of an unreadable directory never follows a link in its place, a
   expect(() => tightenUnreadableDirectory(link)).toThrow(`run: chmod 700 '${link}'`);
   expect(mode(outside)).toBe(0o755);
   expect(lstatSync(link).isSymbolicLink()).toBe(true);
+});
+
+test.each(["darwin", "linux"] as const)("the calls on %s: none follows a link, and a descriptor is always closed", (platform) => {
+  const run = (fails: boolean): string[] => {
+    const made: string[] = [];
+    const calls = {
+      lchmodSync: (path: string, to: number) => { made.push(`lchmod ${path} ${to.toString(8)}`); },
+      openSync: (path: string, flags: number) => {
+        const { O_DIRECTORY, O_NOFOLLOW } = constants;
+        made.push(`open ${path} ${(flags & O_DIRECTORY) !== 0 && (flags & O_NOFOLLOW) !== 0}`);
+        return 7;
+      },
+      chmodSync: (path: string, to: number) => { made.push(`chmod ${path} ${to.toString(8)}`); if (fails) throw new Error("EPERM"); },
+      closeSync: (fd: number) => { made.push(`close ${fd}`); },
+      lstatSync: () => ({ isDirectory: () => true, mode: fails ? 0o40300 : 0o40700 }),
+    } as unknown as NonNullable<Parameters<typeof tightenUnreadableDirectory>[2]>;
+    const repair = () => tightenUnreadableDirectory("/x", platform, calls);
+    if (fails) expect(repair).toThrow("run: chmod 700 '/x'");
+    else repair();
+    return made;
+  };
+  const expected = platform === "darwin" ? ["lchmod /x 700"] : ["open /x true", "chmod /proc/self/fd/7 700", "close 7"];
+  expect(run(false)).toEqual(expected);
+  expect(run(true)).toEqual(expected);
 });
 
 test("no module that prepares a directory a child or a caller can change sets a mode by path", () => {

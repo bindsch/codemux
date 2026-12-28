@@ -1,6 +1,6 @@
 // The caller's side of a harness permission request, for the drivers whose
 // harness asks over its own wire and waits for an answer (ACP
-// `session/request_permission` on Gemini and Cline). The driver hands each
+// `session/request_permission` on Cline). The driver hands each
 // native request to `ask`, which emits `permission_request` and resolves
 // when the caller answers with `permission_decision`, when
 // `--permission-timeout` runs out, or when the turn ends.

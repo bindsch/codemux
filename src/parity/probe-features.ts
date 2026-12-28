@@ -100,8 +100,7 @@ export const REFUSAL_FEATURE: readonly RefusalFeature[] = [
   { file: "src/codex-no-tools.ts", message: "cannot prepare its native model catalog", feature: "run.tools-none.writable-autonomy.plain" },
   { file: "src/codex-no-tools.ts", message: "requires a sandbox-readable catalog file", feature: "run.tools-none.writable-autonomy.plain" },
   { file: "src/codex-no-tools.ts", message: "requires verified Codex", feature: "run.tools-none.writable-autonomy.plain" },
-  { file: "src/adapters/gemini.ts", message: "gemini cannot set provider max-context-tokens", feature: "run.provider-override.max-context-tokens.compacts" },
-  ...(["agy", "droid", "gemini", "openhands"] as const).map((name): RefusalFeature => ({
+  ...(["agy", "droid", "openhands"] as const).map((name): RefusalFeature => ({
     file: `src/adapters/${name}.ts`, message: "requires an explicit --cwd owned by this run", feature: "run.hermetic.without-cwd",
   })),
 ];

@@ -18,9 +18,8 @@
  *   `getPermissionsDeny` merges that list into every permission check.
  * - The deny match is exact string equality against the tool name
  *   (execution_denied), so excluding the whole CORE_TOOLS list removes
- *   every built-in tool definition from the model's set — the gemini
- *   deny-rule semantics (src/gemini-policy.ts) without needing a policy
- *   file, because the carrier is argv and rides every spawn.
+ *   every built-in tool definition from the model's set — this
+ *   needs no policy file, because the carrier is argv and rides every spawn.
  * - `--max-tool-calls 0` is NOT a carrier: RunBudgetEnforcer's
  *   tickToolCall ABORTS the run when the budget is exhausted, so it
  *   would fail every turn instead of denying tool use.

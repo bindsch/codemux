@@ -142,7 +142,7 @@ export function claudeStreamAnswer(stdout: string): ClaudeStreamAnswer {
       continue;
     }
     // A user frame of the agent's own conversation after a result starts
-    // the next turn (review 24), the rule the copilot, gemini and qwen
+    // the next turn (review 24), the rule the copilot and qwen
     // readers apply. Claude Code writes such a frame only with
     // `--replay-user-messages`. The run's result is then the last
     // turn's, and that turn owes one.

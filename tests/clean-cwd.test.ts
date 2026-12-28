@@ -23,7 +23,7 @@ describe("assertCleanInstructionFiles", () => {
       // range the harnesses search.
       writeFileSync(join(root, "GEMINI.md"), "operator text");
       expect(() =>
-        assertCleanInstructionFiles("gemini", join(root, "repo", "pkg"), ["GEMINI.md"])
+        assertCleanInstructionFiles("agy", join(root, "repo", "pkg"), ["GEMINI.md"])
       ).not.toThrow();
     } finally {
       cleanUp();
@@ -35,7 +35,7 @@ describe("assertCleanInstructionFiles", () => {
     try {
       writeFileSync(join(root, "repo", "pkg", "GEMINI.md"), "operator text");
       expect(() =>
-        assertCleanInstructionFiles("gemini", join(root, "repo", "pkg"), ["GEMINI.md"])
+        assertCleanInstructionFiles("agy", join(root, "repo", "pkg"), ["GEMINI.md"])
       ).toThrow(UsageRefusalError);
     } finally {
       cleanUp();
@@ -64,7 +64,7 @@ describe("assertCleanInstructionFiles", () => {
     try {
       symlinkSync("/nowhere/at/all", join(root, "repo", "pkg", "GEMINI.md"));
       expect(() =>
-        assertCleanInstructionFiles("gemini", join(root, "repo", "pkg"), ["GEMINI.md"])
+        assertCleanInstructionFiles("agy", join(root, "repo", "pkg"), ["GEMINI.md"])
       ).toThrow(UsageRefusalError);
     } finally {
       cleanUp();
@@ -132,7 +132,7 @@ describe("assertCleanInstructionFiles", () => {
       dirname: cleanCwdHost.dirname,
     };
     expect(() =>
-      assertCleanInstructionFiles("gemini", "/x/proj/deep/leaf", ["GEMINI.md"], host)
+      assertCleanInstructionFiles("agy", "/x/proj/deep/leaf", ["GEMINI.md"], host)
     ).not.toThrow();
     expect(directories).toBe(3);
     expect(seen).toContain("/x/proj/deep/leaf/GEMINI.md");

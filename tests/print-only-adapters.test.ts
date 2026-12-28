@@ -157,7 +157,7 @@ test("Zai CLI preview needs neither a key file nor an environment credential", a
   } finally { fake.cleanup(); fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test.each(["pi", "qwen", "gemini", "copilot"] as const)("%s preview preserves provider and effort artifact paths", (agent) => {
+test.each(["pi", "qwen", "copilot"] as const)("%s preview preserves provider and effort artifact paths", (agent) => {
   const adapter = getAdapter(agent, { HOME: "/synthetic/preview-home", PATH: "",
     [`CODEMUX_${agent.toUpperCase()}_PROVIDER_BASE_URL`]: "https://provider.example/v1",
     [`CODEMUX_${agent.toUpperCase()}_PROVIDER_API_KEY`]: "synthetic",
@@ -169,7 +169,6 @@ test.each(["pi", "qwen", "gemini", "copilot"] as const)("%s preview preserves pr
     const prepared = adapter.prepareTuiEnvironment("test-model", "read-only", "high", true, [], true);
     if (agent === "pi") expect(prepared.env.PI_CODING_AGENT_DIR).toContain("preview");
     if (agent === "qwen") expect(prepared.env.QWEN_CODE_SYSTEM_SETTINGS_PATH).toContain("preview");
-    if (agent === "gemini") expect(prepared.env.GEMINI_CLI_HOME).toContain("preview");
     if (agent === "copilot") expect(prepared.env.COPILOT_PROVIDERS_CONFIG).toContain("preview");
     prepared.finalize();
   } finally { restore(); }

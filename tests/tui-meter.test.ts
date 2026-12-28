@@ -27,7 +27,7 @@ function meter(agent: AgentId, env: NodeJS.ProcessEnv, input: Partial<TuiMeterIn
 }
 
 describe("the TUI launch's provider meter", () => {
-  test.each(["claude", "codex", "aider", "opencode", "gemini", "openhands"] as const)("%s: a launch with no meter-kept cap and no spend limit gets no meter and is not a metered launch", (agent) => {
+  test.each(["claude", "codex", "aider", "opencode", "openhands"] as const)("%s: a launch with no meter-kept cap and no spend limit gets no meter and is not a metered launch", (agent) => {
     for (const env of [{ PATH: "", HOME: "/nonexistent-home" }, environment(agent)]) {
       const adapter = getAdapter(agent, env);
       expect(openTuiMeter(adapter, plain)).toBeNull();
@@ -41,7 +41,7 @@ describe("the TUI launch's provider meter", () => {
   const variable = (cap: string) => cap === "maxOutputTokens" ? "MAX_OUTPUT_TOKENS" : "MAX_CONTEXT_TOKENS";
 
   // Live TUI launches, 2026-12-23 (Linux). Droid's context cap has none: its TUI asks for a Factory login.
-  const PROVEN = ["agy:maxContextTokens", "agy:maxOutputTokens", "aider:maxContextTokens", "codex:maxOutputTokens", "gemini:maxContextTokens", "openhands:maxContextTokens", "openhands:maxOutputTokens"];
+  const PROVEN = ["agy:maxContextTokens", "agy:maxOutputTokens", "aider:maxContextTokens", "codex:maxOutputTokens", "openhands:maxContextTokens", "openhands:maxOutputTokens"];
   test("the caps a TUI launch keeps are the ones a live TUI launch proved, and each is a meter cap", () => {
     expect(capCases.map(([agent, cap]) => `${agent}:${cap}`).sort()).toEqual(PROVEN);
     expect(Object.entries(TUI_METER_CAPS).flatMap(([agent, caps]) => caps!.map((cap) => `${agent}:${cap}`)).sort()).toEqual(PROVEN);
@@ -84,7 +84,7 @@ describe("the TUI launch's provider meter", () => {
       .toThrow("codex carries its provider token cap through codemux's provider meter, a loopback HTTP proxy, and refuses --sandbox-no-net");
   });
 
-  test.each(["aider", "cline", "copilot", "droid", "goose", "gemini", "kimi", "openhands", "qwen", "agy"] as const)("%s: --max-budget-usd is kept on a provider override and refused on the harness's own login", async (agent) => {
+  test.each(["aider", "cline", "copilot", "droid", "goose", "kimi", "openhands", "qwen", "agy"] as const)("%s: --max-budget-usd is kept on a provider override and refused on the harness's own login", async (agent) => {
     const opened = meter(agent, environment(agent, PRICE), { maxBudgetUsd: 1.5 });
     expect(opened).not.toBeNull();
     const lines = await opened!.end();

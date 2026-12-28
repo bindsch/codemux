@@ -169,7 +169,7 @@ function expandSymlinkComponents(target: string): string | null {
 
 /** Directories whose contents run code without anyone running it on
  * purpose: git hooks and config, the harnesses' project settings (claude
- * `hooks`, codex and gemini config, cursor rules and MCP), editor tasks
+ * `hooks`, codex and Antigravity config, cursor rules and MCP), editor tasks
  * that run on folder open, and husky's git hooks. A component match
  * anywhere in the path denies at medium. Claude Code's own sensitive-path
  * set (`.git`, `.claude`, `.vscode`, `.idea`) is the floor; the rest are

@@ -1,5 +1,5 @@
 /** A stdout fold for a JSONL wire whose tool payloads would otherwise ride
- * the capture (lane AN1): gemini and qwen runs read their stream-json wire
+ * the capture (lane AN1): qwen runs read their stream-json wire
  * for the complete answer, and that wire also carries every tool result.
  * A line whose opening names a dropped kind is shed as it streams, never
  * held whole; a dropped kind may leave a short marker line in its place

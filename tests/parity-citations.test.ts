@@ -8,7 +8,7 @@ test("the cited test of every supported broad cell names the feature", () => {
 });
 
 test("the check refuses a test of another feature", () => {
-  expect(citationProblem("session.provider-override", "describe('gemini session', () => { resume(); })")).toContain("override");
+  expect(citationProblem("session.provider-override", "describe('qwen session', () => { resume(); })")).toContain("override");
   expect(citationProblem("tui.model", "the provider override maps the model for kimi")).toContain("never names tui");
   expect(citationProblem("tui.model", "kimi tui --model")).toBeNull();
   expect(citationProblem("run.hermetic.any-cwd", "copilot hermetic home links the login")).toContain("cwd");

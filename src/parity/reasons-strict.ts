@@ -44,8 +44,6 @@ export const STRICT_SUPPORTED = {
   openhands: headless("OpenHands 1.16.0", "Linux", OVERRIDE, "Strict grants the launcher's virtual environment read-only."),
   goose: headless("Goose 1.50.1", "Linux", OVERRIDE, "Strict grants Goose's directories under the XDG state and data roots."),
   kimi: headless("Kimi 2.7.2", "macOS", LOGIN, "Every strict Kimi launch runs from a private Kimi home that receives copies of the operator's config.toml, mcp.json, and AGENTS.md. Codemux grants that home, the operator's credentials directory, and the refresh-lock directory beside it, and nothing else under the operator's .kimi-code directory; the login stays shared because Kimi's 15-minute access token needs its rotating refresh token. For the native binary, which scode knows by name, scode itself also opens the operator's .kimi-code directory (its harness-state rule, as for Claude and Codex); the probe ran that binary. The npm package form gets codemux's three grants only and has fixture coverage only.", "2026-12-11"),
-  gemini: headless("Gemini 0.60.0", "Linux", "through the provider override on a loopback stand-in provider that answers OK (a sandbox probe; no model and no Google login were involved)",
-    "Every strict Gemini launch runs from a private home that inherits the settings file and receives an access-token-only copy of the login, because strict grants nothing under the operator's .gemini directory. Runs and checks need scode 0.6.7 or newer for it; an older scode refuses them with exit 64. The login path has fixture coverage only."),
 };
 /** The TUI cells. Supported only with a live TUI answer under strict. */
 export const STRICT_TUI = {
@@ -65,8 +63,6 @@ export const STRICT_TUI = {
   qwen: tuiOk("Qwen 0.24.0", "Linux", "0.7.0", OVERRIDE, STRICT_HOME_TUI),
   goose: tuiOk("Goose 1.50.1", "Linux", "0.7.0", OVERRIDE,
     "An override TUI starts `goose session`: bare `goose` with no Goose config file opens the provider setup screen and ignores the override."),
-  gemini: tuiOk("Gemini 0.60.0", "Linux", "0.7.0",
-    "through the provider override on a loopback stand-in provider that answers the probe word (a sandbox probe; no model and no Google login were involved)", STRICT_HOME_TUI),
   droid: limitation(
     "Interactive Droid asks for a Factory account login before it accepts a prompt, also under a provider override, and no probe machine holds that login. The Droid TUI launch uses the same sandbox builder and strict runtime grants as run, check, and session, which answered OK live through the override. The remaining gap is a live TUI answer under strict from a signed-in Droid.",
     "2026-12-13, Droid 0.221.0 on Linux with scode 0.7.0: codemux check --tui under --sandbox-strict through the provider override stopped at 'Please login with your Factory account' (exit 1: the harness asks for a login). The same screen appeared without strict on 2026-12-09, and on macOS on 2026-12-12, where Droid is not signed in either. tests/sandbox-strict-grants.test.ts covers the grants by fixture.",

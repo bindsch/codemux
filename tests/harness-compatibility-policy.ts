@@ -38,7 +38,7 @@ describe("current harness documentation and the version gate agree", () => {
       .filter((line) => line.startsWith("| ") && !line.startsWith("| ---"))
       .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()))
       .filter((cells) => cells[0] !== "Harness");
-    expect(rows).toHaveLength(16);
+    expect(rows).toHaveLength(15);
     expect(new Set(rows.map((cells) => cells[1])).size).toBe(rows.length);
     return new Map(rows.map((cells) => [cells[1]!, cells]));
   }
@@ -55,7 +55,7 @@ describe("current harness documentation and the version gate agree", () => {
 
   test("historical installation never invents a version gate", async () => {
     const rows = await documentedContracts();
-    const ungated = ["goose", "gemini", "pi", "qwen"];
+    const ungated = ["goose", "pi", "qwen"];
     for (const agent of ungated) {
       expect(rows.get(agent)?.[2], agent).toBe("none");
       expect(rows.get(agent)?.[3], agent).toBe("none");

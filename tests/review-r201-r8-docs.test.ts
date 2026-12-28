@@ -11,7 +11,7 @@ test("the session exit contract describes expected interrupted turns", () => {
 test("native token totals need not expose the input/cache split", () => {
   const doc = read("docs/session-protocol.md");
   expect(doc).toContain("known native total can remain available");
-  expect(doc).toContain("split is unknown (for example, Gemini ACP)");
+  expect(doc).toContain("split is unknown");
 });
 test("Pi session model selection includes the provider environment", () => {
   expect(read("docs/sessions.md")).toContain("from `--model` or `CODEMUX_PI_PROVIDER_MODEL`");

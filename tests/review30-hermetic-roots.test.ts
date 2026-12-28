@@ -7,7 +7,7 @@
  *    ended at any `.git` entry, so a run from `<repo>/sub` with such an
  *    entry kept the plain `aider` command, and aider loaded
  *    `<repo>/.aider.conf.yml` and `<repo>/.env`.
- * 2. The walk below the working directory (Gemini, Cursor) did not enter a
+ * 2. The walk below the working directory (Cursor) did not enter a
  *    subdirectory that is a link, so an instruction file read through the
  *    link was not hidden.
  * Fixture trees only: no harness and no sandbox is started.
@@ -84,14 +84,14 @@ test("the walk below the working directory lists a subdirectory that is a link, 
   const base = join(root, "links"), cwd = join(base, "project"), outside = join(base, "outside");
   validGitDirectory(join(cwd, ".git"));
   mkdirSync(join(outside, "deep"), { recursive: true });
-  writeFileSync(join(outside, "GEMINI.md"), "instructions outside the project\n");
-  writeFileSync(join(outside, "deep", "GEMINI.md"), "more\n");
+  writeFileSync(join(outside, "CLAUDE.md"), "instructions outside the project\n");
+  writeFileSync(join(outside, "deep", "CLAUDE.md"), "more\n");
   symlinkSync(outside, join(cwd, "sub"));
   // Links that lead back into the tree, to a second name of one target, and to nothing.
   symlinkSync(cwd, join(cwd, "loop"));
   symlinkSync(outside, join(cwd, "sub2"));
   symlinkSync(join(base, "absent"), join(cwd, "dangling"));
-  expect(hermeticShadowPaths("gemini", cwd)).toEqual([join(cwd, "sub", "GEMINI.md"), join(cwd, "sub", "deep", "GEMINI.md")]);
+  expect(hermeticShadowPaths("cursor", cwd)).toEqual([join(cwd, "sub", "CLAUDE.md"), join(cwd, "sub", "deep", "CLAUDE.md")]);
   // A tree of links past the bound still refuses the launch.
-  expect(() => hermeticShadowPaths("gemini", cwd, 2)).toThrow("found more than 2 directories below");
+  expect(() => hermeticShadowPaths("cursor", cwd, 2)).toThrow("found more than 2 directories below");
 });

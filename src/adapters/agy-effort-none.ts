@@ -15,9 +15,7 @@
  * that takes a thinking budget the meter replaces that field with
  * `thinkingConfig {thinkingBudget: 0}`, the Gemini API's off value
  * (src/provider-meter/policy.ts applyGeminiThinkingOff). The models are
- * the ones the Gemini adapter turns thinking off on, for the same reason:
- * a level family's lowest level still thinks (src/gemini-settings.ts
- * GEMINI_NONE_MODELS).
+ * AGY_NONE_MODELS below.
  *
  * Everywhere else `none` keeps its old meaning: no effort setting, the
  * same exit code, and one warning line. That is agy's own login (no
@@ -25,8 +23,14 @@
  * there only for a token or spend limit, and it does not rewrite the
  * thinking setting), and any other model.
  */
-import { GEMINI_NONE_MODELS } from "../gemini-settings.js";
 import type { NoneLaunch } from "../types.js";
+
+/** The models whose thinking the meter can turn off: a thinking budget of 0
+ * on Gemini 2.5 Flash-Lite. Not Gemini 2.5 Flash: Gemini CLI 0.60.0 resolved
+ * that name to gemini-3.5-flash (a live request on 2026-12-11). Gemini 2.5
+ * Pro takes no budget below 128, and the Gemini 3 models take a level whose
+ * lowest value still thinks. */
+export const AGY_NONE_MODELS = ["gemini-2.5-flash-lite"] as const;
 
 /** The model name agy puts in a Gemini API request path for `--model
  * <model>`. A plain name is itself. A `gemini-api://` URL gives what
@@ -50,8 +54,8 @@ export function agyNoneFallback(model: string | undefined, override: boolean, la
   if (!override) return "agy has no setting that turns thinking off on its own login";
   if (launch !== "run" && launch !== "check") return "codemux turns agy's thinking off in its provider meter on run and check only";
   const name = agyRequestModel(model);
-  return name !== null && (GEMINI_NONE_MODELS as readonly string[]).includes(name) ? null
-    : `thinking could not be turned off on model '${model ?? "default"}' (it can on ${GEMINI_NONE_MODELS.join(", ")})`;
+  return name !== null && (AGY_NONE_MODELS as readonly string[]).includes(name) ? null
+    : `thinking could not be turned off on model '${model ?? "default"}' (it can on ${AGY_NONE_MODELS.join(", ")})`;
 }
 
 /** The models the meter sends with thinking off for a run with `--effort none`. */

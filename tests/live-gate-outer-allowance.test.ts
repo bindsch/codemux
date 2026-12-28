@@ -74,16 +74,13 @@ describe("the live gate's own bound on a row", () => {
 
   // Review of the parity merge, round 2, finding 2: an experiment launch
   // passes the launch gate a second time (the experiment's own floor), and
-  // each time asks scode for its version first. Gemini has no contract, so
-  // its version is read there, under 30 s and then 90 s.
-  test("an experiment row covers the second launch gate, and Gemini's own version read", () => {
+  // each time asks scode for its version first.
+  test("an experiment row covers the second launch gate", () => {
     const experiment = (agent: AgentId) => outerAllowanceSeconds(agent, 600, 1, undefined, { experiment: true });
     expect(experiment("kimi") - outerAllowanceSeconds("kimi", 600)).toBe(120 + 120);
     expect(experiment("cursor") - outerAllowanceSeconds("cursor", 600)).toBe(120 + 20);
-    expect(experiment("gemini") - outerAllowanceSeconds("gemini", 600)).toBe(120 + 120);
     const arms = readFileSync(join(import.meta.dir, "../src/launch/experiment-arms.ts"), "utf8");
     expect(arms.match(/await assertHarnessSupported\(/g)).toHaveLength(1);
-    expect(arms.match(/await readUncontractedHarnessVersion\(/g)).toHaveLength(1);
     const run = readFileSync(join(import.meta.dir, "../scripts/live-gate/run.ts"), "utf8");
     expect(run).toContain('experiment: letter === "G"');
   });

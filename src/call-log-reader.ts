@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { REMOVED_AGENTS } from "./removed-agents.js";
 import { timestampValid } from "./calendar.js";
 import { SCODE_TRUST_LEVELS } from "./sandbox.js";
 import { AGENT_IDS, AUTONOMY_LEVELS } from "./types.js";
@@ -46,8 +47,9 @@ const CALL_RECORD_KINDS: ReadonlySet<string> = new Set(CALL_RECORD_KIND_NAMES);
 // one definition in types.ts, never a second list). Anything else makes the
 // line malformed — counted, skipped, never listed or summed (review round
 // 104) — because every consumer that trusts the record's shape (agent
-// filters, per-agent totals) assumes the id is one codemux can launch.
-const KNOWN_AGENT_IDS: ReadonlySet<string> = new Set(AGENT_IDS);
+// filters, per-agent totals) assumes the id is one codemux wrote: an agent
+// it can launch, or one that a later version removed.
+const KNOWN_AGENT_IDS: ReadonlySet<string> = new Set([...AGENT_IDS, ...REMOVED_AGENTS.map((agent) => agent.id)]);
 const KNOWN_AUTONOMY_LEVELS: ReadonlySet<string> = new Set(AUTONOMY_LEVELS);
 
 // Lines older than the field carry no cost_source (read as null, a cost

@@ -1,6 +1,6 @@
 // Review B1 and M4 (scratch/fix/review-owner-integration.md): the
 // retained-failure read keeps its ExperimentFailure type, and every relay
-// host -- gemini included -- is both read for a retained failure and
+// host is both read for a retained failure and
 // handed the catch-path failure, so its recording closes with a failure
 // record instead of a clean close.
 import { describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import { armExperimentFailure, retainedExperimentFailure } from "../src/launch/e
 import { ExperimentFailure, ExperimentFailureCode } from "../src/experiment-records.js";
 import type { RunRequest } from "../src/types.js";
 
-const RELAY_HOSTS: string[] = ["experimentKimi", "experimentOpencode", "experimentGemini", "experimentCopilot",
+const RELAY_HOSTS: string[] = ["experimentKimi", "experimentOpencode", "experimentCopilot",
   "experimentPi", "experimentQwen", "experimentChat"];
 
 function fakeHost(): { relay: { failureError: ExperimentFailure | null; failed: unknown[]; fail(error: unknown): void }; capturedOutput: string; hasOutput: boolean } {
@@ -30,7 +30,7 @@ describe("experiment arms cover every relay host", () => {
     const none: ExperimentFailure | null = retainedExperimentFailure(undefined);
     expect(none).toBeNull();
     const failure = new ExperimentFailure(ExperimentFailureCode.Protocol, "x");
-    const primary = retainedExperimentFailure({ experimentGemini: { relay: { failureError: failure } } } as unknown as RunContext)
+    const primary = retainedExperimentFailure({ experimentQwen: { relay: { failureError: failure } } } as unknown as RunContext)
       ?? new ExperimentFailure(ExperimentFailureCode.Protocol, "fallback");
     expect(primary.code).toBe(ExperimentFailureCode.Protocol);
     expect(primary.message).toContain("x");

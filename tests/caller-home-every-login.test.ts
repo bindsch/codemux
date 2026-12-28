@@ -20,7 +20,6 @@ const LOGINS: Partial<Record<AgentId, { source: string; place: string; text?: st
   codex: { source: ".codex/auth.json", place: ".codex/auth.json" },
   cursor: { source: mac ? ".cursor/auth.json" : ".config/cursor/auth.json", place: mac ? ".cursor/auth.json" : ".config/cursor/auth.json" },
   droid: { source: ".factory/auth.json", place: ".factory/auth.json" },
-  gemini: { source: ".gemini/oauth_creds.json", place: ".gemini/oauth_creds.json" },
   kimi: { source: ".kimi-code/credentials/kimi-code.json", place: ".kimi-code/credentials" },
   opencode: { source: ".local/share/opencode/auth.json", place: ".local/share/opencode/auth.json" },
   pi: { source: ".pi/agent/auth.json", place: ".pi/agent/auth.json" },

@@ -4,14 +4,13 @@ import { join } from "node:path";
 import { OpenHandsAdapter } from "../src/adapters/openhands.js";
 import { createHermeticCheckPlan } from "../src/check-hermetic-plan.js";
 import { ExperimentFailure } from "../src/experiment-records.js";
-import { GEMINI_CHAINED_MODELS, geminiSettingsWithEffort } from "../src/gemini-settings.js";
 import { OPENHANDS_AGENT_SETTINGS } from "../src/openhands-agent-settings.js";
 import { OPENHANDS_EXPERIMENT_PREFIX, OPENHANDS_EXPERIMENT_SCHEMA, openhandsRebuiltParameters } from "../src/openhands-experiment-run.js";
 import type { RunRequest } from "../src/types.js";
 
 // Review round 9, group O: OpenHands key carriage (O1), the experiment
 // check's control home (O2), the schema rebuild's stated limits (O3),
-// Gemini effort on a provider model named gemini-* (O4), and the documents
+// and the documents
 // (O5 is pinned in tests/openhands-review3.test.ts; O6 and O7 here).
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const dispose of cleanup.splice(0).reverse()) dispose(); });
@@ -98,27 +97,12 @@ describe("O3: the schema rebuild refuses an object-typed property, and the comme
   });
 });
 
-describe("O4: gemini --effort reaches a provider model named gemini-* outside the built-in alias chains", () => {
-  const overrides = (model: string) => (geminiSettingsWithEffort({}, "low", model).modelConfigs as { customOverrides: { match: { model: string };
-    modelConfig: { generateContentConfig: { thinkingConfig: unknown } } }[] }).customOverrides;
-
-  test("such a model gets an override of its own; a chained model does not", () => {
-    const custom = overrides("gemini-proxy-large");
-    expect(custom).toHaveLength(3);
-    expect(custom[2]).toEqual({ match: { model: "gemini-proxy-large" }, modelConfig: { generateContentConfig: { thinkingConfig: { thinkingLevel: "LOW" } } } });
-    // A Gemini 2 name outside the chains takes a budget, as its family does.
-    expect(overrides("gemini-2.5-pro-preview-06-05")[2]!.modelConfig.generateContentConfig.thinkingConfig).toEqual({ thinkingBudget: 1024 });
-    for (const model of GEMINI_CHAINED_MODELS) expect(overrides(model), model).toHaveLength(2);
-    expect(GEMINI_CHAINED_MODELS.has("gemini-2.5-pro") && GEMINI_CHAINED_MODELS.has("gemini-3.5-flash")).toBe(true);
-  });
-});
-
 describe("O6 and O7: the documents state the code", () => {
   test("the release gate counts the meter-read harnesses it names", () => {
     const row = read("docs/RELEASE-GATE.md").split("\n").find((line) => line.startsWith("| H | "))!;
     const names = row.match(/Probe H applies to ([a-z/]+),/)![1]!.split("/");
-    expect(names).toHaveLength(15);
-    expect(row).toContain("the first six on the served-model evidence of their own result envelopes, agy on its own conversation record, and the other eight");
+    expect(names).toHaveLength(14);
+    expect(row).toContain("the first five on the served-model evidence of their own result envelopes, agy on its own conversation record, and the other eight");
     expect(row).toContain("on those eight.");
     expect(row).not.toContain("those seven");
   });

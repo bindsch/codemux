@@ -6,7 +6,6 @@ import { parseCodexEventStream } from "../src/result-envelope/codex-stream.js";
 import { parseCopilotResultEnvelope } from "../src/result-envelope/copilot.js";
 import { parseCursorResultEnvelope } from "../src/result-envelope/cursor.js";
 import { parseDroidResultEnvelope } from "../src/result-envelope/droid.js";
-import { parseGeminiResultEnvelope } from "../src/result-envelope/gemini.js";
 import { parseGooseResultEnvelope } from "../src/result-envelope/goose.js";
 import { parseOpenhandsResultEnvelope } from "../src/result-envelope/openhands.js";
 import { parsePiResultEnvelope } from "../src/result-envelope/pi.js";
@@ -29,7 +28,6 @@ const parsers: [string, (text: string) => unknown, Frame[]][] = [
   ["cursor", parseCursorResultEnvelope, [{ type: "assistant", message: { content: [{ type: "text", text: "answer" }] } },
     { type: "result", result: "answer", usage: { inputTokens: 2 } }]],
   ["droid", parseDroidResultEnvelope, [{ type: "completion", finalText: "answer", usage: { input_tokens: 2 } }]],
-  ["gemini", parseGeminiResultEnvelope, [{ response: "answer", stats: { input_tokens: 2 }, error: { message: "error" } }]],
   ["goose", parseGooseResultEnvelope, [{ role: "assistant", content: [{ type: "text", text: "answer" }],
     metadata: { inference: { resolvedModel: "model" }, usage: { inputTokens: 2 } } }]],
   ["openhands", parseOpenhandsResultEnvelope, [{ kind: "MessageEvent", source: "agent", llm_message: { content: [{ type: "text", text: "answer" }] } },

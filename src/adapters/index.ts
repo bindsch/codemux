@@ -9,7 +9,6 @@ import { CopilotAdapter } from "./copilot.js";
 import { CursorAdapter } from "./cursor.js";
 import { DroidAdapter } from "./droid.js";
 import { GooseAdapter } from "./goose.js";
-import { GeminiAdapter } from "./gemini.js";
 import { KimiAdapter } from "./kimi.js";
 import { OpenHandsAdapter } from "./openhands.js";
 import { OpencodeAdapter } from "./opencode.js";
@@ -36,7 +35,6 @@ const adapterFactories: Readonly<Record<AgentId, AdapterFactory>> = Object.freez
   cursor: (env) => new CursorAdapter(undefined, env),
   droid: (env) => new DroidAdapter(env),
   goose: (env) => new GooseAdapter(env),
-  gemini: (env) => new GeminiAdapter(env),
   kimi: (env) => new KimiAdapter(env),
   openhands: (env) => new OpenHandsAdapter(env),
   opencode: (env) => new OpencodeAdapter(env),

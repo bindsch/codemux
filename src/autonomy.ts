@@ -177,21 +177,6 @@ export const AUTONOMY_EQUIVALENCE: Record<AgentId, AutonomyMapping> = {
     sessions: "a session turn at low runs over `goose acp`, where the approve mode asks the caller before every tool call; `goose run` has nobody to ask and refuses the call",
     notes: "mapped via env wrapper",
   },
-  gemini: {
-    byLevel: {
-      "read-only": "--approval-mode plan",
-      low: "--approval-mode default",
-      medium: "--approval-mode yolo",
-      high: "--approval-mode yolo",
-    },
-    carrier: {
-      "read-only": "native",
-      low: "native",
-      medium: "native",
-      high: "native",
-    },
-    notes: "medium/high share yolo; medium requires scode for edits and shell commands",
-  },
   kimi: {
     byLevel: {
       "read-only": "--plan",

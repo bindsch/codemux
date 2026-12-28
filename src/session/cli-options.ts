@@ -63,7 +63,7 @@ export function registerSessionOptions(command: Command, defaultAgent: string, s
     )
     .option(
       "--print-sandbox",
-      "Print scode argv for the session child, or a representative per-turn command for Aider, Cline, Copilot, Cursor, Droid, Gemini, Goose, Kimi, OpenCode, OpenHands, Pi, or Qwen, one argument per line (controls escaped, a newline prints as \\n), and exit 0 without starting a session; requires --sandbox"
+      "Print scode argv for the session child, or a representative per-turn command for Aider, Cline, Copilot, Cursor, Droid, Goose, Kimi, OpenCode, OpenHands, Pi, or Qwen, one argument per line (controls escaped, a newline prints as \\n), and exit 0 without starting a session; requires --sandbox"
     )
     .option(
       "--sandbox-account <file>",

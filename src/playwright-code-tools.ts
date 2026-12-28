@@ -26,7 +26,7 @@
  * - Antigravity: `permissions.deny` rules beside the allow rule (agy-playwright-mcp.ts);
  * - Pi: the generated extension does not register them (pi-mcp-extension.ts);
  * - Codex: `mcp_servers.playwright.disabled_tools` (codex-playwright-mcp.ts);
- * - Gemini, Qwen: `excludeTools` on the server entry (gemini-mcp.ts, mcp.ts);
+ * - Qwen: `excludeTools` on the server entry (mcp.ts);
  * - Copilot: `--deny-tool playwright(<tool>)` (copilot-mcp.ts);
  * - Kimi: `disabledTools` on the server entry (kimi-run-policy.ts);
  * - OpenCode: a `permission` deny for `playwright_browser_run_code*` (opencode-launch-config.ts);

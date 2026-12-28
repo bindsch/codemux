@@ -88,7 +88,7 @@ test("the grant is the whole-server rule and rides beside the level's own grants
 
 // Review of 2.0.5, edges: the shared validator refused the pair for every
 // agent, although only the Claude family grants the browser's tools headless.
-test.each(["kimi", "codex", "gemini", "opencode", "qwen"] as const)("%s still accepts --no-web beside the browser", (agent) => {
+test.each(["kimi", "codex", "opencode", "qwen"] as const)("%s still accepts --no-web beside the browser", (agent) => {
   const f = fixture();
   try {
     const adapter = getAdapter(agent, { PATH: f.binDir, HOME: f.home });

@@ -76,7 +76,6 @@ A harness with no such run refuses the option; see
 | copilot | `--output-format json` lines | full | With `--result-json` on an unrestricted network, the run uses `--headless --stdio` and the native file holds its Content-Length JSON-RPC frames. Their session events are read like the lines; no live run has shown that carrier with this option. | 2026-12-24 (lines) |
 | cursor | `--output-format stream-json` lines | full | The tool's name is the member of the line's payload that holds the call (`editToolCall`, `shellToolCall`); `input` is its `args` and `output` its `result`. `is_error` is true when the result has no `success` member (a refused write). Thinking lines are `other`. | 2026-12-24 |
 | droid | `exec --output-format stream-json` lines | full | | 2026-12-24 |
-| gemini | `--output-format stream-json` lines | full | Text arrives in pieces (`delta`). | 2026-12-24 |
 | goose | `run --output-format stream-json` lines | full | Goose prints an answer in pieces, and each piece is one `message`. | 2026-12-24 |
 | kimi | `--output-format stream-json` lines; for a prompt from a file, the JSON-RPC lines of `kimi acp` | full | Usage is not in Kimi's stream; it is in the run envelope. No live run has shown the `kimi acp` carrier with this option. | 2026-12-24 (stream-json) |
 | opencode | `run --format json` lines | full | A tool's call and result arrive on one line, when the tool has finished. | 2026-12-24 |
@@ -146,7 +145,7 @@ The known secrets of a run are:
   `CURSOR_AUTH_TOKEN`, an experiment relay's token), the override's key
   wherever the harness receives it (a variable, an argument, a settings
   file), the stand-in key of a provider meter that holds the real key, and
-  the access token codemux copies into a private home for Claude, Gemini
+  the access token codemux copies into a private home for Claude
   or Qwen. Each of these is registered at the one point in
   `src/run-secrets.ts` when codemux makes or reads it, and the redaction
   reads that list on every line, so a value registered after the files

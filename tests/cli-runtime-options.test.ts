@@ -59,12 +59,12 @@ describe("CLI runtime option parsing", () => {
       .toBe("medium");
     expect(resolveEffortForAdapter("claude", fullCapabilities, "high"))
       .toBe("high");
-    expect(resolveEffortForAdapter("gemini", {
+    expect(resolveEffortForAdapter("goose", {
       ...fullCapabilities,
       supportsEffort: false,
       effortLevels: [],
     }, "none")).toBeUndefined();
-    expect(() => resolveEffortForAdapter("gemini", {
+    expect(() => resolveEffortForAdapter("goose", {
       ...fullCapabilities,
       supportsEffort: false,
       effortLevels: [],

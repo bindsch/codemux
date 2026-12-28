@@ -16,8 +16,6 @@ import { CLINE_ACP_DRIVER_PROFILE } from "../src/session/cline-session.js";
 import { COPILOT_DRIVER_PROFILE } from "../src/session/copilot-driver.js";
 import { CURSOR_DRIVER_PROFILE } from "../src/session/cursor-driver.js";
 import { DROID_DRIVER_PROFILE } from "../src/session/droid-driver.js";
-import { GEMINI_ACP_DRIVER_PROFILE } from "../src/session/gemini-acp-driver.js";
-import { GEMINI_DRIVER_PROFILE } from "../src/session/gemini-driver.js";
 import { GOOSE_DRIVER_PROFILE } from "../src/session/goose-driver.js";
 import { OPENHANDS_DRIVER_PROFILE } from "../src/session/openhands-driver.js";
 import { PI_DRIVER_PROFILE } from "../src/session/pi-driver.js";
@@ -59,7 +57,7 @@ test("CLI session list and hermetic exception equal SESSION_AGENTS", () => {
   expect(sessionAgents.filter((agent) => !SESSION_AGENTS[agent]!.hermetic)).toEqual([]);
   expect(cli).toContain("isolation on every session agent; cline, goose, and");
   const isolation = flat(read("docs/isolation.md"));
-  expect(isolation).toContain("A session accepts `--hermetic` on every session agent. Fifteen of them");
+  expect(isolation).toContain("A session accepts `--hermetic` on every session agent. Fourteen of them");
 });
 
 test("isolation and protocol name the one hermetic agent without a private home", () => {
@@ -71,8 +69,8 @@ test("isolation and protocol name the one hermetic agent without a private home"
   expect(noHome).toEqual(["qwen"]);
   const isolation = flat(read("docs/isolation.md"));
   const keeping = sessionAgents.filter((agent) => SESSION_AGENTS[agent]!.hermetic).length - noHome.length;
-  expect(captured(isolation, /(\w+) of them keep a session-lifetime private home/)).toBe("Fifteen");
-  expect(keeping).toBe(15);
+  expect(captured(isolation, /(\w+) of them keep a session-lifetime private home/)).toBe("Fourteen");
+  expect(keeping).toBe(14);
   expect(sorted(agentNames(captured(isolation, /private home in place of the per-run one; (\w+) keeps no/)))).toEqual(noHome);
   const protocol = flat(read("docs/session-protocol.md"));
   expect(sorted(agentNames(captured(protocol, /keeps no session-keyed home \((\w+)\)/)))).toEqual(noHome);
@@ -82,8 +80,8 @@ test("Playwright MCP prose equals the run and session tables", () => {
   expect(sorted(agentNames(captured(cli, /On `run` it requires (.+?) and sandboxing\./))))
     .toEqual(sorted(PLAYWRIGHT_MCP_AGENTS));
   expect(sorted(agentsSupporting("session.playwright-mcp"))).toEqual(sorted(PLAYWRIGHT_MCP_AGENTS));
-  expect(captured(cli, /Sessions support the same (\w+) agents\./)).toBe("sixteen");
-  expect(PLAYWRIGHT_MCP_AGENTS).toHaveLength(16);
+  expect(captured(cli, /Sessions support the same (\w+) agents\./)).toBe("fifteen");
+  expect(PLAYWRIGHT_MCP_AGENTS).toHaveLength(15);
   expect(sorted(agentNames(captured(sessions, /`--enable-playwright-mcp` is supported for ([^,]+),/))))
     .toEqual(sorted(PLAYWRIGHT_MCP_AGENTS));
 });
@@ -102,7 +100,7 @@ test("spend-limit, web, and TUI effort prose equal the declarations", () => {
 
 test("session protocol's 32 KiB bound names every limited prompt carrier", () => {
   const profiles = [CLINE_ACP_DRIVER_PROFILE, COPILOT_DRIVER_PROFILE, CURSOR_DRIVER_PROFILE, DROID_DRIVER_PROFILE,
-    GEMINI_ACP_DRIVER_PROFILE, GEMINI_DRIVER_PROFILE, GOOSE_DRIVER_PROFILE, OPENHANDS_DRIVER_PROFILE,
+    GOOSE_DRIVER_PROFILE, OPENHANDS_DRIVER_PROFILE,
     PI_DRIVER_PROFILE, QWEN_DRIVER_PROFILE];
   // Aider and Kimi run their own drivers, which enforce the same bound.
   expect(read("src/session/aider-input.ts")).toContain("MAX_ARGV_PROMPT_BYTES");

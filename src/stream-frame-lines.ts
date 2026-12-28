@@ -1,6 +1,6 @@
 /**
  * The check for a line of a structured stream that is not a frame, shared
- * by the answer readers of the JSONL wires (claude and zai, gemini, qwen,
+ * by the answer readers of the JSONL wires (claude and zai, qwen,
  * goose). The answer is rebuilt from the frames, so a frame that cannot be
  * read means the answer cannot be trusted: the reader fails the answer
  * and does not skip the line.

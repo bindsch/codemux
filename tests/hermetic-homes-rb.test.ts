@@ -3,7 +3,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -11,7 +10,6 @@ import {
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGeminiHermeticHome, GEMINI_NO_TOOLS_SETTINGS } from "../src/gemini-hermetic.js";
 import { createCopilotHermeticHome } from "../src/copilot-hermetic.js";
 import { createGooseHermeticHome } from "../src/goose-hermetic.js";
 import { createOpenhandsHermeticHome } from "../src/openhands-hermetic.js";
@@ -28,7 +26,6 @@ describe("the parity hermetic homes", () => {
   const cleanUp = (): void => rmSync(source, { recursive: true, force: true });
 
   test.each([
-    ["gemini", (dir: string) => createGeminiHermeticHome(dir, { apiKeyAuth: true })],
     ["copilot", (dir: string) => createCopilotHermeticHome(dir, { copyLogin: false })],
     ["goose", createGooseHermeticHome],
     ["openhands", createOpenhandsHermeticHome],
@@ -46,46 +43,6 @@ describe("the parity hermetic homes", () => {
       expect(existsSync(join(source, "state"))).toBe(true);
       // Idempotent: a second finalize is a no-op, not a throw.
       home.finalize();
-    } finally {
-      cleanUp();
-    }
-  });
-
-  test("gemini: writes the deny-all tools settings only for --tools none", () => {
-    makeSource();
-    try {
-      const plain = createGeminiHermeticHome(join(source, "g1"), { apiKeyAuth: true });
-      expect(existsSync(join(plain.geminiDir, "settings.json"))).toBe(false);
-      plain.finalize();
-      const toolsNone = createGeminiHermeticHome(join(source, "g2"), {
-        toolsNone: true,
-        apiKeyAuth: true,
-      });
-      expect(readFileSync(join(toolsNone.geminiDir, "settings.json"), "utf-8"))
-        .toBe(GEMINI_NO_TOOLS_SETTINGS);
-      expect((statSync(join(toolsNone.geminiDir, "settings.json")).mode & 0o777)).toBe(0o600);
-      toolsNone.finalize();
-    } finally {
-      cleanUp();
-    }
-  });
-
-  test("gemini: hard links the login files, and carries none under an API-key override", () => {
-    makeSource();
-    try {
-      const sourceDir = join(source, "g3");
-      mkdirSync(sourceDir, { recursive: true });
-      writeFileSync(join(sourceDir, "oauth_creds.json"), "{}");
-      const linked = createGeminiHermeticHome(sourceDir);
-      const link = join(linked.geminiDir, "oauth_creds.json");
-      expect(existsSync(link)).toBe(true);
-      // A hard link shares the inode with the operator's login file: a
-      // refresh in either place lands in both (the codex rule).
-      expect(lstatSync(link).ino).toBe(lstatSync(join(sourceDir, "oauth_creds.json")).ino);
-      linked.finalize();
-      const overridden = createGeminiHermeticHome(sourceDir, { apiKeyAuth: true });
-      expect(existsSync(join(overridden.geminiDir, "oauth_creds.json"))).toBe(false);
-      overridden.finalize();
     } finally {
       cleanUp();
     }

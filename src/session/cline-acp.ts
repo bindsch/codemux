@@ -1,28 +1,27 @@
-import { GeminiAcpTransport, MAX_GEMINI_ACP_LINE_BYTES, type GeminiAcpHost } from "./gemini-acp.js";
+import { AcpTransport, MAX_ACP_LINE_BYTES, type AcpHost } from "./acp-transport.js";
 
 type ObjectValue = Record<string, unknown>;
 function object(value: unknown): value is ObjectValue {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Cline and Gemini use the same ACP v1 framing, permission outcomes and
- * new/load/prompt/cancel messages. Reuse that bounded transport; Cline adds
+/** Cline's ACP v1 server uses the shared transport's framing, permission
+ * outcomes and new/load/prompt/cancel messages. Cline adds
  * explicit model and mode restoration because load does not persist either.
  * cli-v3.0.74 acpAgent.ts setSessionConfigOption accepts arbitrary model ids:
  * https://github.com/cline/cline/blob/cli-v3.0.74/apps/cli/src/acp/acpAgent.ts#L520-L529
  * Unlike CLINE_MODEL's catalog fallback, this path preserves the request. */
-export class ClineAcpTransport extends GeminiAcpTransport {
+export class ClineAcpTransport extends AcpTransport {
   private serial = 0;
   private pending: { id: string; resolve(): void; reject(error: Error): void } | null = null;
   private closed: Error | null = null;
 
-  constructor(private readonly clineHost: GeminiAcpHost) {
-    super({ ...clineHost, onFailure: (error) => {
-      const mapped = new Error(error.message.replaceAll("Gemini ACP", "Cline ACP"));
-      this.closed = mapped;
-      this.pending?.reject(mapped);
+  constructor(private readonly clineHost: AcpHost) {
+    super("Cline", { ...clineHost, onFailure: (error) => {
+      this.closed = error;
+      this.pending?.reject(error);
       this.pending = null;
-      clineHost.onFailure?.(mapped);
+      clineHost.onFailure?.(error);
     } });
   }
 
@@ -39,7 +38,7 @@ export class ClineAcpTransport extends GeminiAcpTransport {
     return new Promise((resolve, reject) => {
       this.pending = { id, resolve, reject };
       const wire = JSON.stringify({ jsonrpc: "2.0", id, method, params: { sessionId: this.sessionId, ...params } }) + "\n";
-      if (Buffer.byteLength(wire) > MAX_GEMINI_ACP_LINE_BYTES || !this.clineHost.write(wire)) {
+      if (Buffer.byteLength(wire) > MAX_ACP_LINE_BYTES || !this.clineHost.write(wire)) {
         this.close(new Error("Cline ACP configuration could not be written"));
       }
     });
@@ -52,7 +51,7 @@ export class ClineAcpTransport extends GeminiAcpTransport {
     if (object(value) && this.pending && value.id === this.pending.id && value.method === undefined) {
       const pending = this.pending;
       this.pending = null;
-      if (Buffer.byteLength(line) > MAX_GEMINI_ACP_LINE_BYTES || value.jsonrpc !== "2.0" || !object(value.result)) {
+      if (Buffer.byteLength(line) > MAX_ACP_LINE_BYTES || value.jsonrpc !== "2.0" || !object(value.result)) {
         const detail = object(value.error) && typeof value.error.message === "string" ? value.error.message : "invalid response";
         const error = new Error(`Cline ACP configuration failed: ${detail}`);
         pending.reject(error);

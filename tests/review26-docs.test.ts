@@ -14,7 +14,7 @@ const flat = (path: string): string => read(path).replace(/\s+/g, " ");
 
 describe("contracts 1: the spend limit without an override", () => {
   test("the reference names no refusal for the own-configuration meter agents", () => {
-    expect([...OWN_CONFIG_ROUTE_AGENTS].sort()).toEqual(["aider", "droid", "gemini", "goose", "openhands", "qwen"]);
+    expect([...OWN_CONFIG_ROUTE_AGENTS].sort()).toEqual(["aider", "droid", "goose", "openhands", "qwen"]);
     for (const path of ["docs/cli.md", "docs/harnesses.md"]) {
       const text = flat(path);
       // The sentence lists the harnesses that refuse with no configuration

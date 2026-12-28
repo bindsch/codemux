@@ -13,9 +13,9 @@ file on every run, extracts the answer after the exact prompt header, and
 removes the file during cleanup. Its provider-error diagnostics fail the
 run even when Aider itself exits zero.
 
-`run` normally prints the reply on stdout and diagnostics on stderr. `--result-json` requests a structured result with harness-specific normalization. Every envelope carries the answer in the top-level field `result`, on all 16 harnesses. A harness whose own answer field has another name (`response` on agy and Gemini, `content` on Copilot and Goose, `reply` on Aider, Kimi, OpenCode and Pi, `text` on Cline, `llm_message` on OpenHands) keeps that field with the same value, and `result` follows it. Such an envelope holds the answer twice, so it reaches the capture bound at about half the answer size. Aider (`-a aider`) has no JSON output mode, so its envelope is built by codemux: `reply` is the answer read from the run's private chat history, never the terminal transcript, and `usage` holds the output tokens and cost Aider's analytics file reported. On a provider-override run the provider meter fills the input, cached and total counts from the responses it read; on Aider's own keys no meter runs and they are null. A run whose history holds no reply fails. Claude/Z.AI re-emit the stream-json result object with every original field, `result` replaced by the [complete answer](#complete-answer). Agy uses `--output-format=stream-json` on every run and normalizes the terminal result. Codex JSONL is reduced into a codemux-built envelope. Kimi selects `--output-format stream-json` on every run and builds an envelope from the parsed events and session wire log; plain runs unwrap the reply and wire-log usage off the same stream. OpenCode's `--format json` event stream — the same wire every plain run folds — becomes a codemux-built envelope carrying the folded reply and step usage; the raw event lines are never re-emitted, and stdout that never used the wire fails the run.
+`run` normally prints the reply on stdout and diagnostics on stderr. `--result-json` requests a structured result with harness-specific normalization. Every envelope carries the answer in the top-level field `result`, on all 15 harnesses. A harness whose own answer field has another name (`response` on agy, `content` on Copilot and Goose, `reply` on Aider, Kimi, OpenCode and Pi, `text` on Cline, `llm_message` on OpenHands) keeps that field with the same value, and `result` follows it. Such an envelope holds the answer twice, so it reaches the capture bound at about half the answer size. Aider (`-a aider`) has no JSON output mode, so its envelope is built by codemux: `reply` is the answer read from the run's private chat history, never the terminal transcript, and `usage` holds the output tokens and cost Aider's analytics file reported. On a provider-override run the provider meter fills the input, cached and total counts from the responses it read; on Aider's own keys no meter runs and they are null. A run whose history holds no reply fails. Claude/Z.AI re-emit the stream-json result object with every original field, `result` replaced by the [complete answer](#complete-answer). Agy uses `--output-format=stream-json` on every run and normalizes the terminal result. Codex JSONL is reduced into a codemux-built envelope. Kimi selects `--output-format stream-json` on every run and builds an envelope from the parsed events and session wire log; plain runs unwrap the reply and wire-log usage off the same stream. OpenCode's `--format json` event stream — the same wire every plain run folds — becomes a codemux-built envelope carrying the folded reply and step usage; the raw event lines are never re-emitted, and stdout that never used the wire fails the run.
 
-The envelope carries no secret codemux knows of for the run. After its last field is set, the envelope passes through the same redaction as the `--events-out` files, on all 16 harnesses: the provider override's API key and the credential values in the query string of its base URL (each when it has eight characters or more: a shorter one, such as `none` or `1234`, also occurs in ordinary text and in numbers, and is left in place), the value (eight characters or more) of every credential variable in codemux's environment, and every secret codemux itself gives the child (a login token such as a hermetic Cursor run's `CURSOR_AUTH_TOKEN`, a relay token, a meter's stand-in key) are replaced by `[codemux: provider key removed]`, in their plain, JSON-escaped and percent-encoded spellings. The envelope stays valid JSON. A secret codemux does not know (a token the model printed, a key the harness read from its own login store) is not removed, and without `--result-json` stdout is the harness's own output, unchanged. The list of known secrets is in [events out](events-out.md#redaction).
+The envelope carries no secret codemux knows of for the run. After its last field is set, the envelope passes through the same redaction as the `--events-out` files, on all 15 harnesses: the provider override's API key and the credential values in the query string of its base URL (each when it has eight characters or more: a shorter one, such as `none` or `1234`, also occurs in ordinary text and in numbers, and is left in place), the value (eight characters or more) of every credential variable in codemux's environment, and every secret codemux itself gives the child (a login token such as a hermetic Cursor run's `CURSOR_AUTH_TOKEN`, a relay token, a meter's stand-in key) are replaced by `[codemux: provider key removed]`, in their plain, JSON-escaped and percent-encoded spellings. The envelope stays valid JSON. A secret codemux does not know (a token the model printed, a key the harness read from its own login store) is not removed, and without `--result-json` stdout is the harness's own output, unchanged. The list of known secrets is in [events out](events-out.md#redaction).
 
 The codemux-owned block contains:
 
@@ -47,7 +47,7 @@ The codemux-owned block contains:
 
 It appears under `codemux` in the envelope. `codemux.recording` is the JSONL
 path for every experiment run (Aider, Antigravity, Claude, Cline, Codex, Copilot,
-Cursor, Droid, Gemini, Goose, Kimi, OpenCode, OpenHands, Pi, Qwen, and Z.AI), and null otherwise.
+Cursor, Droid, Goose, Kimi, OpenCode, OpenHands, Pi, Qwen, and Z.AI), and null otherwise.
 The recording includes raw evidence and normalized `turn`, `turn_usage`,
 `turn_call`, and `tool_result_delivered` records; see [experiment MCP](experiment-mcp.md).
 `turn` has `{message_id, t, usage, tool_calls}`; `usage` is an object or null.
@@ -71,7 +71,7 @@ diagnostics use `codemux: experiment failure [<code>]: <message>` on stderr.
 Codex model preflight refusals use this envelope too, with `recording: null`
 and the applicable `model_required`, `model_unavailable`, or `code_mode` code.
 The [failure code table](experiment-mcp.md#failure-codes) defines experiment codes.
-`model` is adapter-specific: Qwen, Pi, Gemini, Goose, and Copilot retain the
+`model` is adapter-specific: Qwen, Pi, Goose, and Copilot retain the
 selected model, or null when none was selected. Other adapters may prefer
 the served model or report null for a multi-model result. Use `served_model`
 for provider-reported model attribution.
@@ -80,7 +80,7 @@ when the harness's wire exposes no provider-reported model: Claude and Z.AI
 report it from their model usage key, Codex when a reroute notice names the
 model (reported, but not enough to verify an override on an ordinary run).
 Provider-reported run evidence is available from Claude, Z.AI, Copilot,
-Gemini, Goose, Pi, Antigravity, Cursor, Codex, OpenCode, Aider, Cline, Droid, Kimi, OpenHands, and Qwen. Aider, Cline, Droid, Kimi, OpenHands, and Qwen
+Goose, Pi, Antigravity, Cursor, Codex, OpenCode, Aider, Cline, Droid, Kimi, OpenHands, and Qwen. Aider, Cline, Droid, Kimi, OpenHands, and Qwen
 name no served model themselves, and report one only on a provider-override `run` or `check`, where
 codemux's provider meter reads the model each response names; on their own login they report null.
 Codex and OpenCode name no served model themselves either:
@@ -338,61 +338,6 @@ there unless codemux's own environment sets `CODEMUX_TRY_UNPROVEN=1`
   answer without usage. Not shown: any run on a real Qwen OAuth login, and
   whether that endpoint's answers carry usage.
 
-Gemini CLI on a Google account login has a carrier too, from Gemini's own
-chat record of the run (`src/adapters/gemini-spend.ts`). It has no live run
-on a Google account login yet, so `--max-budget-usd` is still refused there
-unless codemux's own environment sets `CODEMUX_TRY_UNPROVEN=1`
-(`src/unproven-carriers.ts` holds the proof command).
-
-- Gemini's stream-json output carries token counts only in its closing
-  `result` event, so the stream cannot stop a run. Gemini's chat record
-  (`<home>/.gemini/tmp/<project>/chats/session-<time>-<id>.jsonl`) gains
-  each model answer with its token counts when the answer is complete,
-  before Gemini runs the answer's tool calls. codemux reads the records
-  that appear after the launch began, four times a second, prices each
-  answer and stops Gemini once the sum reaches the limit.
-- The limit is checked between model requests. The request that crosses it
-  is already made, and a request Gemini sends before the next reading is in
-  flight when Gemini stops. A run whose only request crosses the limit ends
-  by itself and fails with `budget-limit`.
-- The chat record holds the requests of the conversation. A request Gemini
-  makes beside it (the model router of an automatic model choice, a
-  subagent, a summary) shows only in the per-model statistics of the closing
-  event. When the run ends, codemux prices the tokens those statistics count
-  above the record and adds them. Such a request counts toward the limit and
-  cannot stop the run before it ends. `codemux.budget.requests` counts the
-  recorded answers.
-- With `CODEMUX_TRY_UNPROVEN=1` the carrier serves every Gemini login that
-  has no meter route: a Google account login and a Vertex AI login. It is
-  for `run` only. Sessions, the TUI and an `--experiment-mcp` run refuse the
-  flag.
-- The price is the operator's stated price
-  (`CODEMUX_GEMINI_PROVIDER_INPUT_USD_PER_MTOK` and
-  `CODEMUX_GEMINI_PROVIDER_OUTPUT_USD_PER_MTOK`, with the optional
-  `CODEMUX_GEMINI_PROVIDER_CACHED_INPUT_USD_PER_MTOK`). The price table this
-  carrier reads holds no Gemini model, so without a stated price the flag is
-  refused before the launch (exit 64). Thinking and tool tokens are priced
-  as output.
-- The limit fails closed with `failure_code: "budget-unpriced"`: on a
-  recorded answer without token counts (what Gemini records when the
-  provider's answer carried no usage), a model without a price, a chat
-  record that stays unreadable for three seconds, a closing event without
-  readable statistics, and a run that answered while its record holds no
-  request.
-- Another Gemini process that starts a chat under the same home during the
-  run is counted too, so the limit errs toward stopping early. A
-  `--result-json` run starts from a home of its own and is not affected.
-- Gemini's local telemetry file holds one event per request of every kind,
-  the router's included, but Gemini writes it in batches every five
-  seconds, so the limit does not read it.
-- Shown on 2026-12-24 with Gemini CLI 0.60.0 against a stand-in endpoint, on
-  the Vertex AI login type with a placeholder key: a run within its limit, a
-  two-request run, a run stopped after its first request (the second
-  request was in flight in one of two runs), a single request that crosses
-  the limit, and an answer without usage. Not shown: any run on a real
-  Google account login, whether the Code Assist service's answers carry
-  usage, and a live run with a request beside the conversation.
-
 Droid on a Factory login with a Factory model has a carrier too, from the
 token totals Droid keeps for the run's session
 (`src/adapters/droid-spend.ts`). It has no live run on a Factory login yet,
@@ -505,38 +450,6 @@ the meter in front of the entry's endpoint:
   see above) and `served_model` stays null. Sessions and the TUI refuse the flag on every
   Droid login.
 
-Gemini CLI on an API-key login gets the provider meter under a spend limit,
-without an override. When Gemini's settings select `gemini-api-key`, or
-`GEMINI_API_KEY` is in the run's environment or in the env file Gemini
-loads and nothing selects another login, `run` with
-`--max-budget-usd` puts the meter in front of the endpoint that login uses:
-`GOOGLE_GEMINI_BASE_URL` when it is passed to the run (`--pass-env`), else
-the Gemini API.
-
-- The limit is kept there, and `usage.cost_estimate_usd` carries the
-  meter's estimate. The price is the endpoint's reported cost, the stated
-  price (`CODEMUX_GEMINI_PROVIDER_INPUT_USD_PER_MTOK` and
-  `CODEMUX_GEMINI_PROVIDER_OUTPUT_USD_PER_MTOK`), or codemux's price table.
-- The run gets `GOOGLE_GEMINI_BASE_URL` set to the meter and a private
-  Gemini home whose settings select API-key authentication, as on a
-  provider override. No key is read or moved. With the two variables alone
-  Gemini derives its `gateway` login, which Gemini 0.60.0 refuses on a
-  headless run; codemux selects API-key authentication for such a run,
-  with or without a limit.
-- `--sandbox-provider-net` keeps a run or session to the endpoint that
-  `GOOGLE_GEMINI_BASE_URL` names when it is an https endpoint outside
-  Google's own hosts. On the Gemini API the mode is refused as before. A
-  spend limit is refused together with a restricted network.
-- An env file that sets `GOOGLE_GEMINI_BASE_URL` or selects another login,
-  a workspace or system settings file that sets `security.auth`, and a
-  Vertex AI login have no route: a limit is refused with the reason.
-- A Google account login sends its requests to the Code Assist service, so
-  no meter runs there and the flag is refused. Sessions and the TUI refuse
-  the flag on every Gemini login.
-
-Shown live on 2026-12-24 (Linux, Gemini CLI 0.60.0) against a stand-in
-endpoint on the Gemini wire, not against the Gemini API itself.
-
 Proven live on 2026-12-24 (Linux, Kimi Code 2.10.0, OAuth login, a stated
 1 and 4 USD per million tokens): with a limit of 0.01 and a prompt asking
 for five tool calls, Kimi was stopped after its first request, `spent_usd`
@@ -582,7 +495,7 @@ Every Codex experiment `run_start` records a `catalog_override` boolean. Codex o
 
 Kimi's envelope has `reply`, `events`, `session_id`, and `codemux` fields. `reply` is the assistant text with the same block spacing and final newline as the normalized plain reply. `events` retains each parsed assistant, tool, meta, or error line. The top-level `session_id` comes from the `session.resume_hint` meta event and identifies Kimi's native session; `codemux.session_id` is the same id. The hint ends an experiment stream. A second hint or any later frame fails with `protocol`. Usage sums `usage.record` entries in `<brand home>/sessions/*/session_<id>/agents/main/wire.jsonl`: `inputOther` becomes uncached input, `inputCacheRead + inputCacheCreation` becomes cached input, and `output` becomes output tokens. Their sum is the total; cost is null. Missing counts remain null, with one exception: Kimi Code 2.5.0 leaves `inputCacheRead` out of a record that read nothing from cache, and that absent field counts as zero, as it does in Kimi's own total. The wire log is read before hermetic home cleanup, with a 16 MiB limit. A missing session ID, missing log, malformed stream/log, or error event fails the run and reports a diagnostic; when an error event is present it is the diagnostic, and a resume hint that never arrived after it is that failure's consequence, not the report. An experiment provider attempt that fails without usage and without tool calls emits `harness_retry` with its step UUID and no `turn`, including attempts with partial content. An error step with tool calls emits a `turn` and fails later with `harness_log_missing` if usage is absent. Content-first turns wait for a call or successful end and retain their first-content timestamp. Inventory evidence checks descriptions and the unchanged `inputSchema` to `parameters` mapping as well as qualified names.
 
-Plain launches select structured output on every adapter that has it, then print the [complete answer](#complete-answer): Claude/Z.AI (`--output-format stream-json --verbose`), Codex (`exec --json`), Cursor, Gemini, Qwen, Droid, and Goose (`stream-json`), Copilot (`--output-format json` JSONL), Pi (`--mode json`), OpenHands (`--json`), Cline (`--json`), OpenCode (`--format json`), Kimi (`stream-json`), and Agy. OpenCode trims each text part onto its own line and puts a blank line between steps. Codex appends one newline, as its human-mode printer does. Aider has no structured stream; its plain stdout is already the whole transcript. Folds shed tool results and tool inputs as the stream arrives, so a long run stays inside the capture bound. The Claude, Z.AI, Codex, Gemini, Qwen, Copilot, and OpenCode folds scan every byte for the hermetic check's planted marker before deciding a line's fate; the Droid, Goose, Pi, and Kimi folds scan every line they shed, and the lines they keep stay in the capture. The run's scan surface joins those matches to the capture; Cursor, Cline, and OpenHands run no fold, so their scan surface is the whole stream. A marker that rode only a tool result the answer omits still fails `codemux check --hermetic` as a leak.
+Plain launches select structured output on every adapter that has it, then print the [complete answer](#complete-answer): Claude/Z.AI (`--output-format stream-json --verbose`), Codex (`exec --json`), Cursor, Qwen, Droid, and Goose (`stream-json`), Copilot (`--output-format json` JSONL), Pi (`--mode json`), OpenHands (`--json`), Cline (`--json`), OpenCode (`--format json`), Kimi (`stream-json`), and Agy. OpenCode trims each text part onto its own line and puts a blank line between steps. Codex appends one newline, as its human-mode printer does. Aider has no structured stream; its plain stdout is already the whole transcript. Folds shed tool results and tool inputs as the stream arrives, so a long run stays inside the capture bound. The Claude, Z.AI, Codex, Qwen, Copilot, and OpenCode folds scan every byte for the hermetic check's planted marker before deciding a line's fate; the Droid, Goose, Pi, and Kimi folds scan every line they shed, and the lines they keep stay in the capture. The run's scan surface joins those matches to the capture; Cursor, Cline, and OpenHands run no fold, so their scan surface is the whole stream. A marker that rode only a tool result the answer omits still fails `codemux check --hermetic` as a leak.
 
 ### Complete answer
 
@@ -618,13 +531,13 @@ which codemux joins per step. An older `agy` puts no text on its stream, and
 its answer is the result's `response`, the last message alone.
 
 To collect every message, adapters read the harness's structured stream
-on plain runs too (see the list below). This is new for Gemini, Qwen,
+on plain runs too (see the list below). This is new for Qwen,
 Copilot, Droid, Goose, Pi, and OpenHands, whose plain runs used to print
 the harness's text output (OpenHands printed its terminal UI, tool output
 included). The timing is unchanged: a plain run prints its stdout once,
 when the run ends, on every harness.
 
-On Claude, Z.AI, Gemini, Qwen, Goose, Cursor, Droid, Copilot, and Pi, a
+On Claude, Z.AI, Qwen, Goose, Cursor, Droid, Copilot, and Pi, a
 line of the structured stream that is not a JSON frame fails the run, and
 stderr names the line: the answer may lack that frame's text. Two kinds of
 line are not counted: text printed before the first frame that does not
@@ -788,7 +701,6 @@ publish components that do not sum to the published total.
 | Copilot | Native model metrics from a private usage report; no cost | Per-turn delta from a private usage artifact |
 | Cursor | Per-call usage events summed; no cost, a list-price estimate | Each turn's result line and per-call usage events |
 | Droid | Result-object usage; no cost | Each turn's result object |
-| Gemini | Result stats; no cost | Closing result stats; no cost |
 | Goose | Message usage and cost, with Goose's `costSource` kept as `cost_source` when the cost is its estimate | Each turn's message usage |
 | Pi | Native usage and cost | Per-turn usage |
 | Qwen | Result usage; no cost | Each turn's result message; no cost |
@@ -934,8 +846,7 @@ reason each:
 - OpenCode, Pi, Cline, Goose, and Aider report a cost when they have one,
   and a missing cost there can mean several models served the run.
 - Copilot sums the tokens of every model a run used, subagents included.
-- Gemini CLI's output count leaves out thinking tokens that Google bills as
-  output. Agy's output count includes them.
+- Agy's output count includes the thinking tokens Google bills as output.
 - Qwen's wire omits the cache-write count, so its cached and total counts
   are always unknown.
 - Droid reports thinking tokens beside its output count, and no recorded
@@ -984,7 +895,7 @@ estimate instead, in the envelope's `codemux.usage` block:
 ```
 
 - The estimate exists only on a metered route: a provider-override `run`
-  or `check` of Antigravity, Aider, Cline, Codex, Copilot, Droid, Gemini, Kimi,
+  or `check` of Antigravity, Aider, Cline, Codex, Copilot, Droid, Kimi,
   OpenCode, OpenHands, or Qwen, any override run with `--max-budget-usd` or a
   meter-carried token cap, and a Codex or OpenCode run on its own login.
   A run with no meter, a session, and the TUI have none.
@@ -1014,7 +925,7 @@ estimate instead, in the envelope's `codemux.usage` block:
   not store it; they keep the list-price estimate described above, which
   exists only for the estimated harnesses on their default provider.
 
-Copilot, Droid, Gemini, Kimi, OpenHands, and Qwen report no dollar cost
+Copilot, Droid, Kimi, OpenHands, and Qwen report no dollar cost
 themselves; on a provider-override run this estimate is their cost figure,
 and without an override they have none. Antigravity reports no dollar cost
 either and gets the same estimate on a provider-override run; on its own
@@ -1171,7 +1082,7 @@ deferred code change; no lifetime-total guarantee is made.
 
 ## Structured adapters
 
-Result envelopes exist for agy, aider, claude, cline, codex, copilot, cursor, droid, gemini, goose, kimi, opencode,
+Result envelopes exist for agy, aider, claude, cline, codex, copilot, cursor, droid, goose, kimi, opencode,
 openhands, pi, qwen, and zai. The harness matrix in [harnesses](harnesses.md) is the pinned statement;
 the per-adapter envelope builders live under `src/result-envelope/`. OpenHands prints no token usage, so a run reads it from the saved state of the
 conversation named on stdout; a session turn reads the same state before and after the turn and reports the difference. Copilot uses native model metrics from

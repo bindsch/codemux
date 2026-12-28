@@ -12,7 +12,7 @@ Upgrade from 2.0.3: codemux previously read the Keychain and copied a short-live
 
 ## What it does
 
-- Launches 16 harnesses with normalized options and autonomy; every adapter
+- Launches 15 harnesses with normalized options and autonomy; every adapter
   also returns structured `--result-json` results.
 - `--events-out <path>` saves a run's event stream while it goes: normalized
   events (messages, tool calls, tool results, usage) in one file and the
@@ -24,7 +24,7 @@ Upgrade from 2.0.3: codemux previously read the Keychain and copied a short-live
   ([isolation](https://github.com/bindsch/codemux/blob/main/docs/isolation.md)).
 - Every launch below high autonomy runs under the scode sandbox;
   `--print-sandbox` prints the exact sandbox argv without launching.
-- Resumable JSONL sessions for 16 agents, with explicit shutdown,
+- Resumable JSONL sessions for 15 agents, with explicit shutdown,
   permission policy, and a per-session isolated home.
 - An experiment MCP server: an authenticated loopback relay that records every
   harness exchange and verifies the harness delivered the bytes it reported.

@@ -1,6 +1,6 @@
 /**
- * The launcher arm for the seven second-wave session agents
- * (cursor, droid, pi, qwen, gemini, copilot, goose): the profile table,
+ * The launcher arm for the second-wave session agents
+ * (cursor, droid, pi, qwen, copilot, goose): the profile table,
  * the session id mint for the minted identities, the private home open,
  * the per-turn spawn closure with its adapter chain, and the shared
  * driver's construction (turn-driver.ts). Everything cli-drivers.ts
@@ -43,9 +43,6 @@ import { PI_DRIVER_PROFILE } from "./pi-driver.js";
 import { QWEN_DRIVER_PROFILE } from "./qwen-driver.js";
 import { QwenAskSessionDriver } from "./qwen-ask-driver.js";
 import { prepareQwenSessionPlaywright } from "./qwen-playwright.js";
-import { GEMINI_ACP_DRIVER_PROFILE, GeminiAcpSessionDriver } from "./gemini-acp-driver.js";
-import { prepareGeminiSessionSettings } from "./gemini-settings.js";
-import { isGeminiStrictSession, refreshGeminiStrictSessionLogin } from "./gemini-strict-home.js";
 import { PiRpcSessionDriver } from "./pi-rpc-driver.js";
 import { piNativeSessionDir } from "../pi-launch.js";
 import type { PiMcpRunContext } from "../pi-mcp-launch.js";
@@ -77,7 +74,6 @@ export const TURN_AGENT_PROFILES: Readonly<Record<TurnAgentId, typeof CURSOR_DRI
   droid: DROID_DRIVER_PROFILE,
   pi: PI_DRIVER_PROFILE,
   qwen: QWEN_DRIVER_PROFILE,
-  gemini: GEMINI_ACP_DRIVER_PROFILE,
   copilot: COPILOT_DRIVER_PROFILE,
   goose: GOOSE_DRIVER_PROFILE,
   openhands: OPENHANDS_DRIVER_PROFILE,
@@ -86,8 +82,7 @@ export const TURN_AGENT_PROFILES: Readonly<Record<TurnAgentId, typeof CURSOR_DRI
 /** The per-turn extras that need no file write: qwen's captured
  * Playwright server and pi's MCP extension. Shared by the real turn
  * below and the --print-sandbox preview (cli-spawn-prep.ts), so the
- * printed argv is the one a turn would exec (review m4). Gemini's
- * settings are files a print must not write, so they stay out. */
+ * printed argv is the one a turn would exec (review m4). */
 export function turnArgvExtras(
   agent: TurnAgentId, runLike: RunRequest, prepared: RunContext, adapter: BaseAdapter
 ): TurnProviderExtras {
@@ -114,7 +109,7 @@ export function applyTurnProjectSandbox(
       .filter((path): path is string => path !== undefined).map(dirname));
 }
 
-/** Whether an agent id is one of the seven (the dispatch gate in
+/** Whether an agent id is a turn-per-process agent (the dispatch gate in
  * cli-drivers.ts). */
 export function isTurnAgent(agentId: AgentId): agentId is TurnAgentId {
   return agentId in TURN_AGENT_PROFILES;
@@ -207,11 +202,11 @@ export function createTurnAgentDriver(
   const profile = asking?.profile ?? (agent === "droid" ? createDroidDriverProfile() : agent === "openhands" ? createOpenhandsDriverProfile() : TURN_AGENT_PROFILES[agent]);
   let piDeny: PiDenyDirectory | null = null;
   // The override the home populate and the per-turn chain share
-  // (turn-driver-homes.ts): the four agents whose home or argv an
+  // (turn-driver-homes.ts): the agents whose home or argv an
   // override changes. A partial override refuses here — before any
   // home is created.
   const validatedOverride =
-    agent === "droid" || agent === "pi" || agent === "goose" || agent === "gemini" || agent === "qwen" || agent === "cline"
+    agent === "droid" || agent === "pi" || agent === "goose" || agent === "qwen" || agent === "cline"
       ? turnSessionProviderOverride(agent)
       : null;
   // The session id: the minted identities mint here (the aider
@@ -223,14 +218,9 @@ export function createTurnAgentDriver(
     profile.identity === "minted" || resumeId !== undefined
       ? (resumeId ?? randomUUID())
       : null;
-  // A strict Gemini session that is not hermetic keeps a home of its own
-  // for the session (gemini-strict-home.ts): strict grants nothing under
-  // the operator's .gemini directory.
-  const geminiStrict = isGeminiStrictSession({ agent, hermetic, callerHome: callerHome !== null, sandboxed: Boolean(options.sandbox),
-    strict: options.sandboxStrict === true, trust: sandboxTrust });
   const privateHome = callerHome ?? openTurnAgentPrivateHome({
     agent,
-    hermetic, geminiStrict,
+    hermetic,
     resumeSessionId: resumeId ?? null,
     sessionId,
     passthroughEnv,
@@ -282,12 +272,7 @@ export function createTurnAgentDriver(
           : privateHome === null || callerHome !== null ? prepared
             : { ...prepared, ...turnAgentHermeticTurnContext(agent, privateHome),
               ...(agent === "goose" && validatedOverride === null ? prepareGooseSessionOwn(runLike, privateHome.dir, adapter.ownRouteLocal?.()) : {}) };
-      const extras: TurnProviderExtras = agent === "gemini"
-        ? prepareGeminiSessionSettings({
-          request: runLike, prepared, privateHome: privateHome?.dir ?? null,
-          override: validatedOverride, permissionPolicy: options.permissionPolicy,
-          callerOwned: callerHome !== null, inherited: geminiStrict,
-        }) : turnArgvExtras(agent, runLike, prepared, adapter);
+      const extras: TurnProviderExtras = turnArgvExtras(agent, runLike, prepared, adapter);
       if (agent === "openhands" && runLike.enablePlaywrightMcp === true && (privateHome === null || callerHome !== null)) {
         throw new UsageRefusalError("openhands --enable-playwright-mcp requires --hermetic");
       }
@@ -309,8 +294,6 @@ export function createTurnAgentDriver(
       }
       const { runEnv, env } = buildSessionEnvironment(context);
       if (agent === "openhands" && asking !== null) prepareOpenhandsAcpSettings({ prepared, extras, env, privateHome: privateHome !== null && callerHome === null ? privateHome.dir : null, callerHome: callerHome?.dir ?? null, effort: runLike.effort });
-      // The access token in a strict Gemini session's home expires: copied again for every turn.
-      if (geminiStrict && privateHome !== null) refreshGeminiStrictSessionLogin(privateHome.dir, turnAgentStateRoot(agent, passthroughEnv), validatedOverride !== null, env);
       const launch = {
         env,
         sandboxOptions: turnSandboxOptions(runEnv),
@@ -328,14 +311,6 @@ export function createTurnAgentDriver(
           policy.blockPaths = [...(policy.blockPaths ?? []), ...(privateHome?.blockedPaths ?? [])];
           policy.harnessStateDirs = directories;
         }
-      }
-      // A strict sandbox reaches nothing under the operator's .gemini
-      // directory: the session's own home there is granted by its path.
-      if (agent === "gemini" && privateHome !== null && callerHome === null && launch.sandboxOptions !== undefined
-        && sandboxIsStrict({ strict: options.sandboxStrict === true, trust: sandboxTrust })) {
-        const policy = launch.sandboxOptions, directories = [...new Set([...(policy.harnessStateDirs ?? []), privateHome.dir])];
-        assertNoCallerBlockOverStateDirs(policy.blockPaths ?? [], directories);
-        policy.harnessStateDirs = directories;
       }
       // A private Cursor home runs with the login store withheld (src/cursor-hermetic.ts).
       if (agent === "cursor" && privateHome !== null && callerHome === null) withholdCursorLoginStore(launch.sandboxOptions);
@@ -451,7 +426,7 @@ export function createTurnAgentDriver(
     // removal that settled removed makes the resumable verdict say
     // false. qwen has no home to remove; final on it
     // decides about nothing.
-    final: Boolean(options.final) && (hermetic || geminiStrict),
+    final: Boolean(options.final) && hermetic,
     // A strict qwen session keeps its own home beside the operator's
     // (src/qwen-strict-home.ts). --final removes it whether or not this
     // invocation is strict: an earlier strict turn may have made it.
@@ -472,14 +447,6 @@ export function createTurnAgentDriver(
   } else if (agent === "copilot") {
     driver = new CopilotRpcSessionDriver({
       ...driverOptions, adapter, request: runLike, context: () => turnState.launch?.context, permissionTimeoutMs: input.permissionTimeoutMs,
-      permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default",
-      turnTimeoutMs: input.turnTimeoutMs ?? null,
-    });
-  } else if (agent === "gemini") {
-    // The ACP channel (session/new, session/load, prompt, cancel) carries
-    // the turn; --policy deny rides the transport's deny replies.
-    driver = new GeminiAcpSessionDriver({
-      ...driverOptions, permissionTimeoutMs: input.permissionTimeoutMs,
       permissionPolicy: options.permissionPolicy === "deny" ? "deny" : "default",
       turnTimeoutMs: input.turnTimeoutMs ?? null,
     });

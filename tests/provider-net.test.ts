@@ -30,7 +30,7 @@ describe("provider targets", () => {
   test("every agent is declared: a host list, or null for the multi-provider harnesses", () => {
     expect(Object.keys(PROVIDER_NET_HOSTS).sort()).toEqual([...AGENT_IDS].sort());
     const needOverride = AGENT_IDS.filter((agent) => PROVIDER_NET_HOSTS[agent] === null).sort();
-    expect(needOverride).toEqual(["agy", "aider", "cline", "copilot", "gemini", "goose", "opencode", "openhands", "pi"]);
+    expect(needOverride).toEqual(["agy", "aider", "cline", "copilot", "goose", "opencode", "openhands", "pi"]);
     // Every harness without a list says why, and no other harness does.
     expect(Object.keys(PROVIDER_NET_OVERRIDE_REASON).sort()).toEqual(needOverride);
     // No list names a host behind Google's shared front end or GitHub's API.
@@ -68,7 +68,7 @@ describe("provider targets", () => {
     expect(() => withProviderNetTargets(request, "ftp://x/")).toThrow("cannot read a host from the provider override's base URL");
   });
 
-  test.each(["agy", "aider", "cline", "copilot", "gemini", "goose", "opencode", "openhands", "pi"] as AgentId[])(
+  test.each(["agy", "aider", "cline", "copilot", "goose", "opencode", "openhands", "pi"] as AgentId[])(
     "%s without an override is refused with its reason, and works with one", (agent) => {
       expect(() => providerNetTargets(agent, undefined)).toThrow(UsageRefusalError);
       expect(() => providerNetTargets(agent, undefined))
@@ -76,9 +76,8 @@ describe("provider targets", () => {
       expect(providerNetTargets(agent, "https://llm.example.org/v1")).toEqual([{ host: "llm.example.org", port: 443 }]);
     });
 
-  test("gemini and agy are refused for Google's shared front end, copilot for GitHub's API", () => {
-    expect(PROVIDER_NET_OVERRIDE_REASON.gemini).toContain("share Google's front end");
-    expect(PROVIDER_NET_OVERRIDE_REASON.agy).toBe(PROVIDER_NET_OVERRIDE_REASON.gemini!);
+  test("agy is refused for Google's shared front end, copilot for GitHub's API", () => {
+    expect(PROVIDER_NET_OVERRIDE_REASON.agy).toContain("share Google's front end");
     expect(PROVIDER_NET_OVERRIDE_REASON.copilot).toContain("public repositories");
   });
 });

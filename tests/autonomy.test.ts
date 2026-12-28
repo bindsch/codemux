@@ -64,12 +64,6 @@ const GOLDEN_MAP_AUTONOMY: Record<AgentId, Record<AutonomyLevel, string[]>> = {
     medium: ["--auto", "medium"],
     high: ["--auto", "high"],
   },
-  gemini: {
-    "read-only": ["--approval-mode", "plan"],
-    low: ["--approval-mode", "default"],
-    medium: ["--approval-mode", "yolo"],
-    high: ["--approval-mode", "yolo"],
-  },
   goose: {
     "read-only": [],
     low: [],
@@ -193,7 +187,6 @@ describe("Autonomy equivalence matrix", () => {
   });
 
   test.each([
-    ["gemini", "yolo"],
     ["qwen", "auto"],
   ] as const)("%s medium lists its command approval mode", (agent, mode) => {
     expect(AUTONOMY_EQUIVALENCE[agent].byLevel.medium).toBe(`--approval-mode ${mode}`);
@@ -260,12 +253,6 @@ const GOLDEN_CARRIERS: Record<AgentId, Record<AutonomyLevel, AutonomyCarrier>> =
   },
   droid: {
     "read-only": "default",
-    low: "native",
-    medium: "native",
-    high: "native",
-  },
-  gemini: {
-    "read-only": "native",
     low: "native",
     medium: "native",
     high: "native",

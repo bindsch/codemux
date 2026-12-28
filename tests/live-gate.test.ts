@@ -26,10 +26,10 @@ import {
 import { ROOT, factsFor, fixtureDirectory } from "./helpers/live-gate.js";
 
 test("live gate validates limits and combines credential skips", () => {
-  const options = parseOptions(["--timeout", "12", "--jobs", "2", "--skip", "qwen"], "gemini, goose");
+  const options = parseOptions(["--timeout", "12", "--jobs", "2", "--skip", "qwen"], "goose");
   expect(options.timeout).toBe(12);
   expect(options.jobs).toBe(2);
-  expect([...options.skip]).toEqual(["gemini", "goose", "qwen"]);
+  expect([...options.skip]).toEqual(["goose", "qwen"]);
   expect(parseOptions([], undefined).timeout).toBe(600);
   expect(parseOptions([], undefined).jobs).toBe(4);
   expect(parseOptions([], undefined).probes).toEqual([...DEFAULT_PROBES]);
@@ -105,7 +105,7 @@ test("the provider-override preflight refuses an opt-in with a missing override 
   expect(providerOverridePreflight([factsFor("claude")], { ...options, skip: new Set<AgentId>(["claude"]) }, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
   })).toBeUndefined();
-  // Gemini runs probe H on its own served-model evidence, and codex on
+  // Qwen and codex run probe H on
   // the provider meter's reading. Cursor has no provider override, so it
   // is the harness H never applies to. Antigravity gained one (its Gemini
   // API route), so its variables are required like any other's.
@@ -129,9 +129,9 @@ test("the provider-override preflight refuses an opt-in with a missing override 
   expect(() => providerOverridePreflight([factsFor("codex")], options, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
   })).toThrow("CODEMUX_CODEX_PROVIDER_BASE_URL is missing or empty");
-  expect(() => providerOverridePreflight([factsFor("gemini")], options, {
+  expect(() => providerOverridePreflight([factsFor("qwen")], options, {
     LIVE_GATE_PROVIDER_OVERRIDE: "1",
-  })).toThrow("CODEMUX_GEMINI_PROVIDER_BASE_URL is missing or empty");
+  })).toThrow("CODEMUX_QWEN_PROVIDER_BASE_URL is missing or empty");
 });
 
 test("runProbes refuses the opt-in before any probe spawns", async () => {
@@ -183,7 +183,7 @@ test.each([...PROBE_LETTERS])("probe %s applicability matches the parity declara
 
 test("the experiment probe set matches the experiment validator", () => {
   // Each harness is validated against the spec probe G itself writes, so a
-  // spec the run path would refuse (gemini's schema opt-in was once
+  // spec the run path would refuse (a schema opt-in was once
   // missing) fails here, not on the live gate.
   const directory = fixtureDirectory();
   try {

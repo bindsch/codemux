@@ -80,7 +80,7 @@ for (const agent of ["pi", "cline"] as const) {
   });
 }
 
-for (const agent of ["agy", "cline", "gemini", "kimi", "pi", "openhands"] as const) {
+for (const agent of ["agy", "cline", "kimi", "pi", "openhands"] as const) {
   test(`${agent} Playwright run preview leaves the directory tree unchanged`, () => {
     const f = fixture(agent, "playwright-run", true), before = treeSnapshot(f.home);
     const request: RunRequest = { agent, prompt: "unused", cwd: f.cwd, autonomy: "low", sandboxed: true,

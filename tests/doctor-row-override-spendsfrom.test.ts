@@ -101,8 +101,7 @@ describe("a complete provider override replaces the native login", () => {
   });
 
   test("a complete override on a harness without the capability is OVERRIDE-INVALID, not a login (review round 43)", async () => {
-    // cursor is the one run.provider-override limitation left (copilot,
-    // gemini and agy gained their overrides in the parity passes): its
+    // cursor is the one run.provider-override limitation left: its
     // endpoint setting selects the account backend, so a complete trio
     // still cannot authenticate anything.
     expect(PARITY.cursor["run.provider-override"].state).toBe("harness-limitation");

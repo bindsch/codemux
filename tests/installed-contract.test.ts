@@ -188,11 +188,6 @@ const contracts = [
       args: ["exec", "--help"],
       required: ["--auto", "--model", "--reasoning-effort", "--only-tools"],
     },
-    {
-      binary: "gemini",
-      args: ["--help"],
-      required: ["--prompt", "--model", "--approval-mode", "--sandbox"],
-    },
     { binary: "goose", args: ["run", "--help"], required: ["--text", "--no-profile"] },
     {
       binary: "kimi",

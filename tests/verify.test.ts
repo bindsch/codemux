@@ -145,9 +145,9 @@ describe("Verifier", () => {
     const clean = verifyAgentsWiring(AGENT_IDS);
     const vars: Record<string, string> = {};
     // Supporting and non-supporting harnesses alike: a non-supporting one
-    // (gemini, qwen) must not turn FAIL because the operator exported an
+    // (qwen) must not turn FAIL because the operator exported an
     // override for it — verify keeps only PATH from the shell.
-    for (const agent of ["claude", "codex", "openhands", "zai", "gemini", "qwen", "agy"]) {
+    for (const agent of ["claude", "codex", "openhands", "zai", "qwen", "agy"]) {
       vars[`CODEMUX_${agent.toUpperCase()}_PROVIDER_BASE_URL`] = "https://override.example";
       vars[`CODEMUX_${agent.toUpperCase()}_PROVIDER_API_KEY`] = "k";
       vars[`CODEMUX_${agent.toUpperCase()}_PROVIDER_MODEL`] = "m";

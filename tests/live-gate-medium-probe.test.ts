@@ -60,13 +60,13 @@ test("live gate prepares private nonce files and gives the outer deadline the ve
     },
   };
   try {
-    const rows = await runProbes([factsFor("agy"), factsFor("kimi"), factsFor("gemini")], parseOptions(["--skip", "gemini", "--probe", "A,B", "--timeout", "12"], ""), runner, reportDirectory, fixture.env);
+    const rows = await runProbes([factsFor("agy"), factsFor("kimi"), factsFor("qwen")], parseOptions(["--skip", "qwen", "--probe", "A,B", "--timeout", "12"], ""), runner, reportDirectory, fixture.env);
     expect(calls).toHaveLength(4);
     expect(directories).toHaveLength(4);
     expect(new Set(directories).size).toBe(4);
     expect(directories.every((directory) => !existsSync(directory))).toBe(true);
     expect(formatReport(reportInput({ rows, probes: ["A", "B"] }))).toContain(`live-gate (${join(ROOT, "bin/codemux")}): 4 pass, 0 fail, 2 skip, 0 unsupported`);
-    expect(rows.every((row) => row.agent === "gemini" || (row.results.A!.status === "PASS" && row.results.B!.status === "PASS"))).toBe(true);
+    expect(rows.every((row) => row.agent === "qwen" || (row.results.A!.status === "PASS" && row.results.B!.status === "PASS"))).toBe(true);
   } finally {
     rmSync(reportDirectory, { recursive: true, force: true });
   }

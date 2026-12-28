@@ -4,7 +4,6 @@ import type { BaseAdapter, RunContext } from "../adapters/base.js";
 import { readUtf8FileBounded } from "../file-io.js";
 import { writeOwnedSync } from "../fs-durable.js";
 import { writeDroidProviderSettings } from "../droid-provider.js";
-import { geminiPlaywrightSettings } from "../gemini-mcp.js";
 import { preparePiPlaywright } from "../pi-mcp-launch.js";
 import { buildPlaywrightSandboxMcp } from "../mcp.js";
 import { piProviderBareModel, piProviderModelsJson } from "../pi-provider.js";
@@ -81,13 +80,6 @@ export function prepareCallerTurnContext(input: {
     }
     return preparePiPlaywright(request, { piProviderAgentDir: { path: directory, finalize: () => {} } },
       directory, adapter.executionPathEnv());
-  }
-  if (agent === "gemini") {
-    const geminiDir = input.printOnly ? join(home.dir, ".gemini") : callerDirectory(home.dir, ".gemini");
-    const mcp = geminiPlaywrightSettings(request.sandboxed, request.enablePlaywrightMcp,
-      adapter.executionPathEnv(), request.cwd, request.autonomy);
-    return { geminiHermeticHome: { home: home.dir, geminiDir, finalize: () => {} },
-      playwrightMcpCheck: mcp.check };
   }
   if (agent === "droid" && override !== null) {
     if (model === undefined) throw new UsageRefusalError("droid provider override needs a model");

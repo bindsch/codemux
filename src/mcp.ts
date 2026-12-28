@@ -54,7 +54,7 @@ export interface PlaywrightMcpOptions {
    * (playwright-code-filter.ts). Every launch path passes its level. */
   autonomy?: AutonomyLevel | undefined;
   /** Adds `excludeTools` with the code-execution tool names to the server
-   * entry: the per-server filter of Gemini CLI and Qwen Code
+   * entry: the per-server filter of Qwen Code
    * (playwright-code-tools.ts). Other harnesses do not read the member. */
   excludeCodeTools?: boolean;
 }
@@ -63,7 +63,7 @@ export interface PlaywrightMcpOptions {
  * server. Every agent is in it, so no launch is refused by agent name;
  * tests/refusal-agent-lists.test.ts fails when a new agent is added
  * without a carrier. */
-export const PLAYWRIGHT_MCP_AGENTS: readonly AgentId[] = ["claude", "zai", "opencode", "copilot", "gemini", "pi", "qwen", "goose", "codex", "cline", "kimi", "agy", "openhands", "droid", "aider", "cursor"];
+export const PLAYWRIGHT_MCP_AGENTS: readonly AgentId[] = ["claude", "zai", "opencode", "copilot", "pi", "qwen", "goose", "codex", "cline", "kimi", "agy", "openhands", "droid", "aider", "cursor"];
 
 /** OpenHands resolves MCP servers only from its persistence directory,
  * and Droid only from its brand home and the project. Only a hermetic run

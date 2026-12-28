@@ -8,7 +8,7 @@ registerNoLeakedSignals();
 
 // Each binary and scode resolve through the helper's fake PATH. The
 // observer checks the real child environment without consulting credentials.
-describe.each(["pi", "gemini", "copilot"] as const)("%s session parity", (agent) => {
+describe.each(["pi", "copilot"] as const)("%s session parity", (agent) => {
   test("fresh, resumed, and final turns preserve identity and private state", async () => {
     const fixture = turnLaunchFixture(agent);
     try {
@@ -41,16 +41,9 @@ describe.each(["pi", "gemini", "copilot"] as const)("%s session parity", (agent)
         expect(rpc.find((packet) => packet.method === "session.create")?.params.sessionId).toBe(id);
         expect(rpc.find((packet) => packet.method === "session.resume")?.params.sessionId).toBe(id);
         expect(argv[0]).toContain("--stdio");
-      } else if (agent === "gemini") {
-        expect(argv[0]).toContain("--acp");
-        expect(argv[1]).toContain("--acp");
-        const frames = readFileSync(join(fixture.state, "acp.jsonl"), "utf8")
-          .trim().split("\n").map((line) => JSON.parse(line));
-        expect(frames.filter((frame) => frame.method === "session/new")).toHaveLength(1);
-        expect(frames.find((frame) => frame.method === "session/load")?.params.sessionId).toBe(id);
       } else {
         expect(argv[0]).toContain("--session-id");
-        expect(argv[1]).toContain(agent === "pi" ? "--session-id" : "--resume");
+        expect(argv[1]).toContain("--session-id");
         expect(argv[1]).toContain(id);
       }
 
@@ -68,7 +61,7 @@ describe.each(["pi", "gemini", "copilot"] as const)("%s session parity", (agent)
   }, 30_000);
 });
 
-test.each(["pi", "gemini", "copilot"] as const)("%s publishes native session usage", async (agent) => {
+test.each(["pi", "copilot"] as const)("%s publishes native session usage", async (agent) => {
   const fixture = turnLaunchFixture(agent);
   try {
     const turn = await fixture.run(["--hermetic", "--final"]);
@@ -76,7 +69,6 @@ test.each(["pi", "gemini", "copilot"] as const)("%s publishes native session usa
     const usage = turn.events.find((event) => event.type === "turn_completed")?.usage;
     expect(usage).toMatchObject(agent === "pi"
       ? { input_tokens: 120, output_tokens: 30, cached_input_tokens: 10, total_tokens: 160, cost_usd: 0.01 }
-      : agent === "gemini" ? { input_tokens: 90, output_tokens: 20, cached_input_tokens: 10, total_tokens: 120 }
       : { input_tokens: 5, output_tokens: 5, cached_input_tokens: 0, total_tokens: 10 });
     expect(turn.events.at(-1)?.usage).toEqual(usage);
   } finally {

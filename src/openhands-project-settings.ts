@@ -16,7 +16,7 @@
  * No ancestor walk: openhands reads the working directory's
  * `.openhands` and the home's, and nothing above the working directory
  * (HookConfig.load's two search paths are the whole discovery), so
- * unlike the claude-family and gemini validators there is no ancestor
+ * unlike the claude-family validators there is no ancestor
  * channel to refuse.
  */
 import type { ProjectSettingsRequest } from "./claude-project-settings.js";

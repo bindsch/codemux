@@ -11,7 +11,6 @@ import { AGY_ANSWER_FIELD } from "./agy.js";
 import { CLAUDE_FAMILY_ANSWER_FIELD } from "./claude.js";
 import { COPILOT_ANSWER_FIELD } from "./copilot.js";
 import { CODEX_ANSWER_FIELD } from "./codex.js";
-import { GEMINI_ANSWER_FIELD } from "./gemini.js";
 import { GOOSE_ANSWER_FIELD } from "./goose.js";
 import { KIMI_ANSWER_FIELD } from "./kimi.js";
 import { CURSOR_ANSWER_FIELD } from "./cursor.js";
@@ -33,7 +32,6 @@ export const RESULT_ANSWER_FIELD: Partial<Record<AgentId, string>> = {
   copilot: COPILOT_ANSWER_FIELD,
   cursor: CURSOR_ANSWER_FIELD,
   droid: DROID_ANSWER_FIELD,
-  gemini: GEMINI_ANSWER_FIELD,
   goose: GOOSE_ANSWER_FIELD,
   kimi: KIMI_ANSWER_FIELD,
   opencode: OPENCODE_ANSWER_FIELD,
@@ -59,7 +57,6 @@ registerAnswerFields(RESULT_ANSWER_FIELD);
  * the gate's set, the envelope builders, and the listing cannot drift. */
 export const SERVED_MODEL_EVIDENCE_HARNESSES: ReadonlySet<AgentId> = new Set([
   "claude",
-  "gemini",
   "pi",
   "zai",
   "goose",

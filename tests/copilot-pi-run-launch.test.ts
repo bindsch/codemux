@@ -7,11 +7,11 @@ import { getDefaultConfig } from "../src/config.js";
 import { registerRunCommand } from "../src/run-command.js";
 import { createFakeBinaryEnv } from "./helpers/cli.js";
 
-type Agent = "copilot" | "gemini" | "pi";
+type Agent = "copilot" | "pi";
 class Exit extends Error { constructor(readonly code: number) { super(`exit ${code}`); } }
-const versions = { copilot: "Copilot binary version: 1.0.85", gemini: "0.60.0", pi: "0.85.1" };
+const versions = { copilot: "Copilot binary version: 1.0.85", pi: "0.85.1" };
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-const fixturePath = join(import.meta.dir, "fixtures/live/fake-copilot-gemini-pi-run.ts");
+const fixturePath = join(import.meta.dir, "fixtures/live/fake-copilot-pi-run.ts");
 
 async function launch(agent: Agent, flags: string[], prompt: string, override = false, expectedExit = 0) {
   const home = mkdtempSync(join(tmpdir(), "w3-run-launch-"));
@@ -34,7 +34,7 @@ async function launch(agent: Agent, flags: string[], prompt: string, override = 
   const exit = spyOn(process, "exit").mockImplementation(((code?: number) => { throw new Exit(code ?? 0); }) as typeof process.exit);
   try {
     for (const key of Object.keys(process.env)) {
-      if (/^(CODEMUX_(COPILOT|GEMINI|PI)_PROVIDER_|COPILOT_|GEMINI_|GOOGLE_|PI_)/.test(key)) delete process.env[key];
+      if (/^(CODEMUX_(COPILOT|PI)_PROVIDER_|COPILOT_|PI_)/.test(key)) delete process.env[key];
     }
     Object.assign(process.env, fake.env, { HOME: home, XDG_CONFIG_HOME: join(home, ".config"),
       W3_OBSERVATION: observation });
@@ -60,8 +60,7 @@ async function launch(agent: Agent, flags: string[], prompt: string, override = 
     }
     expect(code, errors.join("\n")).toBe(expectedExit);
     const observed = JSON.parse(readFileSync(observation, "utf8")) as {
-      args: string[]; stdin: string; policy: string | null;
-      settings: { tools?: { core?: unknown[] }; modelConfigs?: unknown } | null;
+      args: string[]; stdin: string;
       provider: { models: Record<string, unknown>[] } | null;
       budgetAborted?: boolean;
       session?: { excludedTools: string[]; model: string; models: Record<string, unknown>[] } | null;
@@ -77,7 +76,7 @@ async function launch(agent: Agent, flags: string[], prompt: string, override = 
   }
 }
 
-test.each(["copilot", "gemini", "pi"] as const)("%s launches long stdin and no-web through the run command", async (agent) => {
+test.each(["copilot", "pi"] as const)("%s launches long stdin and no-web through the run command", async (agent) => {
   const prompt = "synthetic prompt ".repeat(10_000);
   const { observed, envelope } = await launch(agent, ["--no-web"], prompt);
   expect(observed.stdin.trimEnd()).toBe(prompt.trimEnd());
@@ -93,10 +92,7 @@ test.each(["copilot", "gemini", "pi"] as const)("%s launches long stdin and no-w
     return;
   }
   expect(envelope.codemux.usage).toMatchObject({ input_tokens: 10, output_tokens: 2, cached_input_tokens: 3, total_tokens: 15 });
-  if (agent === "gemini") {
-    expect(observed.policy).toContain('toolName = "google_web_search"');
-    expect(observed.policy).toContain('toolName = "web_fetch"');
-  } else expect(observed.args).toContain("--mode");
+  expect(observed.args).toContain("--mode");
 }, 15_000);
 
 test("copilot delivers both provider token caps before the fake child runs", async () => {
@@ -104,18 +100,6 @@ test("copilot delivers both provider token caps before the fake child runs", asy
   expect(observed.session?.models[0]).toMatchObject({ maxOutputTokens: 1234, maxContextWindowTokens: 4000 });
   expect(observed.session?.model).toBe("codemux/model");
   expect(observed.args.join(" ")).not.toContain("synthetic-key");
-});
-
-test("gemini delivers the output cap through the run settings file", async () => {
-  const { observed } = await launch("gemini", [], "synthetic cap", true);
-  expect(JSON.stringify(observed.settings?.modelConfigs)).toContain('"maxOutputTokens":1234');
-  expect(observed.args.join(" ")).not.toContain("synthetic-key");
-});
-
-test("gemini plain tools-none delivers a native empty core allowlist", async () => {
-  const { observed } = await launch("gemini", ["--tools", "none"], "synthetic tools");
-  expect(observed.settings?.tools?.core).toEqual([]);
-  expect(observed.policy).toContain('toolName = "*"');
 });
 
 test.each(["0.02", "0.01"])("pi enforces USD budget %s through a fake child and the actual run command", async (limit) => {

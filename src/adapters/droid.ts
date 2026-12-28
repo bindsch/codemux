@@ -381,7 +381,7 @@ export class DroidAdapter extends BaseAdapter {
       // "Agents.md","agents.md"]` and the directories `[".factory",
       // ".factory-dev",".agents",".agent"]` (droid 0.221.0 bundle, read
       // 2026-11-09), with no flag that skips them. So a hermetic run needs
-      // a clean directory owned by this run, as gemini and goose do.
+      // a clean directory owned by this run, as goose does.
       // Inside scode the files are hidden instead (src/hermetic-shadow.ts).
       const shadowed = shadowsHermeticInstructions(request);
       if (request.cwd === undefined && !shadowed) {

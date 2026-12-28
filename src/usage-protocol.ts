@@ -1,5 +1,6 @@
 import { timestampMs, timestampValid } from "./calendar.js";
-import { AGENT_IDS, type AgentId } from "./types.js";
+import { USAGE_CLIENTS } from "./removed-agents.js";
+import type { AgentId } from "./types.js";
 
 export const USAGEMUX_PROTOCOL_VERSION = "1";
 
@@ -172,7 +173,7 @@ const parseResult = (value: unknown): UsageResult => {
     ],
     "usage result"
   );
-  if (typeof value.client !== "string" || !AGENT_IDS.includes(value.client as AgentId)) {
+  if (typeof value.client !== "string" || !USAGE_CLIENTS.includes(value.client)) {
     throw new Error(`unknown usage client '${String(value.client)}'`);
   }
   if (

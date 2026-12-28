@@ -60,7 +60,7 @@ test("the session deadline's allowance is the shared helper's probes plus the ki
   expect(sessionCanaryAllowanceMs("kimi", unscaled())).toBe(120_000 + 420_000 + 30_000);
   expect(sessionCanaryAllowanceMs("cursor", unscaled())).toBe(20_000 + 420_000 + 30_000);
   // The scode share alone covers a launch whose three version probes all ran their retry.
-  expect(launchProbeAllowanceWith("gemini", { sandboxed: true }, unscaled()).probesMs).toBeGreaterThanOrEqual(3 * (30_000 + 90_000));
+  expect(launchProbeAllowanceWith("qwen", { sandboxed: true }, unscaled()).probesMs).toBeGreaterThanOrEqual(3 * (30_000 + 90_000));
   // The child's own road to exit 75 fits with room: 120 s of version probes.
   expect(sessionCanaryAllowanceMs("kimi", unscaled())).toBeGreaterThan(versionGateAllowanceMs("kimi", unscaled()));
 });

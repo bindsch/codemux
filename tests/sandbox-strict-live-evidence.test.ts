@@ -40,18 +40,18 @@ test.each(strictCells)("%s %s strict cell is supported only with a live OK resul
 });
 
 /** The harnesses whose TUI probe answered under strict. */
-const TUI_ANSWERED: (typeof AGENT_IDS)[number][] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
+const TUI_ANSWERED: (typeof AGENT_IDS)[number][] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
 
 test("the live OK table holds exactly the probes that answered", () => {
   const cells = Object.entries(STRICT_LIVE_OK).flatMap(([agent, modes]) => Object.keys(modes).map((mode) => `${agent} ${mode}`));
-  const headless = ["agy", "aider", "claude", "cline", "codex", "copilot", "droid", "gemini", "goose", "kimi", "openhands", "opencode", "pi", "qwen", "zai"];
+  const headless = ["agy", "aider", "claude", "cline", "codex", "copilot", "droid", "goose", "kimi", "openhands", "opencode", "pi", "qwen", "zai"];
   expect(cells.sort()).toEqual(["cursor check", "cursor run", "cursor session",
     ...headless.flatMap((agent) => ["check", "run", "session"].map((mode) => `${agent} ${mode}`)),
     ...TUI_ANSWERED.map((agent) => `${agent} tui`)].sort());
   expect([...agentsSupporting("tui.sandbox-strict")].sort()).toEqual(TUI_ANSWERED);
-  // Only Gemini was probed against a stand-in provider, and only Aider prints a transcript.
+  // No remaining entry used a stand-in provider, and only Aider prints a transcript.
   const entries = Object.entries(STRICT_LIVE_OK).flatMap(([agent, modes]) => Object.values(modes).map((entry) => [agent, entry] as const));
-  expect([...new Set(entries.filter(([, entry]) => entry.launch === "stand-in provider").map(([agent]) => agent))]).toEqual(["gemini"]);
+  expect([...new Set(entries.filter(([, entry]) => entry.launch === "stand-in provider").map(([agent]) => agent))]).toEqual([]);
   expect(entries.filter(([, entry]) => entry.transcript === true).map(([agent, entry]) => `${agent} ${entry.command}`)).toEqual(["aider run -s --sandbox-strict"]);
   // The Cursor session cell names the cause of the earlier abort.
   const session = PARITY.cursor["session.sandbox-strict"];
@@ -121,8 +121,7 @@ test("strict support prose states the live outcome per harness and mode", () => 
   const doc = readFileSync(join(import.meta.dir, "../docs/harnesses.md"), "utf8");
   const summary = doc.split("## Harness limitations\n")[1]!.split("Every row is a declared limitation.")[0]!;
   expect(summary).toContain("installed Antigravity wrapped launch is refused before spawn with exit 64");
-  expect(summary).toContain("On 2026-12-09, with scode 0.7.0, run, check, and one session turn answered OK under strict for thirteen more harnesses.");
-  expect(summary).toContain("loopback stand-in provider, which is a sandbox probe with no model");
+  expect(summary).toContain("On 2026-12-09, with scode 0.7.0, run, check, and one session turn answered OK under strict for twelve more harnesses.");
   expect(summary).toContain("On 2026-12-11, on macOS, Kimi 2.7.2 answered OK under strict in run, check, and one session turn from its own login");
   expect(summary).toContain("Before scode 0.6.7");
   expect(summary).toContain("exact-file `--allow-ro` grants");

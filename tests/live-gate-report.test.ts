@@ -7,7 +7,7 @@ import { countRows, gateFailed, hasProbes } from "../scripts/live-gate/report.js
 import { ROOT, passRow, reportInput } from "./helpers/live-gate.js";
 
 test("a skip or unsupported cell never counts as a pass", () => {
-  const skipped: GateRow = { agent: "gemini", results: { A: { status: "SKIP", seconds: 0, stderr: "" }, B: { status: "SKIP", seconds: 0, stderr: "" } } };
+  const skipped: GateRow = { agent: "qwen", results: { A: { status: "SKIP", seconds: 0, stderr: "" }, B: { status: "SKIP", seconds: 0, stderr: "" } } };
   expect(countRows([skipped])).toEqual({ pass: 0, fail: 0, skip: 2, unsupported: 0 });
   expect(hasProbes([skipped])).toBe(false);
   expect(gateFailed(reportInput({ rows: [skipped], probes: ["A", "B"] }))).toBe(true);
@@ -36,7 +36,7 @@ test("a pipe or control byte in a skip note or a contract cell cannot split the 
   // byte rides to the terminal. They escape like every other cell.
   const input = reportInput({
     rows: [{
-      agent: "gemini",
+      agent: "qwen",
       results: { A: { status: "SKIP", seconds: 0, stderr: "", note: "operator | said \x1b[31mskip\x1b[0m" } },
     }],
     contracts: [{
@@ -62,7 +62,7 @@ test("no raw control byte survives anywhere in the report, the stale-contract su
   const candidate = "/tmp/can\x1bdidate\nco-demux";
   const input = reportInput({
     rows: [{
-      agent: "gemini",
+      agent: "qwen",
       results: { A: { status: "FAIL", seconds: 1, stderr: "boom \x1b[31mnow", note: "Warning: \x07 bell" } },
     }],
     contracts: [{
@@ -98,7 +98,7 @@ test("live gate reports per-probe rows, warnings, contracts, usage, and the vers
       },
     },
     {
-      agent: "gemini",
+      agent: "qwen",
       results: {
         A: { status: "SKIP", seconds: 0, stderr: "", note: "operator requested" },
         B: { status: "UNSUPPORTED", seconds: 0, stderr: "", note: "documented reason" },
@@ -124,8 +124,8 @@ test("live gate reports per-probe rows, warnings, contracts, usage, and the vers
   expect(lines[6]).toBe("| Agent | Probe | Result | Seconds | Note |");
   expect(report).toContain("| claude | A read-only reply | FAIL | 2.0 | first &#124; failure; Warning: claude 2.1.300 is newer than the 2.1.280 this Codemux audited |");
   expect(report).toContain("| claude | B medium shell | PASS | 1.0 | Warning: unaudited build |");
-  expect(report).toContain("| gemini | A read-only reply | SKIP (operator requested) | 0.0 |  |");
-  expect(report).toContain("| gemini | B medium shell | UNSUPPORTED (documented): documented reason | 0.0 |  |");
+  expect(report).toContain("| qwen | A read-only reply | SKIP (operator requested) | 0.0 |  |");
+  expect(report).toContain("| qwen | B medium shell | UNSUPPORTED (documented): documented reason | 0.0 |  |");
   expect(report).toContain("| claude | 2.1.300 | 2.0.0 | 2.1.280 | CONTRACT-STALE (claude 2.1.300 is newer than the 2.1.280 this Codemux audited) |");
   expect(report).toContain("usage --json: PASS (usagemux answered a parseable snapshot)");
   expect(report).toContain(`live-gate (${join(ROOT, "bin/codemux")}): 3 pass, 1 fail, 1 skip, 1 unsupported`);
@@ -187,15 +187,15 @@ test("a gate whose only passing cells are print-sandbox probes did not probe (re
   // P spends nothing and needs no credential, so it proves nothing about a
   // harness's login; a credentialless harness with every authenticated
   // probe skipped and P passing must not pass the gate.
-  expect(hasProbes([passRow("gemini", ["P"])])).toBe(false);
+  expect(hasProbes([passRow("qwen", ["P"])])).toBe(false);
   // The sandbox policy probe starts no harness either (2026-11-06): J and
   // P together still probed nothing.
-  expect(hasProbes([passRow("gemini", ["J"])])).toBe(false);
-  expect(hasProbes([passRow("gemini", ["J", "P"])])).toBe(false);
-  expect(gateFailed(reportInput({ rows: [passRow("gemini", ["J", "P"])], probes: ["A", "J", "P"] }))).toBe(true);
+  expect(hasProbes([passRow("qwen", ["J"])])).toBe(false);
+  expect(hasProbes([passRow("qwen", ["J", "P"])])).toBe(false);
+  expect(gateFailed(reportInput({ rows: [passRow("qwen", ["J", "P"])], probes: ["A", "J", "P"] }))).toBe(true);
   expect(hasProbes([passRow("claude", ["J", "P", "H2"])])).toBe(true);
   expect(hasProbes([passRow("claude", ["P", "A"])])).toBe(true);
-  expect(gateFailed(reportInput({ rows: [passRow("gemini", ["P"])], probes: ["A", "P"] }))).toBe(true);
+  expect(gateFailed(reportInput({ rows: [passRow("qwen", ["P"])], probes: ["A", "P"] }))).toBe(true);
 });
 
 test("the report requires owner observation for OS prompts without native probes", () => {

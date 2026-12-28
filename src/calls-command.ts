@@ -32,6 +32,7 @@
  * empty view (review ul7).
  */
 
+import { isRemovedAgent, unknownAgentMessage } from "./removed-agents.js";
 import { recordCostEstimate } from "./cost-estimate.js";
 import type { Command } from "commander";
 import { statEntryPresent } from "./file-io.js";
@@ -326,9 +327,9 @@ export function registerCallsCommand(
       }
       let agent: AgentId | undefined;
       if (options.agent !== undefined) {
-        if (!AGENT_IDS.includes(options.agent as AgentId)) {
-          console.error(`Error: Unknown agent '${options.agent}'`);
-          console.error(`Available agents: ${AGENT_IDS.join(", ")}`);
+        // A removed agent's records of earlier versions can still be listed.
+        if (!AGENT_IDS.includes(options.agent as AgentId) && !isRemovedAgent(options.agent as string)) {
+          console.error(`Error: ${unknownAgentMessage(options.agent)}`);
           setExitCode(USAGE_REFUSAL_EXIT_CODE);
           return;
         }

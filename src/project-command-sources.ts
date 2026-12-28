@@ -65,10 +65,6 @@ export const PROJECT_COMMAND_SOURCES: Readonly<Record<string, readonly ProjectCo
     file(join(".claude", "settings.json"), "json"), file(join(".claude", "settings.local.json"), "json"),
     directory(join(".github", "hooks")), directory(join(".github", "agents")), directory(join(".claude", "agents")),
   ],
-  // Gemini: the policy directory holds allow and deny rules. Every key
-  // of the settings file counts (hooks, MCP servers, tool commands), and
-  // every other entry of `.gemini` (extensions, commands, skills).
-  gemini: [file(join(".gemini", "settings.json"), "json"), directory(".gemini", ["settings.json", "policies", ".env"])],
   // Kimi: the MCP files, the project config and workspace tables, and the agent, skill and MCP directories.
   kimi: [
     file(join(".kimi-code", "mcp.json"), "json"), file(".mcp.json", "json"),
@@ -138,8 +134,7 @@ export const PROJECT_ROOT_WALK_AGENTS: ReadonlySet<string> = new Set<AgentId>(["
  * for the harness. Refused on every launch under the flag. Qwen's own
  * files are refused by src/qwen-project-settings.ts with the same rule. */
 export const PROJECT_REDIRECT_FILES: Readonly<Record<string, readonly string[]>> = {
-  // Antigravity and the Gemini CLI load `.gemini/.env` into their
-  // environment: GOOGLE_GEMINI_BASE_URL there moves the endpoint.
+  // Antigravity loads `.gemini/.env` into its environment:
+  // GOOGLE_GEMINI_BASE_URL there moves the endpoint.
   agy: [join(".gemini", ".env")],
-  gemini: [join(".gemini", ".env")],
 } satisfies Partial<Record<AgentId, readonly string[]>>;

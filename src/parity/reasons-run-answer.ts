@@ -14,8 +14,6 @@ export const ANSWER_COMPLETE: Readonly<Record<AgentId, FeatureState>> = {
     "Codex exec --json carries every agent_message item of the turn. The wire has no per-message stop reason; a max_output_tokens incomplete response fails the turn and sets truncated."),
   cursor: supported("tests/answer-complete-g2.test.ts",
     "Every run reads stream-json; assistant text events split at tool_call events, because the result line glues all segments with no separator. The wire names no stop reason."),
-  gemini: supported("tests/answer-complete-g2.test.ts",
-    "Every run reads stream-json: the json format resets its response text on every tool request (Gemini CLI 0.60.0). A MAX_TOKENS error event sets truncated."),
   qwen: supported("tests/answer-complete-g2.test.ts",
     "Every run reads stream-json: the result message carries only the last assistant message (qwen-code 0.24.0 buildResultMessage). stop_reason is only tool_use or null. On a provider override the provider meter's reading of a length stop sets truncated."),
   copilot: supported("tests/answer-complete-g2.test.ts",

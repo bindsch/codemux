@@ -56,8 +56,6 @@ export interface HermeticCheckPlan {
 const MAX_LOGIN_BYTES = 1024 * 1024;
 const LOGIN_FILES: Partial<Record<AgentId, readonly [string, string][]>> = {
   copilot: [[".copilot/config.json", "config.json"]],
-  gemini: [[".gemini/oauth_creds.json", ".gemini/oauth_creds.json"],
-    [".gemini/google_accounts.json", ".gemini/google_accounts.json"]],
   droid: [[".factory/auth.json", ".factory/auth.json"]],
 };
 

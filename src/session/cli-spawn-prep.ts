@@ -106,8 +106,8 @@ export async function prepareSessionChild({
     if (callerHome === null) return {};
     if (agentId === "opencode") return prepareOpenCodeCallerTurnContext(callerHome, override, model, ["opencode"], true).context;
     if (!isTurnAgent(agentId)) return {};
-    const provider = ["pi", "droid", "gemini", "goose", "qwen"].includes(agentId)
-      ? turnSessionProviderOverride(agentId as "pi" | "droid" | "gemini" | "goose" | "qwen") : null;
+    const provider = ["pi", "droid", "goose", "qwen"].includes(agentId)
+      ? turnSessionProviderOverride(agentId as "pi" | "droid" | "goose" | "qwen") : null;
     return prepareCallerTurnContext({ agent: agentId, adapter, request: runLike, home: callerHome, override: provider, model, printOnly: true,
       denyPolicy: options.permissionPolicy === "deny" });
   };
@@ -384,7 +384,7 @@ export async function prepareSessionChild({
         "--print-sandbox requires --sandbox: it prints the scode argv of a sandboxed session child"
       );
     }
-    if (argv === null && (agentId === "pi" || agentId === "gemini" || agentId === "copilot" ||
+    if (argv === null && (agentId === "pi" || agentId === "copilot" ||
         agentId === "cursor" || agentId === "droid" || agentId === "goose" || agentId === "cline" ||
         agentId === "openhands" || agentId === "qwen")) {
       const id = resumeId ?? (agentId === "cline" ? `${Date.now()}_print_cli` : randomUUID());

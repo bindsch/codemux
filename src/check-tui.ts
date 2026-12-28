@@ -219,7 +219,7 @@ export async function runTuiCheck(
   assertTuiCheckRequest(options);
   // Without --cwd the probe runs in an empty directory of its own. The
   // probe answers a harness's folder-trust question with yes, and a
-  // harness can store that answer for good (Claude Code and Gemini do):
+  // harness can store that answer for good (Claude Code does):
   // the stored trust must name a directory nothing will ever run in, never
   // the directory the operator happened to be in (review of 2026-12-09).
   // With --cwd the question is not answered at all (tuiProbeScreens).

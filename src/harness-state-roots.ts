@@ -31,7 +31,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 /** The harnesses whose sessions run one process per turn or one ACP
  * process (src/session/turn-driver-core.ts, TurnAgentId). */
 export type StateRootAgent =
-  | "cline" | "cursor" | "droid" | "pi" | "qwen" | "gemini" | "copilot" | "goose" | "openhands";
+  | "cline" | "cursor" | "droid" | "pi" | "qwen" | "copilot" | "goose" | "openhands";
 
 const PI_AGENT_DIR = "PI_CODING_AGENT_DIR";
 
@@ -41,7 +41,6 @@ const BRAND_SEGMENTS: Readonly<Record<StateRootAgent, readonly string[]>> = {
   droid: [".factory"],
   pi: [".pi", "agent"],
   qwen: [".qwen"],
-  gemini: [".gemini"],
   copilot: [".copilot"],
   goose: [".config", "goose"],
   openhands: [".openhands"],
@@ -191,11 +190,6 @@ export function sessionStoreRoot(
       const moved = child.QWEN_RUNTIME_DIR || child.QWEN_HOME;
       if (moved?.includes("\0")) throw new UsageRefusalError("a passed-through Qwen directory must not contain NUL bytes");
       return moved ? resolve(cwd, moved) : brandStateRoot(agent, home);
-    }
-    case "gemini": {
-      // Gemini 0.60.0: homedir() prefers GEMINI_CLI_HOME (src/gemini-hermetic.ts).
-      const base = redirect("GEMINI_CLI_HOME");
-      return brandStateRoot(agent, base ?? home);
     }
     case "copilot":
       // COPILOT_HOME never reaches a child: the sanitizer forbids it.

@@ -199,7 +199,7 @@ for (const agent of callerAgents) {
 
 test.each([
   ["aider", ".aider/oauth-keys.env"], ["cursor", process.platform === "darwin" ? ".cursor/auth.json" : ".config/cursor/auth.json"],
-  ["droid", ".factory/auth.json"], ["gemini", ".gemini/oauth_creds.json"],
+  ["droid", ".factory/auth.json"],
   ["goose", "config/secrets.yaml"], ["kimi", ".kimi-code/credentials/token.json"],
   ["opencode", ".local/share/opencode/auth.json"], ["pi", "auth.json"], ["qwen", ".qwen/oauth_creds.json"],
 ] as const)("%s canary carries only dedicated file credentials", (agent, credential) => {

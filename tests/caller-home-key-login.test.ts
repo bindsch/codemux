@@ -95,7 +95,7 @@ test("which key replaces the login, for each harness and configuration", () => {
     return callerHarnessHomeLogin(agent, env, false, { dir, cwd });
   };
   const auth = (selectedType: string) => JSON.stringify({ security: { auth: { selectedType } } });
-  for (const agent of ["codex", "kimi", "gemini", "qwen", "claude", "cursor", "droid", "aider", "agy", "pi", "opencode"] as const) {
+  for (const agent of ["codex", "kimi", "qwen", "claude", "cursor", "droid", "aider", "agy", "pi", "opencode"] as const) {
     expect([agent, at(agent, {})]).toEqual([agent, "required"]);
     expect([agent, callerHarnessHomeLogin(agent, {}, true, { dir: "/", cwd: "/" })]).toEqual([agent, "none"]);
   }
@@ -114,13 +114,6 @@ test("which key replaces the login, for each harness and configuration", () => {
     expect(at("kimi", { [name]: key }, { ".kimi-code/config.toml": '[providers.a.oauth]\nstorage = "file"\n' })).toBe("optional");
   }
 
-  expect(at("gemini", { GOOGLE_API_KEY: key })).toBe("optional");
-  expect(at("gemini", { GEMINI_API_KEY: key })).toBe("none");
-  expect(at("gemini", { GEMINI_API_KEY: key, GOOGLE_GENAI_USE_GCA: "true" })).toBe("optional");
-  expect(at("gemini", { GEMINI_API_KEY: key }, { ".gemini/settings.json": auth("oauth-personal") })).toBe("optional");
-  expect(at("gemini", { GEMINI_API_KEY: key }, { "work/.gemini/settings.json": auth("oauth-personal") })).toBe("optional");
-  expect(at("gemini", { GEMINI_API_KEY: key }, { ".gemini/settings.json": "not json" })).toBe("optional");
-
   const trio = { OPENAI_API_KEY: key, OPENAI_BASE_URL: "http://127.0.0.1:9/v1", OPENAI_MODEL: "m" };
   for (const name of ["OPENAI_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY"]) expect(at("qwen", { [name]: key })).toBe("optional");
   expect(at("qwen", trio)).toBe("none");
@@ -137,7 +130,7 @@ test("an optional login is linked where its place is free, and refuses nothing o
   const none = join(f.root, "none");
   open("codex", none).verify();
   expect(existsSync(at(none))).toBe(false);
-  for (const agent of ["kimi", "qwen", "droid", "gemini", "claude"] as const) open(agent, join(f.root, `none-${agent}`)).verify();
+  for (const agent of ["kimi", "qwen", "droid", "claude"] as const) open(agent, join(f.root, `none-${agent}`)).verify();
   expect(callerHarnessHomeSharedLogins("kimi", f.operator, {}, f.cwd, false, join(f.root, "none-kimi"))).toEqual([]);
   // The caller's own login stays.
   put(source);

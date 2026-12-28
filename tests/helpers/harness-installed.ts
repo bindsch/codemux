@@ -6,7 +6,7 @@
  * whole test process when no test replaces `process.exit`. A test that
  * expects an accepted session request therefore passed only on a machine
  * with that harness on PATH (CI run 51688962259: the Linux runner has no
- * gemini and no openhands). The base adapter's check is the one replaced:
+ * openhands). The base adapter's check is the one replaced:
  * the adapters that define their own (cursor, qwen) are not covered.
  */
 import { spyOn } from "bun:test";

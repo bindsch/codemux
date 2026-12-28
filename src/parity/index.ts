@@ -28,7 +28,7 @@ export const PARITY = {
   agy: declaration("agy"), aider: declaration("aider"), claude: declaration("claude"),
   cline: declaration("cline"), codex: declaration("codex"), copilot: declaration("copilot"),
   cursor: declaration("cursor"), droid: declaration("droid"), goose: declaration("goose"),
-  gemini: declaration("gemini"), kimi: declaration("kimi"), opencode: declaration("opencode"),
+ kimi: declaration("kimi"), opencode: declaration("opencode"),
   openhands: declaration("openhands"), pi: declaration("pi"), qwen: declaration("qwen"),
   zai: declaration("zai"),
 } satisfies ParityDeclaration;

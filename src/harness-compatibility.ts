@@ -297,12 +297,11 @@ export interface LaunchVersionReading {
   timeout: VersionProbeTimeoutError | null;
 }
 
-/** The version read of every launch: the gate below, and an experiment that
- * pins a harness without a run contract (launch/experiment-version.ts). A
+/** The version read of every launch, for the gate below. A
  * probe that did not finish says nothing about the release, so it gets one
  * more attempt under a longer bound. A binary that was replaced while it
  * was probed has no known version. */
-export const readLaunchVersion = async (request: {
+const readLaunchVersion = async (request: {
   agent: AgentId; binary: string; binaryName: string; workdir: string;
   contract: VersionProbeSpec; probeEnvironment: ProbeEnvironment; probe?: Pick<VersionProbeOptions, "run">;
 }): Promise<LaunchVersionReading> => {

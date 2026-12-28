@@ -102,7 +102,7 @@ test("Claude and OpenCode session preview delegates create no state", () => {
   expect(treeSnapshot(home)).toEqual(before);
 });
 
-for (const agent of ["codex", "claude", "opencode", "pi", "droid", "cline", "gemini", "goose"] as const) {
+for (const agent of ["codex", "claude", "opencode", "pi", "droid", "cline", "goose"] as const) {
   test(`${agent} session provider preflight and preview leave the tree unchanged`, async () => {
     const home = join(root, `cli-${agent}`), cwd = join(home, "project");
     mkdirSync(cwd, { recursive: true }); mkdirSync(join(cwd, ".git"));

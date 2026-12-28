@@ -29,7 +29,7 @@ for (const agent of AGENT_IDS) {
   });
 }
 
-for (const agent of ["copilot", "opencode", "pi", "gemini", "droid", "goose", "cline", "openhands", "qwen", "cursor"] as const) {
+for (const agent of ["copilot", "opencode", "pi", "droid", "goose", "cline", "openhands", "qwen", "cursor"] as const) {
   test(`${agent} credential preflight cannot reopen a blocked preview directory on a real turn`, async () => {
     const f = sessionPreviewFixture(agent);
     try {
@@ -45,9 +45,9 @@ for (const agent of ["copilot", "opencode", "pi", "gemini", "droid", "goose", "c
         sessionProjectDir: null, sessionPrivateHome: null, turnPerProcess: true,
         needsKeepEnvPreflight: true, buildSessionEnvironment });
       // Cline refuses a block of its own representative settings path, and
-      // so do Gemini and Qwen, whose strict launches run from a private home.
+      // so does Qwen, whose strict launch runs from a private home.
       // Even a failing preflight must leave the real policy untouched.
-      if (agent === "cline" || agent === "gemini" || agent === "qwen") await expect(preflight).rejects.toThrow("covers the launch's own harness state");
+      if (agent === "cline" || agent === "qwen") await expect(preflight).rejects.toThrow("covers the launch's own harness state");
       else await preflight;
       expect(f.policy).toEqual(before);
       expect(treeSnapshot(f.home)).toEqual(tree);

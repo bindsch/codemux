@@ -11,7 +11,6 @@
  */
 import { join } from "node:path";
 import { HARNESS_AUTH_ENV_NAMES } from "../credential-env-names.js";
-import { resolveGeminiOwnRoute } from "../own-route-gemini.js";
 import { resolveQwenOwnRoute } from "../own-route-qwen.js";
 import { qwenUsesApiKey } from "../qwen-strict-home.js";
 import type { AgentId } from "../types.js";
@@ -64,14 +63,6 @@ function keyIsUsed(agent: AgentId, env: HomeEnvironment, { dir, cwd }: { dir: st
     case "cursor":
     case "zai":
       return true;
-    // Gemini 0.60.0: GEMINI_API_KEY, unless the settings, a variable or an
-    // env file select another type. GOOGLE_API_KEY alone selects nothing.
-    case "gemini": {
-      if (!env.GEMINI_API_KEY?.trim()) return false;
-      const route = resolveGeminiOwnRoute(request, { ...env, HOME: dir, GEMINI_CLI_HOME: dir,
-        GEMINI_CLI_SYSTEM_SETTINGS_PATH: undefined, GEMINI_CLI_SYSTEM_DEFAULTS_PATH: undefined });
-      return route !== null && "upstream" in route;
-    }
     // Qwen 0.24.0: OPENAI_API_KEY with a base URL and a model, unless its
     // settings or an env file select another login. DASHSCOPE_API_KEY and
     // QWEN_API_KEY select none.

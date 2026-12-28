@@ -1,11 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
 import { ClineAdapter } from "../src/adapters/cline.js";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
 import * as remote from "../src/opencode-remote-config.js";
-import * as experimentSpec from "../src/experiment-mcp.js";
 import { buildEffectiveScodeCommands } from "../src/verify.js";
 
 const roots: string[] = [];
@@ -15,9 +13,9 @@ const root = () => {
 };
 afterEach(() => { for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true }); });
 
-for (const agent of ["cline", "gemini"] as const) {
+for (const agent of ["cline"] as const) {
   test.each([{ tools: "none" as const }, { experimentMcp: "synthetic.json" }])(`${agent} fails closed without prepared state for %j`, (restriction) => {
-    const adapter = agent === "cline" ? new ClineAdapter({}) : new GeminiAdapter({});
+    const adapter = new ClineAdapter({});
     expect(() => adapter.getRunEnv({ agent, prompt: "p", ...restriction })).toThrow(/prepar/);
   });
 }
@@ -45,22 +43,4 @@ test("OpenCode TUI previews use an effort request that validation accepts", () =
       expect(() => new OpencodeAdapter({}).validateTuiRequest(model, undefined, autonomy, effort, [], false, { printOnly: true })).not.toThrow();
     }
   } finally { validate.mockRestore(); }
-});
-
-test("Gemini experiment control has a real linked login without a provider override", () => {
-  const home = root(); mkdirSync(join(home, ".gemini"));
-  writeFileSync(join(home, ".gemini/oauth_creds.json"), "synthetic-login");
-  const spec = spyOn(experimentSpec, "readExperimentRunSpec").mockReturnValue({ name: "test", command: "/synthetic/server",
-    args: [], env: [], control: true, recording: join(home, "records"),
-    accept_harness_prefix: ["gemini-untrusted-context"], accept_harness_schema: ["gemini-wait-for-previous"] });
-  const adapter = new GeminiAdapter({ HOME: home });
-  try {
-    const request = { agent: "gemini" as const, prompt: "p", cwd: home, experimentMcp: "synthetic.json" };
-    const context = adapter.prepareRun(request);
-    try {
-      expect(existsSync(context.geminiHermeticHome!.home)).toBe(true);
-      expect(readFileSync(join(context.geminiHermeticHome!.geminiDir, "oauth_creds.json"), "utf8")).toBe("synthetic-login");
-      expect(adapter.buildRunCommand(request, context)).toContain(`GEMINI_CLI_HOME=${context.geminiHermeticHome!.home}`);
-    } finally { adapter.cleanupRunSync(context); }
-  } finally { spec.mockRestore(); }
 });

@@ -293,7 +293,7 @@ export const gateOutcomeOnResult = (
     }
     // A pool that is neither the provider's primary window nor a weekly
     // tier does not bound every call: usagemux's third window for cursor
-    // is the third-party model pool and for gemini the Flash Lite tier,
+    // is the third-party model pool,
     // and a launch that never touches that pool is not blocked by its
     // exhaustion (live gate of 2026-11-02: cursor refused on an empty
     // third-party pool while its plan had 42% left). It warns instead.
@@ -409,8 +409,8 @@ const judgeQuotaHeadroom = async (
     snapshot = cached.snapshot;
   } else {
     try {
-      // spendsFrom values are usagemux client names, which are agent ids;
-      // the cast documents that the map ranges over the same vocabulary.
+      // spendsFrom values are usagemux client names: the agent ids, and a
+      // removed agent whose account usagemux still measures (config.ts).
       snapshot = await fetchUsageSnapshot(
         [client as AgentId],
         // Only a recheck is bounded (by recheckBudget: its time left less

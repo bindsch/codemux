@@ -13,6 +13,7 @@ import type {
   TurnAgentDriverOptions,
   TurnAgentId,
   TurnAgentProfile,
+  TurnAgentStreamEvent,
   TurnAgentTurnVerdict,
 } from "../../src/session/turn-driver-types.js";
 import type { SessionPrivateHome } from "../../src/session/private-home-types.js";
@@ -71,6 +72,24 @@ export function silentStreamProfile(
     promptCarrier: "argv",
     parseTurnOutput: undefined,
     parseStreamLine: () => ({ kind: "unknown" }),
+  };
+}
+
+/** A line-stream profile whose lines are the shared stream events
+ * themselves, as JSON: it drives every stream arm of the engine without
+ * any agent's wire in the way. A line that is no JSON is unusable. */
+export function eventStreamProfile(
+  profile: Partial<TurnAgentProfile> = {}
+): TurnAgentProfile {
+  return {
+    ...silentStreamProfile(profile),
+    parseStreamLine: (line) => {
+      try {
+        return JSON.parse(line) as TurnAgentStreamEvent;
+      } catch {
+        return { kind: "unusable", excerpt: line, bytes: Buffer.byteLength(line) };
+      }
+    },
   };
 }
 

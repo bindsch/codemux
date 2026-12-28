@@ -185,16 +185,16 @@ test("S6: an empty .git file in a subdirectory does not end the walk below the G
   rmSync(above);
 });
 
-test("S7: a hermetic Gemini run hides GEMINI.md files below the working directory", () => {
-  const top = dir(join(root, "shadow-gemini"));
+test("S7: a hermetic Cursor run hides CLAUDE.md files below the working directory", () => {
+  const top = dir(join(root, "shadow-cursor"));
   dir(join(top, ".git"));
   const cwd = dir(join(top, "work"));
-  const own = file(join(cwd, "GEMINI.md"));
-  const below = [file(join(cwd, "a", "GEMINI.md")), file(join(cwd, "a", "b", "c", "GEMINI.md"))];
-  file(join(cwd, ".git", "GEMINI.md"));
+  const own = file(join(cwd, "CLAUDE.md"));
+  const below = [file(join(cwd, "a", "CLAUDE.md")), file(join(cwd, "a", "b", "c", "CLAUDE.md"))];
+  file(join(cwd, ".git", "CLAUDE.md"));
   file(join(cwd, "a", "notes.md"));
-  expect(hermeticShadowPaths("gemini", cwd).sort()).toEqual([own, ...below].sort());
-  // Only Gemini loads a subdirectory's context file on access.
+  expect(hermeticShadowPaths("cursor", cwd).sort()).toEqual([own, ...below].sort());
+  // Kimi loads no subdirectory's context file.
   file(join(cwd, "a", "AGENTS.md"));
   expect(hermeticShadowPaths("kimi", cwd)).toEqual([]);
   expect(HERMETIC_SHADOW_MAX_DIRECTORIES_BELOW).toBe(5000);

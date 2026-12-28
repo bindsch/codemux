@@ -1,7 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
 import { CopilotAdapter } from "../src/adapters/copilot.js";
 import { DroidAdapter } from "../src/adapters/droid.js";
 import { treeSnapshot } from "./helpers/tree-snapshot.js";
@@ -15,26 +14,6 @@ function environment(agent: string, label: string) {
   return { HOME: home, [`${prefix}BASE_URL`]: "https://provider.invalid/v1",
     [`${prefix}API_KEY`]: "synthetic", [`${prefix}MODEL`]: "synthetic-model" };
 }
-
-test.each([false, true])("Gemini JSON preview preserves real argv and telemetry environment, hermetic=%s", (hermetic) => {
-  const env = environment("gemini", String(hermetic)), adapter = new GeminiAdapter(env);
-  const request: RunRequest = { agent: "gemini", prompt: "unused", resultJson: true, hermetic };
-  const before = treeSnapshot(env.HOME);
-  const preview = adapter.prepareRun(request, undefined, undefined, { printOnly: true });
-  const previewHome = preview.geminiHermeticHome!.home;
-  expect(preview.geminiTelemetryPath).toBe(join(previewHome, "codemux-telemetry.json"));
-  expect(existsSync(previewHome)).toBe(false);
-  adapter.cleanupRunSync(preview);
-  expect(treeSnapshot(env.HOME)).toEqual(before);
-  const real = adapter.prepareRun(request);
-  try {
-    const normalize = (value: unknown) => JSON.stringify(value).replaceAll(real.geminiHermeticHome!.home, previewHome);
-    expect(normalize(adapter.buildRunCommand(request, real))).toBe(JSON.stringify(adapter.buildRunCommand(request, preview)));
-    expect(normalize(adapter.getRunEnv(request, real))).toBe(JSON.stringify(adapter.getRunEnv(request, preview)));
-    expect(existsSync(real.geminiTelemetryPath!)).toBe(true);
-    expect(readFileSync(real.geminiTelemetryPath!, "utf8")).toBe("");
-  } finally { adapter.cleanupRunSync(real); }
-});
 
 for (const resultJson of [false, true]) {
   for (const capped of [false, true]) {

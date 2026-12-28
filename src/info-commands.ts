@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { unknownAgentMessage } from "./removed-agents.js";
 import { PARITY } from "./parity/index.js";
 import { getAllAdapters } from "./adapters/index.js";
 import { AUTONOMY_EQUIVALENCE } from "./autonomy.js";
@@ -61,8 +62,7 @@ export function registerInfoCommands(
       }
       const agent = options.agent as string | undefined;
       if (agent !== undefined && !AGENT_IDS.includes(agent as AgentId)) {
-        console.error(`Error: Unknown agent '${agent}'`);
-        console.error(`Available agents: ${AGENT_IDS.join(", ")}`);
+        console.error(`Error: ${unknownAgentMessage(agent)}`);
         setExitCode(USAGE_REFUSAL_EXIT_CODE);
         return;
       }
@@ -159,8 +159,7 @@ export function registerInfoCommands(
       if (options.agent !== undefined) {
         const agentId = options.agent as AgentId;
         if (!AGENT_IDS.includes(agentId)) {
-          console.error(`Error: Unknown agent '${agentId}'`);
-          console.error(`Available agents: ${AGENT_IDS.join(", ")}`);
+          console.error(`Error: ${unknownAgentMessage(agentId)}`);
           setExitCode(USAGE_REFUSAL_EXIT_CODE);
           return;
         }

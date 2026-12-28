@@ -64,15 +64,15 @@ describe("CLI - Run validation", () => {
     expect(stderr).toContain("trusted, standard, untrusted");
   });
 
-  test("Gemini read-only mode requires a durable outer sandbox", async () => {
+  test("Qwen read-only mode requires a durable outer sandbox", async () => {
     // Opting out of the default boundary is what makes read-only unenforceable.
     const { stderr, exitCode } = await runCli(
-      ["run", "-a", "gemini", "--no-sandbox", "--auto", "read-only", "-p", "test"],
+      ["run", "-a", "qwen", "--no-sandbox", "--auto", "read-only", "-p", "test"],
       { PATH: minimalPath() }
     );
     expect(exitCode).not.toBe(0);
     expect(stderr).toContain(
-      "gemini cannot enforce 'read-only' autonomy without --sandbox"
+      "qwen cannot enforce 'read-only' autonomy without --sandbox"
     );
   });
 

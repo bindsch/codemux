@@ -2,15 +2,17 @@
  * The shared turn engine's verdict and stream arms, driven at the driver
  * level over the synthetic rig (tests/helpers/session-turn-engine.ts):
  * the whole-stdout verdict rules (no wire, wrong session, no id, the
- * deferred untrackable turn), the gemini line-stream mapping through the
- * real profile, and the per-turn spawn failure paths. The end path's
+ * deferred untrackable turn), the line-stream mapping through a
+ * synthetic profile, and the per-turn spawn failure paths. The end path's
  * interleavings live in tests/session-turn-engine-end.test.ts.
  */
 
 import { describe, expect, test } from "bun:test";
-import { GEMINI_DRIVER_PROFILE } from "../src/session/gemini-driver.js";
+import { emptyUsage } from "../src/result-envelope.js";
+import type { TurnAgentStreamEvent } from "../src/session/turn-driver-types.js";
 import {
   engineSession,
+  eventStreamProfile,
   fakeTurnProcess,
   silentStreamProfile,
   wireProfile,
@@ -201,31 +203,30 @@ describe("the whole-stdout turn verdict", () => {
   });
 });
 
-describe("the gemini line-stream arm through the real profile", () => {
-  // A minted id in gemini's own shape (GEMINI_SESSION_ID_PATTERN).
+describe("the line-stream arm", () => {
   const MINT = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-  const gemini = (options: Parameters<typeof engineSession>[0]) =>
+  const streamed = (options: Parameters<typeof engineSession>[0]) =>
     engineSession({
       ...options,
       options: {
         ...options?.options,
-        profile: GEMINI_DRIVER_PROFILE,
+        profile: eventStreamProfile(),
         mintedSessionId: MINT,
       },
     });
-  const line = (event: Record<string, unknown>): string => JSON.stringify(event);
+  const line = (event: TurnAgentStreamEvent): string => JSON.stringify(event);
 
   test("init, deltas, tools, a warning, and the result fold into events as they arrive", async () => {
     const proc = fakeTurnProcess();
-    const session = gemini({ options: { spawnTurn: async () => proc } });
+    const session = streamed({ options: { spawnTurn: async () => proc } });
     session.user();
-    session.line(line({ type: "init", session_id: MINT, model: "gemini-2.6-pro" }));
-    session.line(line({ type: "message", role: "assistant", content: "Do", delta: true }));
-    session.line(line({ type: "message", role: "assistant", content: "ing" }));
-    session.line(line({ type: "tool_use", tool_id: "t1", tool_name: "read_file", parameters: { path: "a" } }));
-    session.line(line({ type: "tool_result", tool_id: "t1", status: "error", output: "nope" }));
-    session.line(line({ type: "error", severity: "warning", message: "a notice" }));
-    session.line(line({ type: "result", status: "success", stats: { input_tokens: 100, output_tokens: 20, cached: 10 } }));
+    session.line(line({ kind: "confirmed", sessionId: MINT, model: "m-1" }));
+    session.line(line({ kind: "assistant", text: "Do", delta: true }));
+    session.line(line({ kind: "assistant", text: "ing", delta: false }));
+    session.line(line({ kind: "tool_use", callId: "t1", name: "read_file", input: { path: "a" } }));
+    session.line(line({ kind: "tool_result", callId: "t1", output: "nope", isError: true }));
+    session.line(line({ kind: "error", message: "a notice", failsTurn: false }));
+    session.line(line({ kind: "result", usage: { ...emptyUsage(), input_tokens: 90, output_tokens: 20, cached_input_tokens: 10 }, failed: false, failureReason: null }));
     expect(await session.until((event) => event.type === "assistant_delta")).toMatchObject({
       delta: "Do",
       turn_id: "t1",
@@ -252,7 +253,7 @@ describe("the gemini line-stream arm through the real profile", () => {
 
   test("a non-JSON line is the unusable fatal", async () => {
     const proc = fakeTurnProcess();
-    const session = gemini({ options: { spawnTurn: async () => proc } });
+    const session = streamed({ options: { spawnTurn: async () => proc } });
     session.user();
     session.line("not json at all");
     const error = await session.until((event) => event.type === "error" && event.fatal === true);
@@ -261,11 +262,11 @@ describe("the gemini line-stream arm through the real profile", () => {
     expect(await waitCode(session)).toBe(1);
   });
 
-  test("an init line naming a foreign session is the grammar fatal", async () => {
+  test("a line that breaks the grammar is the grammar fatal", async () => {
     const proc = fakeTurnProcess();
-    const session = gemini({ options: { spawnTurn: async () => proc } });
+    const session = streamed({ options: { spawnTurn: async () => proc } });
     session.user();
-    session.line(line({ type: "init", session_id: "2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d" }));
+    session.line(line({ kind: "grammar_error", message: "the line names another session" }));
     await session.until((event) => event.type === "unknown");
     const error = await session.until((event) => event.type === "error" && event.fatal === true);
     expect(error.message).toContain("session");
@@ -273,13 +274,13 @@ describe("the gemini line-stream arm through the real profile", () => {
     expect(await waitCode(session)).toBe(1);
   });
 
-  test("a severity-error line fails the turn; the result error names the reason", async () => {
+  test("an error that fails the turn names the reason; the later result keeps it", async () => {
     const proc = fakeTurnProcess();
-    const session = gemini({ options: { spawnTurn: async () => proc } });
+    const session = streamed({ options: { spawnTurn: async () => proc } });
     session.user();
-    session.line(line({ type: "init", session_id: MINT }));
-    session.line(line({ type: "error", severity: "error", message: "quota spent" }));
-    session.line(line({ type: "result", status: "error", error: "quota spent", stats: { input_tokens: 1, output_tokens: 1 } }));
+    session.line(line({ kind: "confirmed", sessionId: MINT, model: null }));
+    session.line(line({ kind: "error", message: "quota spent", failsTurn: true }));
+    session.line(line({ kind: "result", usage: emptyUsage(), failed: true, failureReason: "another reason" }));
     proc.settle();
     proc.exit(0);
     const completed = await session.wait("turn_completed");
@@ -289,8 +290,8 @@ describe("the gemini line-stream arm through the real profile", () => {
   });
 
   test("a stream line with no open turn breaks the stream's grammar", async () => {
-    const session = gemini({ options: { spawnTurn: async () => fakeTurnProcess() } });
-    session.line(line({ type: "message", role: "assistant", content: "early" }));
+    const session = streamed({ options: { spawnTurn: async () => fakeTurnProcess() } });
+    session.line(line({ kind: "assistant", text: "early", delta: false }));
     const error = await session.until((event) => event.type === "error" && event.fatal === true);
     expect(error.message).toContain("no open turn");
     expect(await waitCode(session)).toBe(1);

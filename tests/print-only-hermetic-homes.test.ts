@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { KimiAdapter } from "../src/adapters/kimi.js";
-import { createGeminiHermeticHome } from "../src/gemini-hermetic.js";
 import { createKimiHermeticHome } from "../src/kimi-hermetic.js";
 import { treeSnapshot } from "./helpers/tree-snapshot.js";
 import { createRunFakeBinaryEnv as createFakeBinaryEnv, runCli } from "./helpers/cli.js";
@@ -33,19 +32,6 @@ test("Kimi previews skip state copying while real homes retain short state files
     for (const name of ["region", "device_id"]) {
       expect(readFileSync(join(real.kimiHome, name), "utf8")).toBe(`synthetic-${name}`);
     }
-  } finally { real.finalize(); }
-});
-
-test("Gemini previews skip login links while real homes retain them", () => {
-  const source = home();
-  writeFileSync(join(source, "oauth_creds.json"), '{"synthetic":true}');
-  const before = treeSnapshot(source);
-  createGeminiHermeticHome(source, { printOnly: true }).finalize();
-  expect(treeSnapshot(source)).toEqual(before);
-  const real = createGeminiHermeticHome(source);
-  try {
-    expect(lstatSync(join(real.geminiDir, "oauth_creds.json")).ino)
-      .toBe(lstatSync(join(source, "oauth_creds.json")).ino);
   } finally { real.finalize(); }
 });
 

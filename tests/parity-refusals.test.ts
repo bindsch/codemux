@@ -29,7 +29,6 @@ import { codexReporting } from "./helpers/parity-codex-reporting.js";
 import { parseCursorResultEnvelope } from "../src/result-envelope/cursor.js";
 import { parseAiderAnalytics } from "../src/result-envelope/aider.js";
 import { parseDroidResultEnvelope } from "../src/result-envelope/droid.js";
-import { parseGeminiResultEnvelope } from "../src/result-envelope/gemini.js";
 import { parseGooseResultEnvelope } from "../src/result-envelope/goose.js";
 import { parsePiResultEnvelope } from "../src/result-envelope/pi.js";
 import { xmReporting, xmReportingOutcome, xmSessionCaps, xmSessionUsageOutcome } from "./helpers/parity-xm-reporting.js";
@@ -139,7 +138,6 @@ function reporting(agent: AgentId): { usage: ResultUsageBlock; servedModel?: str
     case "cursor": return parseCursorResultEnvelope(cursorStream) ?? undefined;
     case "droid": return parseDroidResultEnvelope(json(resultFrame)) ?? undefined;
     case "codex": return codexReporting(sessionId);
-    case "gemini": return parseGeminiResultEnvelope(json({ response: "parity", stats: { input_tokens: 13, output_tokens: 2, cached: 3 } })) ?? undefined;
     case "goose": return parseGooseResultEnvelope(json({ content: "parity", session_id: sessionId,
       usage: { inputTokens: 13, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 0, cost: 0.25 },
       metadata: { inference: { resolvedModel: "parity-served" } } })) ?? undefined;
@@ -181,7 +179,7 @@ function reportingOutcome(agent: AgentId, feature: ParityFeature): Outcome | und
   }
   const early = reporting(agent);
   if (state.state === "harness-limitation" && !state.reason.startsWith("OPEN:") &&
-      ["codex", "copilot", "gemini", "cursor", "droid", "kimi"].includes(agent) && early && feature === "run.cost") {
+      ["codex", "copilot", "cursor", "droid", "kimi"].includes(agent) && early && feature === "run.cost") {
     expect(early.usage.cost_usd, agent).toBeNull();
     return { message: null, code: null, omittedMetric: true };
   }
@@ -410,7 +408,7 @@ async function exercise(agent: AgentId, feature: ParityFeature): Promise<Outcome
       try { return capture(() => adapter.validateRunRequest({ ...request, hermetic: true })); }
       finally { listMock.mockRestore(); statMock.mockRestore(); }
     }
-    const requiresExplicitCwd = ["agy", "aider", "droid", "gemini", "goose", "openhands"].includes(agent);
+    const requiresExplicitCwd = ["agy", "aider", "droid", "goose", "openhands"].includes(agent);
     return capture(() => adapter.validateRunRequest({ ...request, cwd: requiresExplicitCwd ? undefined : cleanCwd, hermetic: true }));
   }
   return undefined;
@@ -436,7 +434,7 @@ describe("declared capabilities at synthetic validation boundaries", () => {
     const spec = spyOn(fileIo, "readUtf8FileBounded").mockImplementation((path, options) => {
       if (String(path).endsWith("/models_cache.json")) return JSON.stringify({ client_version: "0.166.0", models: [{ slug: "parity-model", apply_patch_tool_type: "freeform" }] });
       if (path === "synthetic-usage.jsonl") return JSON.stringify({ type: "usage.record", usage: { inputOther: 10, output: 2, inputCacheRead: 3, inputCacheCreation: 0 } });
-      if (path === "synthetic-spec.json") return JSON.stringify({ name: "parity", command: "/synthetic/unused", args: [], env: [], accept_harness_prefix: ["codex-wall-time", "kimi-wall-time", "gemini-untrusted-context", "agy-error-header", "openhands-tool-header"], accept_harness_schema: ["gemini-wait-for-previous", "agy-tool-summary", "droid-tool-search", "openhands-action-schema"] });
+      if (path === "synthetic-spec.json") return JSON.stringify({ name: "parity", command: "/synthetic/unused", args: [], env: [], accept_harness_prefix: ["codex-wall-time", "kimi-wall-time", "agy-error-header", "openhands-tool-header"], accept_harness_schema: ["agy-tool-summary", "droid-tool-search", "openhands-action-schema"] });
       return read(path, options);
     });
     restores.push(() => spec.mockRestore());

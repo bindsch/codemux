@@ -29,7 +29,6 @@ import { validateCopilotProjectSettings } from "./copilot-project-settings.js";
 import { dirname, join, parse } from "node:path";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
 import type { RunRequest } from "./types.js";
-import { validateGeminiProjectSettings } from "./gemini-project-settings.js";
 import { validateCodexProjectSettings } from "./codex-project-settings.js";
 import { validateAiderProjectSettings } from "./aider-project-settings.js";
 import { validateClineProjectSettings } from "./cline-project-settings.js";
@@ -76,7 +75,7 @@ export const PROJECT_SETTING_SOURCES = "project,local";
  * (assertProjectSettingsAgent), so an --experiment-project-settings
  * request can never be silently ignored by an agent that loads nothing
  * for it. */
-export const PROJECT_SETTINGS_AGENTS = ["claude", "zai", "opencode", "copilot", "gemini", "kimi", "openhands", "codex", "cline", "droid", "goose", "agy", "pi", "qwen", "aider", "cursor"] as const;
+export const PROJECT_SETTINGS_AGENTS = ["claude", "zai", "opencode", "copilot", "kimi", "openhands", "codex", "cline", "droid", "goose", "agy", "pi", "qwen", "aider", "cursor"] as const;
 
 /** The unmapped-agent refusal base.ts validateRunRequest runs: a
  * project-settings request names a trade (the repository's rules in
@@ -126,10 +125,6 @@ export function validateProjectSettingsRequest(request: ProjectSettingsRequest):
   }
   if (request.agent === "copilot") {
     validateCopilotProjectSettings(request);
-    return;
-  }
-  if (request.agent === "gemini") {
-    validateGeminiProjectSettings(request);
     return;
   }
   if (request.agent === "kimi") {

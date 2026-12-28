@@ -13,7 +13,6 @@ import { ExperimentFailure, ExperimentFailureCode, experimentFailure } from "../
 import { emptyAnswerFinish } from "../result-empty.js";
 import { CapturedRunFailure } from "../process-runner.js";
 import { featureFloor } from "../harness-contracts.js";
-import { readUncontractedHarnessVersion } from "./experiment-version.js";
 import { VersionProbeTimeoutError } from "../version-probe-timeout.js";
 import { opencodeExperimentFailureResult } from "../opencode-experiment-run.js";
 import type { LaunchOptions } from "../launch.js";
@@ -27,7 +26,7 @@ export function retainedExperimentFailure(context: RunContext | undefined): Expe
 }
 
 /** Every relay-owning host's relay, in one list, so the retained-failure
- * read and the failure-owner chain cannot drift apart (review M4: gemini
+ * read and the failure-owner chain cannot drift apart (review M4: one host
  * was missing from both). Codex is not here: its relay owns the failure
  * only once its recording started, and its own failureError is the read. */
 function relayHosts(context: RunContext | undefined): Array<{
@@ -36,7 +35,7 @@ function relayHosts(context: RunContext | undefined): Array<{
   noteRunOutcome?(error: ExperimentFailure): void;
 }> {
   return [
-    context?.experimentKimi?.relay, context?.experimentOpencode?.relay, context?.experimentGemini?.relay,
+    context?.experimentKimi?.relay, context?.experimentOpencode?.relay,
     (context as CopilotRunContext | undefined)?.experimentCopilot?.relay, context?.experimentPi?.relay,
     context?.experimentQwen?.relay, context?.experimentCline?.relay, context?.experimentCursor?.relay,
     context?.experimentAgy?.relay, context?.experimentChat?.relay, context?.experimentAider?.relay,
@@ -60,8 +59,6 @@ export function recordExperimentInterruption(context: RunContext | undefined): v
   if (kimi) failInterrupted(kimi);
   const pi = context?.experimentPi;
   if (pi) failInterrupted(pi);
-  const gemini = context?.experimentGemini;
-  if (gemini) failInterrupted(gemini);
   const qwen = context?.experimentQwen;
   if (qwen) failInterrupted(qwen);
   const agy = context?.experimentAgy;
@@ -91,10 +88,6 @@ export async function prepareExperimentRuns(
     context.experimentRecording ??= context.experimentCodex?.startedRecordingPath;
   }
   await context.experimentKimi?.prepare(); await context.experimentOpencode?.prepare();
-  // Gemini has no run version contract, so the gate above read no version
-  // for it; the experiment's release pin needs the installed one.
-  if (context.experimentGemini) context.harnessVersion ??= await readUncontractedHarnessVersion(adapter.id, adapter.binaryName, options.cwd, envArg, request.passthroughEnv);
-  await context.experimentGemini?.prepare(context.harnessVersion);
   await (context as CopilotRunContext).experimentCopilot?.prepare(); await context.experimentPi?.prepare();
   await context.experimentQwen?.prepare();
   await context.experimentCline?.prepare();
@@ -127,7 +120,7 @@ export function earlyExperimentResult(
 export async function completeExperimentRuns(context: RunContext, raw: RunResult): Promise<void> {
   await context.experimentCodex?.verify({ timedOut: raw.timedOut === true });
   await context.experimentKimi?.complete({ timedOut: raw.timedOut === true }); await context.experimentOpencode?.complete({ timedOut: raw.timedOut === true });
-  await context.experimentGemini?.complete({ timedOut: raw.timedOut === true }); await (context as CopilotRunContext).experimentCopilot?.complete({ timedOut: raw.timedOut === true });
+  await (context as CopilotRunContext).experimentCopilot?.complete({ timedOut: raw.timedOut === true });
   await context.experimentPi?.complete({ timedOut: raw.timedOut === true });
   await context.experimentQwen?.complete({ timedOut: raw.timedOut === true });
   await context.experimentCline?.complete({ timedOut: raw.timedOut === true });
@@ -169,7 +162,6 @@ export function armExperimentFailure(
     }
   };
   if (context?.experimentCodex) retain(context.experimentCodex.capturedOutput);
-  if (context?.experimentGemini) retain(context.experimentGemini.capturedOutput);
   if (context?.experimentQwen) retain(context.experimentQwen.capturedOutput);
   if (context?.experimentCline) retain(context.experimentCline.capturedOutput);
   if (context?.experimentAgy) retain(context.experimentAgy.capturedOutput);

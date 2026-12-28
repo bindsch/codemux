@@ -61,12 +61,6 @@ export const TUI_DECLARATIONS = {
     "tui.effort": supported("tests/adapters-droid.test.ts", "The settings file's sessionDefaultSettings.reasoningEffort carries the effort."),
     "tui.provider-override": supported("tests/provider-override-mappings-droid.test.ts", "The TUI settings file carries the BYOK entry; the key rides the environment."),
   },
-  gemini: {
-    "tui.sandbox-strict": STRICT_TUI.gemini,
-    "tui.model": supported("tests/adapters-gemini.test.ts"),
-    "tui.effort": RUN_REASONS.geminiTuiEffort,
-    "tui.provider-override": supported("tests/gemini-tui.test.ts"),
-  },
   goose: {
     "tui.sandbox-strict": STRICT_TUI.goose,
     "tui.model": supported("tests/adapters-goose.test.ts", "Model selection is carried by GOOSE_MODEL."),

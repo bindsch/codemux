@@ -92,9 +92,6 @@ export const TUI_DIALOGS: Partial<Record<AgentId, readonly TuiDialog[]>> = {
     // The probe's directory is not a repository; the probe does not make it one.
     { name: "git repository question", pattern: /No git repo found, create one[^\n]*\(Y\)es\/\(N\)o \[Yes\]:/, keys: ["n", ENTER] },
   ],
-  gemini: [
-    { name: "workspace trust", pattern: /Do you trust the files in this folder\?[\s\S]*●\s*1\. Trust folder/, keys: [ENTER] },
-  ],
   cline: [
     // An announcement that Enter would open in a browser: any other key closes it.
     { name: "announcement", pattern: /Press Enter to open, any other key to close/, keys: [ESCAPE] },
@@ -111,7 +108,6 @@ export const TUI_DIALOGS: Partial<Record<AgentId, readonly TuiDialog[]>> = {
 export interface TuiBlocker { pattern: RegExp; reason: string }
 export const TUI_BLOCKERS: Partial<Record<AgentId, readonly TuiBlocker[]>> = {
   goose: [{ pattern: /How would you like to set up your provider\?/, reason: "the harness asks to set up a provider" }],
-  gemini: [{ pattern: /How would you like to authenticate for this project\?/, reason: "the harness asks for a login" }],
   droid: [{ pattern: /auth\.factory\.ai\/device|Waiting for authentication to complete/, reason: "the harness asks for a login" }],
 };
 

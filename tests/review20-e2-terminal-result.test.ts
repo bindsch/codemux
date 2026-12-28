@@ -10,7 +10,6 @@ import { agyAnswerTranscript } from "../src/agy-answer.js";
 import * as agyAnswer from "../src/agy-answer.js";
 import { claudeFamilyRunResult } from "../src/claude-family-run.js";
 import { claudeStreamAnswer } from "../src/claude-stream-answer.js";
-import { parseGeminiStream } from "../src/gemini-stream-answer.js";
 import { parseGooseTranscript } from "../src/goose-answer.js";
 import { parseClineResultEnvelope } from "../src/result-envelope/cline.js";
 import { copilotPlainResult, copilotResult, parseCopilotResultEnvelope } from "../src/result-envelope/copilot.js";
@@ -170,20 +169,6 @@ describe("the other stream readers hold the same two rules", () => {
       expect(run.stdout).toContain(LATE);
     }
     expect(claudeFamilyRunResult(ran(lines(assistant("OK"), result)), { agent: "claude", prompt: "x", resultJson: true }, "claude", undefined, undefined).success).toBe(true);
-  });
-
-  test("gemini: a frame after the result event makes the envelope an error one", () => {
-    const init = { type: "init", session_id: "s-1" };
-    const assistant = (content: string) => ({ type: "message", role: "assistant", content });
-    const result = { type: "result", status: "success", stats: {} };
-    expect(parseGeminiStream(lines(init, assistant("OK"), result))?.envelope.error).toBeUndefined();
-    const late = parseGeminiStream(lines(init, assistant("OK"), result, assistant(LATE)))!;
-    expect(String(late.envelope.error)).toContain("a message frame after its terminal result");
-    expect(late.envelope.response).toBe("OK");
-    // A user message starts a turn that owes its own result event.
-    const user = { type: "message", role: "user", content: "next" };
-    expect(String(parseGeminiStream(lines(init, assistant("one"), result, user, assistant("two")))?.envelope.error))
-      .toContain("no successful terminal result");
   });
 
   test("droid: a frame after the completion event or the result object fails the answer", () => {

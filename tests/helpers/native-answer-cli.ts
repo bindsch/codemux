@@ -6,7 +6,7 @@ const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 export function createAnswerFakeBinaryEnv(binaries: Record<string, string>, scodeVersion?: string) {
   const wrapped: Record<string, string> = {};
   for (const [name, body] of Object.entries(binaries)) {
-    if (!["claude", "codex", "openhands", "goose", "agent", "cursor-agent", "cursor", "kimi", "gemini", "qwen"].includes(name) &&
+    if (!["claude", "codex", "openhands", "goose", "agent", "cursor-agent", "cursor", "kimi", "qwen"].includes(name) &&
         !(name === "scode" && !/\bexec\b/.test(body))) {
       wrapped[name] = body; continue;
     }
@@ -26,7 +26,6 @@ export function createAnswerFakeBinaryEnv(binaries: Record<string, string>, scod
         console.log(JSON.stringify({type:"message", message:{role:"assistant",content:text}}));
         console.log(JSON.stringify({type:"complete"}));
       }
-      else if (name === "gemini") console.log(JSON.stringify({response:text, stats:{}}));
       else if (name === "codex") {
         for (const event of [{type:"thread.started", thread_id:"0192b8d4-4d4f-7c4a-9d0e-6f5a4b3c2d1e"},
           {type:"turn.started"}, {type:"item.completed", item:{id:"answer",type:"agent_message",text:text.trimEnd()}},

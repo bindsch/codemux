@@ -19,7 +19,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAdapter } from "../src/adapters/index.js";
 import type { ClineAdapter } from "../src/adapters/cline.js";
-import type { GeminiAdapter } from "../src/adapters/gemini.js";
 import type { KimiAdapter } from "../src/adapters/kimi.js";
 import type { PiAdapter } from "../src/adapters/pi.js";
 import { headlessSettings } from "../src/adapters/agy-settings.js";
@@ -30,7 +29,6 @@ import { codexPlaywrightMcpOverrides } from "../src/codex-playwright-mcp.js";
 import { writeCursorPlaywrightMcp } from "../src/cursor-mcp.js";
 import { plantDroidPlaywrightMcp } from "../src/droid-mcp.js";
 import { executableCheck } from "../src/executable-security.js";
-import { prepareGeminiTuiLaunch } from "../src/gemini-tui.js";
 import { prepareKimiPlaywright } from "../src/kimi-run-policy.js";
 import { prepareKimiTuiLaunch } from "../src/kimi-tui-launch.js";
 import { buildPlaywrightSandboxMcp, PLAYWRIGHT_MCP_AGENTS, PLAYWRIGHT_MCP_CODE_TOOLS } from "../src/mcp.js";
@@ -42,7 +40,6 @@ import type { RunContext } from "../src/run-context.js";
 import { buildClaudeSessionCommand } from "../src/session/claude-session.js";
 import { openClineSessionHome, prepareClineSessionSettings } from "../src/session/cline-settings.js";
 import { buildCopilotSessionCommand } from "../src/session/copilot-session.js";
-import { prepareGeminiSessionSettings } from "../src/session/gemini-settings.js";
 import { GOOSE_DRIVER_PROFILE } from "../src/session/goose-driver.js";
 import { buildOpenCodeTurnCommand } from "../src/session/opencode-command.js";
 import { prepareOpenhandsSessionTurn } from "../src/session/openhands-turn.js";
@@ -135,13 +132,11 @@ function tui(agent: AgentId, level: AutonomyLevel): Verdict {
   const adapter = getAdapter(agent, environment(agent, home));
   const input = { cwd, autonomy: level, enablePlaywrightMcp: true, sandboxed: true };
   return refusalOr(() => {
-    // Gemini's launch helper runs its own validation (src/tui-command.ts does the same).
-    if (agent !== "gemini") adapter.validateTuiRequest(undefined, cwd, level, undefined, undefined, true);
-    if (agent === "gemini" || agent === "pi" || agent === "cline" || agent === "kimi") {
-      const launch = agent === "gemini" ? prepareGeminiTuiLaunch(adapter as GeminiAdapter, input)
-        : agent === "pi" ? preparePiTuiLaunch(adapter as PiAdapter, input)
-          : agent === "cline" ? prepareClineTuiLaunch(adapter as ClineAdapter, input, {})
-            : prepareKimiTuiLaunch(adapter as KimiAdapter, input);
+    adapter.validateTuiRequest(undefined, cwd, level, undefined, undefined, true);
+    if (agent === "pi" || agent === "cline" || agent === "kimi") {
+      const launch = agent === "pi" ? preparePiTuiLaunch(adapter as PiAdapter, input)
+        : agent === "cline" ? prepareClineTuiLaunch(adapter as ClineAdapter, input, {})
+          : prepareKimiTuiLaunch(adapter as KimiAdapter, input);
       try { return verdictOf(`${launch.command.join("\n")}\n${filesText(home)}`); }
       finally { launch.cleanup(); }
     }
@@ -182,10 +177,6 @@ function session(agent: AgentId, level: AutonomyLevel): Verdict {
         { kimiHermeticHome: { kimiHome } } as unknown as RunContext, { pathEnv: binDir, forbiddenRoot: cwd });
       return verdictOf(filesText(home));
     }
-    case "gemini":
-      mkdirSync(join(home, ".gemini"));
-      prepareGeminiSessionSettings({ request: request("gemini", level), prepared: { playwrightMcpCheck: check }, privateHome: home, override: null });
-      return verdictOf(filesText(home));
     case "cline": {
       const privateHome = openClineSessionHome(home);
       const context = prepareClineSessionSettings({ request: { ...request("cline", level), hermetic: true }, prepared: { playwrightMcpCheck: check }, privateHome, environment: provider("cline") });
@@ -275,7 +266,7 @@ describe("every call of a carrier passes the launch's level", () => {
   // at medium and high. Each call in src either names `autonomy` or hands
   // over the run request, which holds it.
   const CARRIERS = ["buildPlaywrightSandboxMcp", "buildGoosePlaywrightExtension", "codexPlaywrightMcpOverrides", "buildCopilotPlaywrightMcp",
-    "geminiPlaywrightSettings", "opencodePlaywrightConfig", "plantOpenhandsPlaywrightMcp", "plantDroidPlaywrightMcp", "plantAgyPlaywrightMcpConfig",
+    "opencodePlaywrightConfig", "plantOpenhandsPlaywrightMcp", "plantDroidPlaywrightMcp", "plantAgyPlaywrightMcpConfig",
     "prepareKimiPlaywright", "preparePiPlaywright", "writeCursorPlaywrightMcp", "playwrightServerCommand"];
   const sources = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory() ? sources(join(directory, entry.name)) : entry.name.endsWith(".ts") ? [join(directory, entry.name)] : []);

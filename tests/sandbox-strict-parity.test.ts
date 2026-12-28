@@ -18,7 +18,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const versions = {
   claude: "2.1.317", codex: "codex-cli 0.166.0", zai: "2.1.317", agy: "1.5.3",
   aider: "aider 0.86.2", cline: "3.0.74", copilot: "Copilot binary version: 1.0.85",
-  cursor: "2026.11.05", droid: "0.221.0", gemini: "0.60.0", goose: "1.50.1",
+  cursor: "2026.11.05", droid: "0.221.0", goose: "1.50.1",
   kimi: "2.5.2", opencode: "1.19.5", openhands: "OpenHands CLI 1.16.0", pi: "0.85.1", qwen: "0.24.0",
 };
 const binary = (agent: string) => agent === "zai" ? "claude" : agent === "cursor" ? "cursor-agent" : agent;
@@ -47,10 +47,9 @@ describe.each([...AGENT_IDS])("%s strict sandbox parity", (agent) => {
       const result = mode === "session"
         ? await runSessionCommand(flags, binaries, { env, scodeVersion: SCODE_VERSION })
         : await runCli([mode, ...flags, ...(mode === "run" ? ["-p", "unused preview"] : [])], { ...fake.env, ...env });
-      // Gemini runs and checks, and every Kimi mode, start from a private home under strict, through env.
+      // Every Kimi mode starts from a private home under strict, through env.
       // A strict OpenCode launch names its own cache and state through env (review 20).
-      if (OLD_SCODE && (agent === "opencode" || (agent === "agy" && mode !== "tui") || (agent === "cline" && mode === "session") || agent === "kimi" ||
-          (agent === "gemini" && (mode === "run" || mode === "check")))) {
+      if (OLD_SCODE && (agent === "opencode" || (agent === "agy" && mode !== "tui") || (agent === "cline" && mode === "session") || agent === "kimi")) {
         expect(result.exitCode, result.stderr).toBe(64);
         expect(result.stderr).toContain("strict sandbox cannot read env-wrapped executable");
         expect(result.stderr).not.toContain("harness state directory");

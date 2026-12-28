@@ -4,7 +4,7 @@ import { SessionOutputQueue } from "../src/session/completion.js";
 // This is the common completion contract, including cline's declared
 // session limitation. Driver integration is covered in the sibling files.
 const AGENTS = ["claude", "zai", "codex", "kimi", "opencode", "agy", "aider",
-  "cursor", "droid", "gemini", "pi", "qwen", "copilot", "goose", "openhands", "cline"] as const;
+  "cursor", "droid", "pi", "qwen", "copilot", "goose", "openhands", "cline"] as const;
 
 function fixture() {
   const events: Record<string, unknown>[] = [];

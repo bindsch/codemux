@@ -3,8 +3,7 @@
  * (turn-driver-homes.ts): the pi state-root redirect passthrough, the
  * hermetic turn context's getters, the agents that answer no home, and
  * every populate fallback (missing logins, non-file logins, the pi
- * override's models.json, gemini's override skip) plus the two
- * fail-closed refusals.
+ * override's models.json) plus the two fail-closed refusals.
  */
 
 import { describe, expect, spyOn, test } from "bun:test";
@@ -73,11 +72,6 @@ describe("the hermetic turn context getters", () => {
     expect(pi.piProviderAgentDir?.path).toBe("/tmp/session-home");
     expect(() => pi.piProviderAgentDir?.finalize()).not.toThrow();
 
-    const gemini = turnAgentHermeticTurnContext("gemini", home);
-    expect(gemini.geminiHermeticHome?.home).toBe("/tmp/session-home");
-    expect(gemini.geminiHermeticHome?.geminiDir).toBe("/tmp/session-home/.gemini");
-    expect(() => gemini.geminiHermeticHome?.finalize()).not.toThrow();
-
     const copilot = turnAgentHermeticTurnContext("copilot", home);
     expect(copilot.copilotHermeticHome?.home).toBe("/tmp/session-home");
     expect(() => copilot.copilotHermeticHome?.finalize()).not.toThrow();
@@ -119,7 +113,7 @@ describe("the populate fallbacks", () => {
   // One fresh session id per open: a second home under the same id is
   // the reuse refusal, which is not what these tests pin.
   let idCounter = 0;
-  const open = (agent: "droid" | "pi" | "gemini" | "copilot" | "goose", extra = {}) => {
+  const open = (agent: "droid" | "pi" | "copilot" | "goose", extra = {}) => {
     idCounter += 1;
     return openTurnAgentPrivateHome({
       agent,
@@ -170,21 +164,6 @@ describe("the populate fallbacks", () => {
       expect(() => open("pi", { override: OVERRIDE, model: undefined })).toThrow(
         "pi needs a model for the provider override"
       );
-    });
-  });
-
-  test("gemini under an override links nothing; without one it links the logins", () => {
-    withHome((home) => {
-      fs.mkdirSync(join(home, ".gemini"), { recursive: true, mode: 0o700 });
-      writeFileSync(join(home, ".gemini", "oauth_creds.json"), "{}", { mode: 0o600 });
-      writeFileSync(join(home, ".gemini", "google_accounts.json"), "{}", { mode: 0o600 });
-      const overridden = open("gemini", { override: OVERRIDE });
-      expect(readdirSync(join(overridden!.dir, ".gemini"))).toEqual([]);
-      const plain = open("gemini");
-      expect(readdirSync(join(plain!.dir, ".gemini")).sort()).toEqual([
-        "google_accounts.json",
-        "oauth_creds.json",
-      ]);
     });
   });
 

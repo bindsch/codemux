@@ -13,7 +13,6 @@ import { cursorSessionCapabilities } from "../src/session/cursor-session.js";
 import { droidSessionCapabilities } from "../src/session/droid-session.js";
 import { piSessionCapabilities } from "../src/session/pi-session.js";
 import { qwenSessionCapabilities } from "../src/session/qwen-session.js";
-import { geminiSessionCapabilities } from "../src/session/gemini-session.js";
 import { copilotSessionCapabilities } from "../src/session/copilot-session.js";
 import { gooseSessionCapabilities } from "../src/session/goose-session.js";
 import { clineSessionCapabilities } from "../src/session/cline-session.js";
@@ -31,7 +30,6 @@ const capabilities = {
   droid: droidSessionCapabilities,
   pi: piSessionCapabilities,
   qwen: qwenSessionCapabilities,
-  gemini: geminiSessionCapabilities,
   copilot: copilotSessionCapabilities,
   goose: gooseSessionCapabilities,
   cline: clineSessionCapabilities,

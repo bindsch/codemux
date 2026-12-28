@@ -3,7 +3,7 @@ read_when: "Checking the experiment MCP server contract, flags, or recordings."
 ---
 # Experiment MCP
 
-`run --experiment-mcp <spec.json>` connects one experiment-owned stdio MCP server with Claude, Z.AI, Codex, Kimi, OpenCode, Copilot, Gemini, Goose, Pi, Qwen, Cline, Antigravity (agy), Droid, OpenHands, Aider, or Cursor. It requires `--hermetic --tools none --auto read-only`, scode, and no Playwright MCP. Claude and Z.AI use Claude Code's SDK control bridge. The other harnesses use a loopback HTTP relay; Codex, Kimi, Gemini, Antigravity, and OpenHands require explicit result-header opt-ins, and Gemini, Antigravity, Droid, and OpenHands an explicit schema opt-in. Unsupported adapters refuse before reading the spec or starting a model; [harness limitations](harnesses.md) give their native evidence.
+`run --experiment-mcp <spec.json>` connects one experiment-owned stdio MCP server with Claude, Z.AI, Codex, Kimi, OpenCode, Copilot, Goose, Pi, Qwen, Cline, Antigravity (agy), Droid, OpenHands, Aider, or Cursor. It requires `--hermetic --tools none --auto read-only`, scode, and no Playwright MCP. Claude and Z.AI use Claude Code's SDK control bridge. The other harnesses use a loopback HTTP relay; Codex, Kimi, Antigravity, and OpenHands require explicit result-header opt-ins, and Antigravity, Droid, and OpenHands an explicit schema opt-in. Unsupported adapters refuse before reading the spec or starting a model; [harness limitations](harnesses.md) give their native evidence.
 
 OpenCode's native `chat.headers` hook identifies its auxiliary title agent.
 That agent sends requests without a `tools` field. Codemux verifies those
@@ -22,13 +22,11 @@ new request ID; an authentication refresh resends the same ID. The first
 successful main attempt after failed ones adds one `provider_attempt_retried`
 per failed attempt, naming the retry's request ID. The run still fails when its
 last main turn never succeeds, when a call result is never delivered, or when a
-native call follows a failed turn without a successful retry. OpenCode, Pi, Qwen, Gemini, Copilot, Cline, Antigravity, Droid, OpenHands, Aider, and Goose
+native call follows a failed turn without a successful retry. OpenCode, Pi, Qwen, Copilot, Cline, Antigravity, Droid, OpenHands, Aider, and Goose
 record each verified delivery as `model_tool_result` and `result_comparison`,
 and only after their native delivery and terminal checks have passed. Repeated
-request history emits one pair per call. Gemini records the exact wrapped
-function-response output under `canonical-generator-request`; `equal: true`
-means it matches the relay text under the opted-in `gemini-untrusted-context`
-projection. Copilot and Cline record unchanged relay content under
+request history emits one pair per call.
+Copilot and Cline record unchanged relay content under
 `captured-provider-request`. Droid, OpenHands, Aider, and Goose record the relay
 content under `captured-provider-request` too, beside the provider requests
 themselves (`droid_provider_request`, `openhands_provider_request`,
@@ -205,8 +203,8 @@ exactly these supported fields. Unknown properties, including `control`, fail.
 | `env` | Yes | Array of unique names matching `[A-Za-z_][A-Za-z0-9_]*`; every named variable must be set |
 | `recording` | No | Nonempty directory path without NUL; relative to the spec's directory; existing non-directory, symlinked leaf, or foreign-owned directory rejected; symlinked ancestors resolved before creation; mode forced to 0700 |
 | `tool_timeout_seconds` | No | Positive integer, default 7200, maximum 86400; private Codex, Kimi, and Antigravity tool-call timeout |
-| `accept_harness_prefix` | No | Array of unique strings: `"codex-wall-time"`, `"kimi-wall-time"`, `"gemini-untrusted-context"`, `"agy-error-header"`, and `"openhands-tool-header"`. Codex, Kimi, Gemini, Antigravity, and OpenHands each require their own value; ignored elsewhere |
-| `accept_harness_schema` | No | Array of unique strings: `"gemini-wait-for-previous"` (Gemini adds an optional boolean `wait_for_previous` property to object tool schemas) and `"agy-tool-summary"` (see [Antigravity](#antigravity-agy)), `"droid-tool-search"` (see [Droid](#droid)), and `"openhands-action-schema"` (see [OpenHands](#openhands)). Gemini, Antigravity, Droid, and OpenHands each require their own value; ignored elsewhere |
+| `accept_harness_prefix` | No | Array of unique strings: `"codex-wall-time"`, `"kimi-wall-time"`, `"agy-error-header"`, and `"openhands-tool-header"`. Codex, Kimi, Antigravity, and OpenHands each require their own value; ignored elsewhere |
+| `accept_harness_schema` | No | Array of unique strings: `"agy-tool-summary"` (see [Antigravity](#antigravity-agy)), `"droid-tool-search"` (see [Droid](#droid)), and `"openhands-action-schema"` (see [OpenHands](#openhands)). Antigravity, Droid, and OpenHands each require their own value; ignored elsewhere |
 
 The command must be a trusted regular executable owned by the user or root, not group/world writable, and outside the execution cwd. No shell is inserted. Claude and Z.AI prompts must fit a 1 MiB serialized control frame, including escaping and wrapper. Codex uses a 16 MiB stdin limit; Kimi uses a 32 KiB argv bound.
 
@@ -621,4 +619,4 @@ grounded in Kimi Code 2.3.2 source. The October 29 live probes established
 the Kimi header and Codex code-mode call. The 01:41 Codex probe called tool search;
 the 01:58 probe called the experiment tool directly and reached the relay, then failed while waiting for usage. The preserved `gpt-6-astra` excerpt verifies delivery with a synthetic restricted world state; the unmodified preserved rollout is rejected. No new live probe was run for these fixes.
 
-Run live on Linux on 2026-12-12 with scode 0.7.0, through the provider override on a loopback stand-in model that calls the experiment tool once and then answers: Copilot 1.0.85, Gemini 0.60.0, Pi 0.85.1, Cline 3.0.74, and Qwen 0.24.0 each ended with exit 0, `failure_code` null, one call dispatched and one delivered. All five ran against the repository's fixture server, which answers `-32601` to `server/discover` and `prompts/list`. A Cline tool definition carries `name`, `description`, and `inputSchema` only: the Cline plugin leaves out a server definition's other keys (the fixture's `annotations`, or `title`, `outputSchema`, `_meta`), and the plugin's `ready` evidence and the `tool_inventory` record name them per tool in `dropped_keys`. A definition the plugin still refuses (an invalid or repeated name, a schema that is not an object, a paginated inventory) fails the run with `inventory_mismatch` and the plugin's reason. The model was a stand-in, so these runs show each harness's own tool path and codemux's verification, not a vendor endpoint's behavior. The Gemini experiment runs on Gemini CLI 0.60.0 only: codemux reads `gemini --version` before the launch and refuses any other release, because Gemini has no run version contract.
+Run live on Linux on 2026-12-12 with scode 0.7.0, through the provider override on a loopback stand-in model that calls the experiment tool once and then answers: Copilot 1.0.85, Pi 0.85.1, Cline 3.0.74, and Qwen 0.24.0 each ended with exit 0, `failure_code` null, one call dispatched and one delivered. All four ran against the repository's fixture server, which answers `-32601` to `server/discover` and `prompts/list`. A Cline tool definition carries `name`, `description`, and `inputSchema` only: the Cline plugin leaves out a server definition's other keys (the fixture's `annotations`, or `title`, `outputSchema`, `_meta`), and the plugin's `ready` evidence and the `tool_inventory` record name them per tool in `dropped_keys`. A definition the plugin still refuses (an invalid or repeated name, a schema that is not an object, a paginated inventory) fails the run with `inventory_mismatch` and the plugin's reason. The model was a stand-in, so these runs show each harness's own tool path and codemux's verification, not a vendor endpoint's behavior.

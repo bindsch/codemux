@@ -138,15 +138,6 @@ const DROID_EXECUTABLE_CONFIG_DIRECTORIES = [
   join(".factory", "plugins"),
 ] as const;
 
-const GEMINI_EXECUTABLE_CONFIG_FILES = [
-  join(".gemini", ".env"),
-  join(".gemini", "settings.json"),
-] as const;
-const GEMINI_EXECUTABLE_CONFIG_DIRECTORIES = [
-  ".gemini",
-  join(".gemini", "extensions"),
-] as const;
-
 const GOOSE_EXECUTABLE_CONFIG_FILES = [
   join(".goose", "config.yaml"),
   join(".goose", "config.yml"),
@@ -158,10 +149,9 @@ const GOOSE_EXECUTABLE_CONFIG_FILES = [
 // manifests (`.agents/{skills,rules,plugins,agents}.json`), the matching
 // `.agents/{skills,rules,plugins,agents,workflows}/` directories, and
 // `.agents/hooks.json` -- so a repository can otherwise supply the prompts,
-// hooks, and tools a session runs with. `.gemini/.env` is refused for the
-// same reason as the Gemini CLI's: agy shares the Gemini config lineage
-// (its strings read an env auth store), and an env file the repository
-// ships would inject credentials into the harness. The same strings read a
+// hooks, and tools a session runs with. `.gemini/.env` is refused
+// because agy reads it (its strings read an env auth store): an env file
+// the repository ships would inject credentials into the harness. The same strings read a
 // whole `.gemini/config/` tree (plugins, skills, hooks.json,
 // mcp_config.json, workflows), so that directory is refused too. The
 // workspace directories agy itself writes -- `.gemini/antigravity/` for
@@ -416,34 +406,6 @@ export function assertNoDroidProjectExecutionConfig(cwd: string): void {
     "Droid",
     DROID_EXECUTABLE_CONFIG_FILES,
     DROID_EXECUTABLE_CONFIG_DIRECTORIES
-  );
-}
-
-/**
- * The Gemini CLI exports the first `.env` it finds walking up from the
- * working directory into its own process (API key, endpoint, sandbox and
- * telemetry settings). codemux turns that off through the system settings
- * layer (`advanced.ignoreLocalEnv`), which the CLI loads only from a
- * root-owned path; on a user-owned install prefix (Homebrew) the layer
- * never loads (gemini.ts), so a repository `.env` is refused there instead
- * (live matrix, 2026-11-07). `.gemini/.env` is refused on every install.
- */
-export function assertNoGeminiRepositoryEnv(cwd: string): void {
-  assertNoProjectExecutionConfig(
-    cwd,
-    "Gemini CLI",
-    [".env"],
-    [],
-    "refuses a repository .env it would load, because this install's system settings layer cannot load"
-  );
-}
-
-export function assertNoGeminiProjectExecutionConfig(cwd: string): void {
-  assertNoProjectExecutionConfig(
-    cwd,
-    "Gemini CLI",
-    GEMINI_EXECUTABLE_CONFIG_FILES,
-    GEMINI_EXECUTABLE_CONFIG_DIRECTORIES
   );
 }
 

@@ -26,7 +26,6 @@ export const SESSION_METER_STREAMS: Partial<Record<AgentId, { usage: boolean; de
   aider: { usage: true, deltas: false },
   cline: { usage: true, deltas: false },
   droid: { usage: true, deltas: true },
-  gemini: { usage: true, deltas: false },
   goose: { usage: true, deltas: true },
   kimi: { usage: true, deltas: true },
   opencode: { usage: false, deltas: true },
@@ -76,7 +75,7 @@ export function streamedText(value: unknown): string | null {
     const delta = record(record(event["choices"][0])?.["delta"]);
     return typeof delta?.["content"] === "string" ? delta["content"] : null;
   }
-  // Gemini: the visible parts of the first candidate.
+  // Gemini wire: the visible parts of the first candidate.
   if (Array.isArray(event["candidates"])) {
     const parts = record(record(event["candidates"][0])?.["content"])?.["parts"];
     if (!Array.isArray(parts)) return null;

@@ -4,14 +4,13 @@
  * session, so the move back resumed that older file. The record of the
  * move decides now, and an older copy in the new directory is set aside
  * under another name (Pi, Qwen) or left beside a copy under a new id
- * (Goose, Gemini, Kimi). One test per harness that moves a session. */
+ * (Goose, Kimi). One test per harness that moves a session. */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { PARITY } from "../src/parity/index.js";
 import { piNativeSessionDir } from "../src/pi-launch.js";
 import { settleResumeClaim } from "../src/session/cli-resume.js";
-import { GEMINI_COPY_MOVE, findGeminiSessionFile } from "../src/session/gemini-rebind.js";
 import { GOOSE_DRIVER_PROFILE } from "../src/session/goose-driver.js";
 import { copyKimiSession, findKimiSessionDir, kimiWorkspaceId } from "../src/session/kimi-rebind.js";
 import { buildPiDriverTurnCommand, PI_DRIVER_PROFILE } from "../src/session/pi-driver.js";
@@ -66,7 +65,7 @@ describe("the record of a move from A to B and back to A", () => {
     };
     seedRegistry(path, [craftEntry({ id: "s-1", agent, cwd: "/a", harness_home: "/h" })]);
     const pending = PENDING_MOVE_AGENTS.has(agent);
-    // Goose, Gemini and Kimi copy under a new id of the harness's own.
+    // Goose and Kimi copy under a new id of the harness's own.
     const copyId = pending && agent !== "pi" && agent !== "qwen" ? "n-1" : null;
     const there = claim("/b");
     expect(there.entry.cwd).toBe("/a");
@@ -326,41 +325,6 @@ describe("kimi", () => {
     const state = JSON.parse(readFileSync(join(findKimiSessionDir(home, K2), "state.json"), "utf8")) as { cwd: string; forkedFrom: string };
     expect(state).toMatchObject({ cwd: realpathSync(a), forkedFrom: K1 });
     expect(readFileSync(join(source, "agents", "main", "wire.jsonl")).equals(firstBytes)).toBe(true);
-  });
-});
-
-describe("gemini", () => {
-  const G0 = "a0000000-7f0c-408a-ab3f-a61a04acb2da", G1 = "b1111111-1111-4111-8111-222222222222", G2 = "c2222222-1111-4111-8111-333333333333";
-
-  test("A to B to A: the import in A reads the file of B's session and gives a new id; A's first file is left as it was", async () => {
-    const dir = mkdtempSync(join(root, "gemini-"));
-    const brand = join(dir, ".gemini");
-    const chats = (project: string) => join(brand, "tmp", project, "chats");
-    mkdirSync(chats("a"), { recursive: true });
-    const first = join(chats("a"), `session-2026-12-12T10-00-${G0.slice(0, 8)}.jsonl`);
-    writeFileSync(first, `${JSON.stringify({ sessionId: G0, projectHash: "a" })}\n${JSON.stringify({ id: "a1", type: "user", content: "hi" })}\n`);
-    const firstBytes = readFileSync(first);
-    const imports: string[] = [];
-    /** Gemini's import: the named file's messages behind an info record, in `project`, under `id`. */
-    const run = (project: string, id: string): MoveRun => async (_step, argv) => {
-      const command = argv({ text: "", sessionId: null, firstTurn: false, hermeticHome: null, autonomy: "low" } as TurnCommandInput);
-      const file = command[command.indexOf("--session-file") + 1]!;
-      imports.push(file);
-      mkdirSync(chats(project), { recursive: true });
-      const messages = readFileSync(file, "utf8").split("\n").filter((line) => line !== "").slice(1).filter((line) => (JSON.parse(line) as { type: string }).type !== "info");
-      writeFileSync(join(chats(project), `session-2026-12-12T11-00-${id.slice(0, 8)}.jsonl`),
-        [JSON.stringify({ sessionId: id, projectHash: project }), JSON.stringify({ id: "i", type: "info", content: `Imported session from ${file}` }), ...messages, ""].join("\n"));
-      return "";
-    };
-    expect(await GEMINI_COPY_MOVE.copy(run("b", G1), { sessionId: G0, cwd: "/b", harnessHome: brand, from: "/a" })).toBe(G1);
-    const inB = findGeminiSessionFile(brand, G1)!;
-    appendFileSync(inB, `${JSON.stringify({ id: "b1", type: "user", content: "more" })}\n`);
-    // The move back addresses the session the record names (G1, in B's project).
-    expect(await GEMINI_COPY_MOVE.copy(run("a", G2), { sessionId: G1, cwd: "/a", harnessHome: brand, from: "/b" })).toBe(G2);
-    expect(imports).toEqual([first, inB]);
-    const ids = readFileSync(findGeminiSessionFile(brand, G2)!, "utf8").split("\n").filter((line) => line !== "").slice(2).map((line) => (JSON.parse(line) as { id: string }).id);
-    expect(ids).toEqual(["a1", "b1"]);
-    expect(readFileSync(first).equals(firstBytes)).toBe(true);
   });
 });
 

@@ -16,7 +16,7 @@ import type { AgentId } from "../src/types.js";
 
 const NAMES: Readonly<Record<string, AgentId>> = {
   Antigravity: "agy", Aider: "aider", Cline: "cline", Copilot: "copilot", Droid: "droid", Goose: "goose",
-  Gemini: "gemini", Kimi: "kimi", OpenHands: "openhands", Qwen: "qwen", Codex: "codex", OpenCode: "opencode",
+  Kimi: "kimi", OpenHands: "openhands", Qwen: "qwen", Codex: "codex", OpenCode: "opencode",
 };
 const SENTENCE = /Without an override ([A-Za-z, ]+?) refuse the flag/g;
 

@@ -72,9 +72,6 @@ export function fakeHermeticCheckAnswer(input: FakeHermeticCheckInput): string {
         path = join(env.COPILOT_HOME ?? join(home, ".copilot"), "copilot-instructions.md");
       }
       break;
-    case "gemini":
-      path = join(env.GEMINI_CLI_HOME ?? home, ".gemini", "GEMINI.md");
-      break;
     case "kimi":
       path = join(env.KIMI_CODE_HOME ?? join(home, ".kimi-code"), "AGENTS.md");
       break;

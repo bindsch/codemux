@@ -5,7 +5,7 @@
  * caller protocol (ack, user, shutdown), the harness line and fatal
  * handlers, the resume claim, the session timer — bound to any agent
  * profile. The seven second-wave agents (cursor, droid, pi, qwen,
- * gemini, copilot, goose) run this one class; their profiles
+ * copilot, goose) run this one class; their profiles
  * (src/session/<agent>-driver.ts) are the only per-agent code.
  *
  * Identity models (turn-driver-core.ts): "minted" agents announce

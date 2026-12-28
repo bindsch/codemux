@@ -3,7 +3,7 @@
  * 0. Claude Code prints a result when the agent ends its turn; a
  * background task that finishes later is delivered as a user message,
  * which opens another turn with a result of its own. The reader now
- * starts a new turn at such a user frame, as the copilot, gemini and
+ * starts a new turn at such a user frame, as the copilot and
  * qwen readers do, and the fold keeps the boundary. An assistant message
  * after a result without that boundary joins the answer (review a34,
  * tests/review-a34-claude-late-message.test.ts; it failed the run before).

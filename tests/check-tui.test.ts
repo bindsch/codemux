@@ -280,7 +280,7 @@ test("the default timings scale the forced typing time with the budget", () => {
 });
 
 // Review of 2026-12-09: the probe answers folder-trust dialogs with yes, and
-// Claude Code and Gemini store that answer for good. Without --cwd it must
+// Claude Code stores that answer for good. Without --cwd it must
 // not run in the directory the operator happens to be in.
 test("without --cwd the probe runs in an empty directory of its own and removes it", async () => {
   const commands: string[][] = [];

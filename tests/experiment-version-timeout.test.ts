@@ -66,7 +66,7 @@ test("the recording of an experiment whose version probe timed out names the tim
         spyOn(scodeFloor, "assertEarlyScodeFloor").mockResolvedValue(undefined as never),
         spyOn(adapter, "validateRunRequest").mockImplementation(() => {}),
         spyOn(adapter, "prepareRun").mockReturnValue({ experimentRecording: owner.recordingPath,
-          ...(host === "bridge" ? { experimentBridge: owner } : { experimentGemini: { relay: owner, capturedOutput: "" } }) } as never),
+          ...(host === "bridge" ? { experimentBridge: owner } : { experimentQwen: { relay: owner, capturedOutput: "" } }) } as never),
         spyOn(adapter, "getRunEnv").mockReturnValue({}),
         spyOn(adapter, "cleanupRun").mockImplementation(close),
         spyOn(runtime, "assertHarnessSupported").mockRejectedValue(timeout),

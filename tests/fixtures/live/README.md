@@ -11,14 +11,12 @@ records; their entries below say what each one is. Every `.ts` fixture is
 imported by some test under `tests/`, except the entries marked
 manual-only, which no test drives;
 `tests/session-fake-headers.test.ts` enforces that split (and that every
-fake's header lists the scenarios its switch implements). Five fakes are
+fake's header lists the scenarios its switch implements). Four fakes are
 split across a `*-parts/` subdirectory (entry plus scenario, wire, and
 handler modules); the guards enumerate only the top-level `.ts` files, so
 a parts module is a piece of its entry fixture, not a fixture itself.
 `fake-copilot-session-parts/rpc.ts` models Copilot's framed RPC for
-`fake-copilot-session.ts` and `fake-copilot-gemini-pi-run.ts`;
-`fake-gemini-session-parts/acp.ts` is the Gemini ACP peer behind
-`fake-gemini-session.ts`.
+`fake-copilot-session.ts` and `fake-copilot-pi-run.ts`.
 
 Claude-family frames were recorded with `claude` 2.1.280 through the zai
 endpoint (the codemux `zai` adapter's endpoint, same binary and same
@@ -192,10 +190,10 @@ result.
   state, the item/approval emitters, and the request handlers live in
   `fake-codex-app-server-parts/`; the entry keeps the header, the
   scenario switch, and the process lifecycle.
-- `fake-copilot-gemini-pi-run.ts` — not a recording but a fake harness
-  for headless copilot, gemini, and pi runs (copilot's `--result-json`
+- `fake-copilot-pi-run.ts` — not a recording but a fake harness
+  for headless copilot and pi runs (copilot's `--result-json`
   run rides the framed RPC in `fake-copilot-session-parts/rpc.ts`).
-  `tests/copilot-gemini-pi-run-launch.test.ts` drives it.
+  `tests/copilot-pi-run-launch.test.ts` drives it.
 - `fake-copilot-session.ts` — not a recording but a fake harness: the
   per-turn headless copilot process behind the copilot session driver
   (copilot 1.0.103 JSONL). `tests/helpers/session-turn-launch.ts` puts it
@@ -221,12 +219,6 @@ result.
 - `fake-exit-on-eof.ts` — not a harness: a session child that prints
   `READY` and exits 0 at stdin EOF, the shape of an orderly shutdown.
   `tests/session-late-child-eof.test.ts` drives it.
-- `fake-gemini-session.ts` — not a recording but a fake harness: the
-  per-turn headless gemini process behind the gemini session driver
-  (gemini 0.60.0 stream-json), with its ACP peer in
-  `fake-gemini-session-parts/acp.ts`.
-  `tests/helpers/session-turn-launch.ts` puts it on the fake PATH;
-  `tests/gemini-acp-process.test.ts` drives the ACP peer.
 - `fake-goose-session.ts` — not a recording but a fake harness: the
   per-turn headless goose process behind the goose session driver
   (goose 1.50.1, progress lines around one final JSON object).
@@ -276,8 +268,8 @@ result.
   session driver. `tests/helpers/session-turn-launch.ts` puts it on the
   fake PATH; `tests/session-cli-turn-launch.test.ts`,
   `tests/session-harness-home-cli-turns.test.ts`,
-  `tests/pi-gemini-copilot-session-lifecycle.test.ts`,
-  `tests/pi-gemini-copilot-session-preview.test.ts`,
+  `tests/pi-copilot-session-lifecycle.test.ts`,
+  `tests/pi-copilot-session-preview.test.ts`,
   `tests/turn-session-preview-fidelity.test.ts`, and
   `tests/turn-session-abort-home.test.ts` drive the real driver against
   it; `tests/pi-rpc-process.test.ts` drives the RPC process directly, and

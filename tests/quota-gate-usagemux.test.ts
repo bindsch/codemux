@@ -414,6 +414,19 @@ describe("assertQuotaHeadroom against a fake usagemux", () => {
     }
   });
 
+  // Review of the Gemini CLI removal: the agent is gone, and its usagemux
+  // client still measures the Google account another agent spends from.
+  test("a spendsFrom mapping to the client of a removed agent still gates", async () => {
+    const fake = fakeEnvWith(snapshotScript([
+      result({ client: "gemini" as never, windows: [window({ kind: "primary", remainingPercent: 0, usedPercent: 100 })] }),
+    ]));
+    try {
+      const env = { ...process.env, PATH: fake.env.PATH } as Record<string, string>;
+      expect(await refusal(() => assertQuotaHeadroom("aider", { ...POLICY, spendsFrom: { aider: "gemini" } }, env)))
+        .toContain("quota gate: aider (usagemux client gemini): primary window has 0% left");
+    } finally { fake.cleanup(); }
+  });
+
   test("a spendsFrom mapping gates the harness on the mapped client (audit round 2, B4)", async () => {
     // opencode spends from a Claude subscription usagemux measures under
     // its claude client: with the mapping, the gate queries claude and the

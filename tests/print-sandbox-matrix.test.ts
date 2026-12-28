@@ -64,10 +64,6 @@ for (const agent of AGENT_IDS) {
           if (agent === "copilot" && mode === "run" && resultJson) {
             expect(argv).toContain("--headless"); expect(argv).toContain("--stdio");
           }
-          if (agent === "gemini" && mode === "run" && resultJson) {
-            expect(argv.some((arg) => arg.includes("GEMINI_TELEMETRY_OUTFILE"))).toBe(true);
-            expect(argv).toContain("stream-json");
-          }
           expect(result.stderr).not.toContain("unexpected harness launch");
           expect(result.stderr).not.toContain("unexpected sandbox launch");
           expect(treeSnapshot(home)).toEqual(before);

@@ -88,7 +88,7 @@ type Cap = "maxOutputTokens" | "maxContextTokens";
  * refused or cut one that does not). An entry of METER_CAPS that is not
  * here stays refused on a session, with the adapter's own text. */
 export const SESSION_METER_CAPS: Partial<Record<AgentId, readonly Cap[]>> = {
-  codex: ["maxOutputTokens"], aider: ["maxContextTokens"], openhands: ["maxOutputTokens", "maxContextTokens"], gemini: ["maxContextTokens"], agy: ["maxOutputTokens", "maxContextTokens"], droid: ["maxContextTokens"],
+  codex: ["maxOutputTokens"], aider: ["maxContextTokens"], openhands: ["maxOutputTokens", "maxContextTokens"], agy: ["maxOutputTokens", "maxContextTokens"], droid: ["maxContextTokens"],
 };
 
 /** The token caps of this session that only a meter keeps. */

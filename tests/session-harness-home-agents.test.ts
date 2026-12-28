@@ -14,7 +14,7 @@ import type { SandboxOptions } from "../src/sandbox.js";
 // Synthetic stores only. This test does not import a launcher or start a process.
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-const agents = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"] as const;
+const agents = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"] as const;
 test("caller-home coverage includes every supported agent", () => {
   expect([...agents].sort()).toEqual([...AGENT_IDS].sort());
 });
@@ -29,7 +29,6 @@ const paths: Record<SupportedAgent, { settings: string; source?: string; target?
   copilot: { settings: ".copilot/config.json", rootEnv: "COPILOT_HOME", rootPath: ".copilot" },
   cursor: { settings: ".cursor/cli-config.json", source: cursorAuth, target: cursorAuth, rootEnv: "CURSOR_CONFIG_DIR", rootPath: ".cursor" },
   droid: { settings: ".factory/settings.json", source: ".factory/auth.json", target: ".factory/auth.json", rootEnv: "FACTORY_HOME_OVERRIDE", rootPath: "" },
-  gemini: { settings: ".gemini/settings.json", source: ".gemini/oauth_creds.json", target: ".gemini/oauth_creds.json", rootEnv: "GEMINI_CLI_HOME", rootPath: "" },
   goose: { settings: "config/config.yaml", rootEnv: "GOOSE_PATH_ROOT", rootPath: "" },
   kimi: { settings: ".kimi-code/config.toml", source: ".kimi-code/credentials/kimi-code.json", target: ".kimi-code/credentials/kimi-code.json", rootEnv: "KIMI_CODE_HOME", rootPath: ".kimi-code" },
   opencode: { settings: ".config/opencode/opencode.json", source: ".local/share/opencode/auth.json", target: ".local/share/opencode/auth.json", rootEnv: "OPENCODE_CONFIG_DIR", rootPath: ".config/opencode" },
@@ -205,7 +204,6 @@ describe("every supported caller-owned harness home", () => {
 describe("native credential source roots captured before redirect", () => {
   const redirects = [
     ["droid", "FACTORY_HOME_OVERRIDE", ".factory/auth.json"],
-    ["gemini", "GEMINI_CLI_HOME", ".gemini/oauth_creds.json"],
     ["pi", "PI_CODING_AGENT_DIR", "auth.json"],
     ["opencode", "XDG_DATA_HOME", "opencode/auth.json"],
   ] as const;
@@ -270,17 +268,6 @@ describe("native credential source roots captured before redirect", () => {
       expect(home.environment.CURSOR_CONFIG_DIR).toBe(join(input.dir, ".cursor"));
       expect(statSync(join(input.dir, ".config", "cursor", "auth.json")).ino).toBe(statSync(source).ino);
     } finally { Object.defineProperty(process, "platform", original); }
-  });
-
-  test("gemini links optional account metadata and rejects stale accounts", () => {
-    const { input } = fixture("gemini");
-    const relative = ".gemini/google_accounts.json";
-    const source = join(input.sourceHome, relative);
-    write(source);
-    const home = openCallerHarnessHome(input);
-    expect(statSync(join(input.dir, relative)).ino).toBe(statSync(source).ino);
-    renameSync(source, `${source}.saved`);
-    expect(() => home.verify()).toThrow("missing file");
   });
 
   test("goose requires a provider override and never links secrets.yaml", () => {
@@ -412,7 +399,7 @@ describe("credential and directory integrity", () => {
     for (const agent of agents) expect(callerHarnessHomeApiKeyAuth(agent, {})).toBe(false);
     // agy is absent: a key is never its authentication (2.3.0), asserted below.
     const keys: Partial<Record<AgentId, string>> = { aider: "ANTHROPIC_API_KEY", claude: "CLAUDE_CODE_OAUTH_TOKEN",
-      codex: "CODEX_API_KEY", copilot: "GH_TOKEN", cursor: "CURSOR_API_KEY", droid: "FACTORY_API_KEY", gemini: "GOOGLE_API_KEY",
+      codex: "CODEX_API_KEY", copilot: "GH_TOKEN", cursor: "CURSOR_API_KEY", droid: "FACTORY_API_KEY",
       kimi: "KIMI_API_KEY", openhands: "LLM_API_KEY", qwen: "QWEN_API_KEY", zai: "ZAI_API_KEY" };
     for (const [agent, name] of Object.entries(keys)) {
       expect(callerHarnessHomeApiKeyAuth(agent as AgentId, { [name]: "synthetic-key" })).toBe(true);
@@ -425,9 +412,9 @@ describe("credential and directory integrity", () => {
   });
 
   test("native auth environment retains only the agent's nonempty credential values", () => {
-    const env = { GEMINI_API_KEY: " synthetic-key ", GOOGLE_API_KEY: "   ", CURSOR_API_ENDPOINT: "synthetic-endpoint",
+    const env = { GEMINI_API_KEY: "synthetic-key", QWEN_API_KEY: " synthetic-key ", OPENAI_API_KEY: "   ", CURSOR_API_ENDPOINT: "synthetic-endpoint",
       CURSOR_API_KEY: "synthetic-cursor-key", LLM_MODEL: "synthetic-model", GITHUB_TOKEN: undefined };
-    expect(callerHarnessHomeAuthEnvironment("gemini", env)).toEqual({ GEMINI_API_KEY: " synthetic-key " });
+    expect(callerHarnessHomeAuthEnvironment("qwen", env)).toEqual({ QWEN_API_KEY: " synthetic-key " });
     // A key is never agy's authentication, so codemux injects none for it
     // and a scrub the operator asked for removes it (review agy6, minor).
     expect(callerHarnessHomeAuthEnvironment("agy", { ...env, GOOGLE_API_KEY: "unverified-agy-key" })).toEqual({});

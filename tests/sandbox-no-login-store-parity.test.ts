@@ -11,7 +11,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const versions = {
   claude: "2.1.317", codex: "codex-cli 0.166.0", zai: "2.1.317", agy: "1.5.3",
   aider: "aider 0.86.2", cline: "3.0.74", copilot: "Copilot binary version: 1.0.85",
-  cursor: "2026.11.05", droid: "0.221.0", gemini: "0.60.0", goose: "1.50.1",
+  cursor: "2026.11.05", droid: "0.221.0", goose: "1.50.1",
   kimi: "2.5.2", opencode: "1.19.5", openhands: "OpenHands CLI 1.16.0", pi: "0.85.1", qwen: "0.24.0",
 };
 const binary = (agent: string) => agent === "zai" ? "claude" : agent === "cursor" ? "cursor-agent" : agent;

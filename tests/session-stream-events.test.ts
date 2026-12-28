@@ -52,7 +52,7 @@ describe("usage events while a turn runs", () => {
 
 describe("text deltas", () => {
   test("the agents that stream deltas", () => {
-    expect(AGENT_IDS.filter((agent) => ownLoginSessionCapabilities(agent).deltas)).toEqual(["claude", "cline", "codex", "copilot", "gemini", "pi", "zai"]);
+    expect(AGENT_IDS.filter((agent) => ownLoginSessionCapabilities(agent).deltas)).toEqual(["claude", "cline", "codex", "copilot", "pi", "zai"]);
   });
 
   test("pi: a message_update text_delta is a delta; other pieces are not", () => {

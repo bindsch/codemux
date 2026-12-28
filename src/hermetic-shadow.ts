@@ -41,14 +41,6 @@ export const HERMETIC_SHADOW_NAMES: Partial<Record<AgentId, { names: readonly st
   // CLAUDE.local.md and .cursor/rules anywhere in the workspace).
   cursor: { names: [".cursor", "AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".cursorrules", ".claude", ".codex", ".grok", ".agents", ".mcp.json"],
     below: [".cursor", "AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".cursorrules"] },
-  // Executable configuration under .gemini is refused by another guard in
-  // every mode (assertNoGeminiProjectExecutionConfig); whatever else the
-  // directory holds is hidden here.
-  // Gemini 0.60.0 also loads the context file of a subdirectory when a
-  // tool reads a path in it (loadJitSubdirectoryMemory walks up from the
-  // accessed path, chunk-VCAJDPDX.js), so that name is hidden below the
-  // working directory too.
-  gemini: { names: ["GEMINI.md", ".gemini", ".agents/skills"], below: ["GEMINI.md"] },
   openhands: { names: [".openhands", ".agents"], anyCase: [".cursorrules", "agents.md", "agent.md", "claude.md", "gemini.md"] },
 };
 
@@ -161,7 +153,7 @@ function skippableBelow(agent: AgentId, directory: string, error: unknown): bool
  * under `start`, breadth first, at most HERMETIC_SHADOW_MAX_DIRECTORIES_BELOW
  * directories; a tree with more refuses the launch. A subdirectory that is
  * a link to a directory is listed through the link, once per target: a
- * harness that opens `<link>/GEMINI.md` by the path as written reads the
+ * harness that opens `<link>/AGENTS.md` by the path as written reads the
  * target's file, and scode blocks the link path and its target (review
  * 30). `.git` is not entered. A subdirectory that cannot be listed
  * refuses the launch, unless it is gone or cannot be searched either

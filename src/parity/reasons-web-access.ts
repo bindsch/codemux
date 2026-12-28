@@ -44,7 +44,6 @@ const CLAUDE_CLI = (tool: string): PerLevel => every(works(`${tool} returned con
 const NO_EVENTS = (agent: string): PerLevel => every(notProbed(`--events-out is not supported for ${agent} without CODEMUX_TRY_UNPROVEN=1, so a run's tool calls cannot be read. No probe ran.`));
 const SETUP = (text: string): PerLevel => every(setup(text));
 const STAND_IN = "Linux host, stand-in model, real network I/O";
-const GEMINI = (tool: string): PerLevel => every(setup(`${tool} is offered and the call ran without a denial at this level (web_fetch at read-only and low needs the grant of src/gemini-policy.ts). Gemini's provider produces the result, and the provider of the probe was a stand-in, so no real content came back. No run on a Google login was made.`));
 
 export const WEB_ACCESS: Readonly<Record<AgentId, Readonly<Record<WebTool, PerLevel>>>> = {
   cursor: {
@@ -61,7 +60,6 @@ export const WEB_ACCESS: Readonly<Record<AgentId, Readonly<Record<WebTool, PerLe
     fetch: every(works("web_fetch returned the page (Linux host, stand-in model), on a plain run and with --result-json. Below high this needs the URL grant codemux passes.")),
     search: every(noTool("The request offers 16 tools and no web search tool at this level; web_fetch is the only web tool.")),
   },
-  gemini: { fetch: GEMINI("web_fetch"), search: GEMINI("google_web_search") },
   openhands: both(every(noTool("The request offers 7 tools at this level (terminal, file_editor, task_tracker, task, finish, think, invoke_skill) and no web tool."))),
   cline: {
     fetch: levels(works(`fetch_web_content returned the page (${STAND_IN}).`),

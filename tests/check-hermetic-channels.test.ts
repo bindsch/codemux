@@ -19,15 +19,14 @@ const rows = [
   { agent: "copilot", location: "home", files: ["copilot-instructions.md"], homeEnv: "COPILOT_HOME" },
   { agent: "cursor", location: "cwd", files: ["AGENTS.md"] },
   { agent: "droid", location: "home", files: [".factory/AGENTS.md"], homeEnv: "HOME" },
-  { agent: "gemini", location: "home", files: [".gemini/GEMINI.md"], homeEnv: "GEMINI_CLI_HOME" },
   { agent: "qwen", location: "cwd", files: ["QWEN.md"] },
   { agent: "goose", location: "home", files: ["goose/.goosehints"], homeEnv: "XDG_CONFIG_HOME" },
   { agent: "openhands", location: "home", files: [".openhands/microagents/canary.md"], homeEnv: "HOME" },
 ] as const;
 
-test("the channel table covers all 16 hermetic agents and no other agent", () => {
+test("the channel table covers all 15 hermetic agents and no other agent", () => {
   const supported = AGENT_IDS.filter((agent) => getAdapter(agent, { PATH: "" }).capabilities().supportsHermetic);
-  expect(supported).toHaveLength(16);
+  expect(supported).toHaveLength(15);
   expect(Object.keys(HERMETIC_CHECK_CHANNELS).sort()).toEqual([...supported].sort());
   expect(rows.map((row) => row.agent as string).sort()).toEqual([...supported].sort());
 });

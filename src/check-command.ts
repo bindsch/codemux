@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { unknownAgentMessage } from "./removed-agents.js";
 import { launchNeedsVersion } from "./launch/version-required.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import { existsSync } from "node:fs";
@@ -119,9 +120,7 @@ export function registerCheckCommand(
         if (!AGENT_IDS.includes(agentId)) {
           // One message, two lines: handleUnexpectedError prints it with the
           // "Error:" prefix, so the output matches the old console.error pair.
-          throw new UsageRefusalError(
-            `Unknown agent '${agentId}'\nAvailable agents: ${AGENT_IDS.join(", ")}`
-          );
+          throw new UsageRefusalError(unknownAgentMessage(agentId));
         }
 
         if (options.tui) {

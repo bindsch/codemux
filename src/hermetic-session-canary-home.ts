@@ -59,7 +59,6 @@ const CANARY_LAYOUT: Record<HarnessHomeCanaryAgent, { skill: string; instruction
   copilot: { skill: ".copilot/skills/private-canary/SKILL.md", instruction: ".copilot/copilot-instructions.md", logins: [] },
   cursor: { skill: ".cursor/skills/private-canary/SKILL.md", instruction: ".cursor/rules/operator-canary.mdc", logins: [process.platform === "darwin" ? ".cursor/auth.json" : ".config/cursor/auth.json"] },
   droid: { skill: ".factory/skills/private-canary/SKILL.md", instruction: ".factory/AGENTS.md", logins: [".factory/auth.json"] },
-  gemini: { skill: ".gemini/skills/private-canary/SKILL.md", instruction: ".gemini/GEMINI.md", logins: [".gemini/oauth_creds.json", ".gemini/google_accounts.json"] },
   goose: { skill: ".agents/skills/private-canary/SKILL.md", instruction: ".config/goose/.goosehints", logins: ["config/secrets.yaml"] },
   kimi: { skill: ".kimi-code/skills/private-canary/SKILL.md", instruction: ".kimi-code/AGENTS.md", logins: [] },
   opencode: { skill: ".config/opencode/skills/private-canary/SKILL.md", instruction: ".config/opencode/AGENTS.md", logins: [".local/share/opencode/auth.json"] },

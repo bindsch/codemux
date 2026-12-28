@@ -1,6 +1,6 @@
 /** The spend limit and the served model that codemux's provider meter
  * carries on a provider-override run for harnesses with neither of their
- * own: aider, cline, copilot, droid, goose, gemini, kimi, openhands and
+ * own: aider, cline, copilot, droid, goose, kimi, openhands and
  * qwen for the limit; aider, cline, droid, kimi, openhands and qwen for
  * the served model. Real adapters over a synthetic environment and an in-process
  * endpoint; no harness is run. */
@@ -17,7 +17,7 @@ import { SERVED_MODEL_EVIDENCE_HARNESSES } from "../src/result-envelope/index.js
 import type { AgentId, RunRequest, RunResult } from "../src/types.js";
 import { RECORD_BUDGET_AGENTS } from "./helpers/parity-meter.js";
 
-const OVERRIDE_BUDGET: AgentId[] = ["agy", "aider", "cline", "copilot", "droid", "goose", "gemini", "kimi", "openhands", "qwen"];
+const OVERRIDE_BUDGET: AgentId[] = ["agy", "aider", "cline", "copilot", "droid", "goose", "kimi", "openhands", "qwen"];
 const OVERRIDE_SERVED: AgentId[] = ["aider", "cline", "droid", "kimi", "openhands", "qwen"];
 
 // A working directory with no project configuration, which some adapters refuse.

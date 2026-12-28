@@ -23,7 +23,7 @@ const build = (command: string[], cwd: string, options: SandboxOptions, allowRo 
 test("B1: the nearest manifest above the project is granted by exact path", () => {
   const manifest = file(join(root, "b1/package.json"), "{}");
   const cwd = dir(join(root, "b1/packages/app"));
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, cwd)).toEqual([manifest]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, cwd)).toEqual([manifest]);
   expect(strictReadOnlyRuntimeGrants(undefined, ["/bin/echo"], env, cwd)).toEqual([manifest]);
   expect(values(build(["/opt/bin/pi"], cwd, { agentId: "pi" }), "--allow-ro")).toEqual([manifest]);
   // An older scode has no read-only grant, and untrusted takes no runtime grants.
@@ -35,25 +35,25 @@ test("B1: the nearest manifest above the project is granted by exact path", () =
 test("B1: a project with its own manifest, or a symlinked parent manifest, gets no grant", () => {
   const own = dir(join(root, "b1-own/app"));
   file(join(root, "b1-own/package.json"), "{}"); file(join(own, "package.json"), "{}");
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, own)).toEqual([]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, own)).toEqual([]);
   const linked = dir(join(root, "b1-link/app"));
   symlinkSync(file(join(root, "b1-secret"), "secret"), join(root, "b1-link/package.json"));
   // Node stops at the symlink, so the search does not continue above it.
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, linked)).toEqual([]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, linked)).toEqual([]);
   // node_modules ends a package scope: nothing in it or above it is granted, but a package inside it is found.
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, dir(join(root, "b1/node_modules")))).toEqual([]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, dir(join(root, "b1/node_modules")))).toEqual([]);
   file(join(root, "b1/node_modules/package.json"), "{}");
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, dir(join(root, "b1/node_modules/.bin")))).toEqual([]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, dir(join(root, "b1/node_modules/.bin")))).toEqual([]);
   const installed = file(join(root, "b1/node_modules/pkg/package.json"), "{}");
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, dir(join(root, "b1/node_modules/pkg/lib")))).toEqual([installed]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, dir(join(root, "b1/node_modules/pkg/lib")))).toEqual([installed]);
   // A symlinked manifest in the project itself is where Node stops: no higher manifest is granted.
   const ownLink = dir(join(root, "b1-own-link/app"));
   writeFileSync(join(root, "b1-own-link/package.json"), "{}");
   symlinkSync(join(root, "b1-own-link/package.json"), join(ownLink, "package.json"));
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, ownLink)).toEqual([]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, ownLink)).toEqual([]);
   const bare = dir(join(root, "b1-bare/app"));
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env, bare)).toEqual([repoManifest]);
-  expect(strictReadOnlyRuntimeGrants("gemini", ["/opt/bin/gemini"], env)).toEqual([]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env, bare)).toEqual([repoManifest]);
+  expect(strictReadOnlyRuntimeGrants("pi", ["/opt/bin/pi"], env)).toEqual([]);
 });
 
 test("B1: a caller block or a launcher isolation block over the manifest suppresses the grant", () => {
@@ -64,19 +64,13 @@ test("B1: a caller block or a launcher isolation block over the manifest suppres
     harnessStateDirs: [cwd] }), "--allow-ro")).toEqual([]);
 });
 
-test("B2: gemini, qwen, and cline get no settings directory, wherever it is", () => {
-  // Each directory holds settings its CLI later loads outside a sandbox;
-  // ~/.gemini also holds Antigravity's login token.
-  const moved = join(root, "gemini-home");
-  for (const environment of [env, { ...env, GEMINI_CLI_HOME: home }, { ...env, GEMINI_CLI_HOME: moved }, { ...env, GEMINI_CLI_HOME: "relative" }]) {
-    expect(strictRuntimeGrants("gemini", ["/opt/bin/gemini"], environment)).toEqual([]);
-  }
-  expect(strictRuntimeGrants("gemini", ["/usr/bin/env", `GEMINI_CLI_HOME=${moved}`, "/opt/bin/gemini"], env)).toEqual([]);
+test("B2: qwen and cline get no settings directory, wherever it is", () => {
+  // Each directory holds settings its CLI later loads outside a sandbox.
   expect(strictRuntimeGrants("qwen", ["/opt/bin/qwen"], env)).toEqual([]);
   expect(strictRuntimeGrants("cline", ["/opt/bin/cline"], env)).toEqual([]);
   expect(values(build(["/opt/bin/qwen"], root, { agentId: "qwen" }, false), "--allow")).toEqual([]);
   // No grant, so a block inside such a directory conflicts with nothing.
-  expect(() => build(["/opt/bin/gemini"], root, { agentId: "gemini", blockPaths: [join(home, ".gemini/antigravity-cli")] })).not.toThrow();
+  expect(() => build(["/opt/bin/qwen"], root, { agentId: "qwen", blockPaths: [join(home, ".qwen/projects")] })).not.toThrow();
 });
 
 test("B5 safety: goose's state grants keep the OpenCode checks", () => {
@@ -228,7 +222,7 @@ test("B9: a Node harness installed as a package under HOME gets its node_modules
   const modules = dir(join(home, ".bun/install/global/node_modules"));
   const launcher = file(join(modules, "cline/bin/cline"), "#!/usr/bin/env node\n");
   const cwd = dir(join(root, "b9/project"));
-  for (const agent of ["cline", "copilot", "gemini", "kimi", "pi", "qwen"] as const) {
+  for (const agent of ["cline", "copilot", "kimi", "pi", "qwen"] as const) {
     expect(strictReadOnlyRuntimeGrants(agent, [launcher], env, cwd)).toContain(modules);
   }
   // A scoped package resolves to the same directory.

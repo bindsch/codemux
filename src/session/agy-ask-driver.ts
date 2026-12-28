@@ -101,7 +101,7 @@ export class AgyAskSessionDriver extends AgySessionDriver {
       const stop = String(result.stopReason);
       this.result(ACP_END_REASONS.includes(stop) ? null : `Antigravity ACP stopped with ${stop}`);
     } catch (error) {
-      if (current()) this.result((error instanceof Error ? error.message : String(error)).replaceAll("Gemini ACP", "Antigravity ACP"));
+      if (current()) this.result(error instanceof Error ? error.message : String(error));
     }
   }
 

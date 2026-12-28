@@ -17,15 +17,18 @@ import { UsageRefusalError } from "./validation.js";
  * architecture Bun runs on. */
 const O_PATH = 0o10000000;
 
-export function tightenUnreadableDirectory(path: string): void {
+type ModeCalls = Pick<typeof fs, "lchmodSync" | "openSync" | "chmodSync" | "closeSync" | "lstatSync">;
+
+/** `platform` and `calls` are a test seam: each platform's calls are checked on both. */
+export function tightenUnreadableDirectory(path: string, platform: NodeJS.Platform = process.platform, calls: ModeCalls = fs): void {
   try {
-    if (process.platform === "darwin") fs.lchmodSync(path, 0o700);
-    else if (process.platform === "linux") {
-      const fd = fs.openSync(path, O_PATH | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-      try { fs.chmodSync(`/proc/self/fd/${fd}`, 0o700); } finally { fs.closeSync(fd); }
+    if (platform === "darwin") calls.lchmodSync(path, 0o700);
+    else if (platform === "linux") {
+      const fd = calls.openSync(path, O_PATH | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+      try { calls.chmodSync(`/proc/self/fd/${fd}`, 0o700); } finally { calls.closeSync(fd); }
     }
   } catch { /* the check below decides */ }
-  const stat = fs.lstatSync(path);
+  const stat = calls.lstatSync(path);
   if (stat.isDirectory() && (stat.mode & 0o7777) === 0o700) return;
   throw new UsageRefusalError(
     `the directory ${path} cannot be read by its owner, and codemux could not set its mode to 0700; ` +

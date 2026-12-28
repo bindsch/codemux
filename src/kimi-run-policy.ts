@@ -112,7 +112,7 @@ export function kimiStrictPlan(options: SandboxOptions | undefined, trust: Scode
  * provider override, kimiStrictPlan) is granted the home alone. The two
  * shared directories hold token data
  * and lock files only. Kimi's access token lasts 15 minutes and its
- * refresh token rotates, so an access-token-only copy (the Gemini and
+ * refresh token rotates, so an access-token-only copy (the
  * Qwen strict homes) would stop a longer run and leave the operator's
  * file with a revoked token; the login stays where Kimi's own lock
  * covers it.

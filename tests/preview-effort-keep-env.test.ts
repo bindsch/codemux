@@ -66,8 +66,8 @@ for (const agent of AGENT_IDS) {
             ? { stdin: '{"type":"user","text":"unused"}\n{"type":"shutdown"}\n' } : undefined);
           expect(existsSync(launched)).toBe(false);
           // CLI `none` means omit effort when the adapter has no native none.
-          // Gemini and OpenHands carry a level in a private settings file, on run, TUI and session.
-          // Claude, Z.AI and Gemini turn thinking off only on a verified model;
+          // OpenHands carries a level in a private settings file, on run, TUI and session.
+          // Claude and Z.AI turn thinking off only on a verified model;
           // on the default model this test uses, none sends no effort setting.
           const adapter = getAdapter(agent, {});
           const carried = mode !== "tui" || adapter.supportsTuiEffort();

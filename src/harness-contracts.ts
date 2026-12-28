@@ -344,7 +344,7 @@ export const FEATURE_FLOORS: Readonly<
   // MCP: claude and zai 2.1.280 (launch.ts's gate), codex 0.165.0, kimi
   // 2.3.2, opencode 1.19.5, goose 1.50.1 (the planted-config relay
   // carrier, src/goose-experiment-run.ts), and the session build for
-  // gemini, copilot, pi, qwen, and cline. Project settings: the build the
+  // copilot, pi, qwen, and cline. Project settings: the build the
   // session wire or the experiment capture was recorded on (codex 0.166.0,
   // kimi 2.5.2; agy 1.5.25, droid 0.221.0, goose 1.50.1, pi 0.85.1 and
   // qwen 0.24.0 from the live probes of 2026-12-09). The table below is
@@ -356,7 +356,6 @@ export const FEATURE_FLOORS: Readonly<
   agy: { sessions: "1.2.14", "experiment-mcp": "1.5.25", "project-settings": "1.5.25" },
   aider: { sessions: "0.86.2", "experiment-mcp": "0.86.2", "project-settings": "0.86.2" },
   opencode: { sessions: "1.18.18", "project-settings": "1.18.18", "experiment-mcp": "1.19.5" },
-  gemini: { sessions: "0.60.0", "experiment-mcp": "0.60.0", "project-settings": "0.60.0" },
   copilot: { sessions: "1.0.85", "project-settings": "1.0.85", "experiment-mcp": "1.0.85" },
   goose: { sessions: "1.50.1", "experiment-mcp": "1.50.1", "project-settings": "1.50.1" },
   cursor: { sessions: "2026.11.05", "experiment-mcp": "2026.12.10", "project-settings": "2026.12.10" },

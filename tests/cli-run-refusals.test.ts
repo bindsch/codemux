@@ -66,14 +66,14 @@ const parenCwd = (() => {
 })();
 process.on("exit", () => rmSync(parenCwd, { recursive: true, force: true }));
 
-// A working tree with a planted gemini context file: the hermetic
+// A working tree with a planted AGENTS.md: the hermetic
 // clean-directory walk refuses it before any spawn.
-const geminiMdTree = (() => {
-  const directory = mkdtempSync(join(resolve("scratch"), "exit64-gemini-md-"));
-  writeFileSync(join(directory, "GEMINI.md"), "operator text");
+const agentsMdTree = (() => {
+  const directory = mkdtempSync(join(resolve("scratch"), "exit64-agents-md-"));
+  writeFileSync(join(directory, "AGENTS.md"), "operator text");
   return directory;
 })();
-process.on("exit", () => rmSync(geminiMdTree, { recursive: true, force: true }));
+process.on("exit", () => rmSync(agentsMdTree, { recursive: true, force: true }));
 
 describe("CLI - run pre-launch usage refusals exit 64", () => {
   // One exit code (64) for every pre-launch refusal of a caller mistake,
@@ -386,8 +386,8 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "can alter scode policy",
     },
     {
-      // Gemini and OpenCode carry plain-run tools none
-      // (tests/gemini-policy.test.ts, tests/opencode-plain-no-tools.test.ts);
+      // OpenCode carries plain-run tools none
+      // (tests/opencode-plain-no-tools.test.ts);
       // so does openhands, from stored settings (tests/openhands-plain-settings.test.ts).
       label: "openhands plain-run tools none",
       binaries: { openhands: "exit 0" },
@@ -427,18 +427,12 @@ describe("CLI - run pre-launch usage refusals exit 64", () => {
       message: "aider --hermetic requires an explicit --cwd owned by this run",
     },
     {
-      label: "gemini isolation without --cwd",
-      binaries: { gemini: "exit 0" },
-      argv: ["run", "-a", "gemini", "--no-sandbox", "--auto", "high", "--hermetic", "-p", "test"],
-      message: "gemini isolation requires an explicit --cwd owned by this run",
-    },
-    {
       // Run-parity round: the context file the private home cannot close.
-      // GEMINI.md planted in the named --cwd makes the walk refuse.
-      label: "gemini hermetic over a planted GEMINI.md",
-      binaries: { gemini: "exit 0" },
-      argv: ["run", "-a", "gemini", "--no-sandbox", "--auto", "high", "--hermetic",
-        "-p", "test", "--cwd", geminiMdTree],
+      // AGENTS.md planted in the named --cwd makes the walk refuse.
+      label: "droid hermetic over a planted AGENTS.md",
+      binaries: { droid: "exit 0" },
+      argv: ["run", "-a", "droid", "--no-sandbox", "--auto", "high", "--hermetic",
+        "-p", "test", "--cwd", agentsMdTree],
       message: "requires a clean working directory",
     },
   ];

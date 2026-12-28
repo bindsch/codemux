@@ -1,7 +1,6 @@
 /** Review 16: Cursor's `--approve-mcps` and the project's server file
- * (finding 1), a provider error inside a 2xx answer to the tool loop
- * (finding 2), and a Gemini session turn that ends without its result
- * event (finding 3). Finding 4 is in guarded-spawn-scan.test.ts.
+ * (finding 1) and a provider error inside a 2xx answer to the tool loop
+ * (finding 2). Finding 4 is in guarded-spawn-scan.test.ts.
  * No harness is run and no request leaves the process. */
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -9,10 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CursorAdapter } from "../src/adapters/cursor.js";
 import { cursorProjectMcpFiles, writeCursorPlaywrightMcp } from "../src/cursor-mcp.js";
-import { GEMINI_DRIVER_PROFILE } from "../src/session/gemini-driver.js";
 import { ChatToolLoop, type LoopToolSource } from "../src/tool-loop/chat-loop.js";
 import { completionFailure, eventStreamFailure } from "../src/tool-loop/provider-answer.js";
-import { engineSession, fakeTurnProcess } from "./helpers/session-turn-engine.js";
 
 type Json = Record<string, any>;
 
@@ -160,47 +157,5 @@ describe("review 16, finding 2: a 2xx answer without a completion is a failure",
     expect(got.status).toBe(200);
     expect(got.text).toContain('"content":"hello"');
     expect(got.text.endsWith("data: [DONE]\n\n")).toBe(true);
-  });
-});
-
-describe("review 16, finding 3: a gemini turn that ends without its result event", () => {
-  const MINT = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-  const line = (event: Record<string, unknown>): string => JSON.stringify(event);
-  const gemini = (proc: ReturnType<typeof fakeTurnProcess>) =>
-    engineSession({ options: { spawnTurn: async () => proc, profile: GEMINI_DRIVER_PROFILE, mintedSessionId: MINT } });
-
-  test("exit 0 after a delta and no result is a failed turn, and the session exits nonzero", async () => {
-    const proc = fakeTurnProcess();
-    const session = gemini(proc);
-    session.user();
-    session.line(line({ type: "init", session_id: MINT, model: "gemini-2.6-pro" }));
-    session.line(line({ type: "message", role: "assistant", content: "Par", delta: true }));
-    proc.settle();
-    proc.exit(0);
-    const completed = await session.wait("turn_completed");
-    expect(completed).toMatchObject({ finish: "failed", turn_id: "t1" });
-    expect(completed.reason).toBe("the gemini stream ended without its result event (the process exited with code 0)");
-    session.shutdown();
-    const ended = await session.wait("session_ended");
-    expect(ended).toMatchObject({ reason: "harness_failed", exit_code: 1 });
-    const code = await session.code();
-    session.dispose();
-    expect(code).toBe(1);
-  });
-
-  test("the same stream with its result event still completes, exit 0", async () => {
-    const proc = fakeTurnProcess();
-    const session = gemini(proc);
-    session.user();
-    session.line(line({ type: "init", session_id: MINT, model: "gemini-2.6-pro" }));
-    session.line(line({ type: "message", role: "assistant", content: "Par", delta: true }));
-    session.line(line({ type: "result", status: "success", stats: { input_tokens: 2, output_tokens: 1 } }));
-    proc.settle();
-    proc.exit(0);
-    expect(await session.wait("turn_completed")).toMatchObject({ finish: "end" });
-    session.shutdown();
-    const code = await session.code();
-    session.dispose();
-    expect(code).toBe(0);
   });
 });

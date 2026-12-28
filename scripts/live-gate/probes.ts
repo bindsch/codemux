@@ -227,8 +227,8 @@ export function prepareExperimentProbe(
   fixtureServer: string,
   prefixes: readonly string[] = EXPERIMENT_HARNESSES[agent] ?? [],
   // The schema opt-ins come from the validator's own table: without them
-  // the run refuses probe G's spec before launch (gemini's
-  // wait_for_previous property).
+  // the run refuses probe G's spec before launch (for a
+  // property the harness adds to the tool's schema).
   schemas: readonly string[] = EXPERIMENT_MCP_HARNESS_SCHEMAS[agent] ?? []
 ): ExperimentProbeSpec {
   const path = join(directory, "experiment-spec.json");

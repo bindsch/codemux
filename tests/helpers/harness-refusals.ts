@@ -28,7 +28,7 @@ export function sourceFiles(dir = "src"): string[] {
 
 /** Product names a refusal starts with, where they differ from the id. */
 const PRODUCT_NAMES: Readonly<Record<string, AgentId>> = {
-  Pi: "pi", Copilot: "copilot", Codex: "codex", Kimi: "kimi", "qwen-coder": "qwen", Cursor: "cursor", Gemini: "gemini",
+  Pi: "pi", Copilot: "copilot", Codex: "codex", Kimi: "kimi", "qwen-coder": "qwen", Cursor: "cursor",
   Goose: "goose", Droid: "droid", OpenHands: "openhands", Cline: "cline", Aider: "aider", Claude: "claude",
 };
 

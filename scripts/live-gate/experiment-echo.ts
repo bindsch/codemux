@@ -9,7 +9,6 @@ import { AGY_EVIDENCE_BOUNDARY } from "../../src/agy-experiment-evidence.js";
 import { modelResultMatches } from "../../src/experiment-claude-content.js";
 import { compareCodexOutput, wallTimeHeader } from "../../src/experiment-codex-content.js";
 import { kimiWallTimeHeader, kimiWithoutHeader } from "../../src/experiment-kimi-content.js";
-import { geminiExperimentOutput } from "../../src/gemini-experiment-content.js";
 import { openhandsResultContent } from "../../src/openhands-experiment-run.js";
 import type { AgentId } from "../../src/types.js";
 
@@ -78,12 +77,6 @@ function deliveredResultFailure(record: Record<string, unknown>, marker: string,
       return `the recording's model_tool_result carries the kimi header but not the marker after it (${path})`;
     }
     return null;
-  }
-  if (agent === "gemini") {
-    const text = geminiExperimentOutput({ content: [{ type: "text", text: marker }] });
-    return modelResultMatches([{ type: "text", text }], record.content)
-      ? null
-      : `the recording's model_tool_result lacks the marker in Gemini's exact untrusted-context wrapper (${path})`;
   }
   // Claude and Z.AI record the SDK block; OpenCode, Pi, Qwen, Copilot,
   // Cline, Antigravity, Droid, OpenHands, Aider, and Goose record the

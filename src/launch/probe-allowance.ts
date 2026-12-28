@@ -7,13 +7,12 @@
 // whose probes were slow before the child can report its own result, for
 // example the exit 75 of a version probe that timed out twice.
 import { SCODE_VERSION_TIMEOUT_MS, SCODE_VERSION_TIMEOUTS_MS } from "../cli-runtime/scode.js";
-import { DEFAULT_VERSION_PROBE_TIMEOUT_MS, VERSION_PROBE_RETRY_TIMEOUT_MS, versionGateAllowanceWith } from "../harness-compatibility.js";
+import { versionGateAllowanceWith } from "../harness-compatibility.js";
 import { LITELLM_HELPER_AGENTS, LITELLM_HELPER_TIMEOUT_MS } from "../own-route-litellm.js";
 import { PROCESS_TABLE_TIMEOUT_MS } from "../process-table.js";
 import type { BoundsReader } from "../throttle.js";
 import type { AgentId } from "../types.js";
 import { launchUsageQueryMs, USAGEMUX_SHUTDOWN_GRACE_MS, USAGEMUX_TEARDOWN_MS } from "../usage.js";
-import { EXPERIMENT_VERSION_READ_AGENTS } from "./experiment-version.js";
 import { SCODE_LAUNCH_HELP_PROBES, SCODE_LAUNCH_VERSION_PROBES } from "./scode-floor.js";
 
 /** What decides which probes a launch runs. */
@@ -40,8 +39,6 @@ export interface LaunchProbes {
  *   under the scode probe bound. Unscaled that is 3 x 120 s + 2 x 30 s.
  * - For an experiment, the launch gate a second time: it checks the
  *   experiment's own version floor, and asks scode for its version first.
- *   A harness in EXPERIMENT_VERSION_READ_AGENTS has no contract; its
- *   version is read once there, with one retry (30 s, then 90 s).
  * - With the quota gate on, its usagemux query (launchUsageQueryMs).
  * - On Aider and OpenHands, the litellm helper that names the endpoint.
  *
@@ -55,14 +52,13 @@ export const launchProbeAllowanceWith = <T extends readonly number[]>(
   agent: AgentId, launch: LaunchProbes, bounds: BoundsReader, ...others: T
 ): { probesMs: number; gateMs: number; others: { [K in keyof T]: number } } => {
   const { sandboxed, experiment = false, quotaSeconds } = launch;
-  const { versionGateMs, others: scaled } = versionGateAllowanceWith(agent, bounds, ...others, LITELLM_HELPER_TIMEOUT_MS, DEFAULT_VERSION_PROBE_TIMEOUT_MS, VERSION_PROBE_RETRY_TIMEOUT_MS, (quotaSeconds ?? 0) * 1_000, USAGEMUX_SHUTDOWN_GRACE_MS, USAGEMUX_TEARDOWN_MS, PROCESS_TABLE_TIMEOUT_MS, SCODE_VERSION_TIMEOUT_MS, ...SCODE_VERSION_TIMEOUTS_MS);
+  const { versionGateMs, others: scaled } = versionGateAllowanceWith(agent, bounds, ...others, LITELLM_HELPER_TIMEOUT_MS, (quotaSeconds ?? 0) * 1_000, USAGEMUX_SHUTDOWN_GRACE_MS, USAGEMUX_TEARDOWN_MS, PROCESS_TABLE_TIMEOUT_MS, SCODE_VERSION_TIMEOUT_MS, ...SCODE_VERSION_TIMEOUTS_MS);
   // The caller's own values come first; then the ones named above, in that order.
-  const [litellmMs, readMs, readRetryMs, queryMs, graceMs, teardownMs, tableMs, helpMs, ...versionWaitsMs] =
-    (scaled as readonly number[]).slice(others.length) as [number, number, number, number, number, number, number, number, ...number[]];
+  const [litellmMs, queryMs, graceMs, teardownMs, tableMs, helpMs, ...versionWaitsMs] =
+    (scaled as readonly number[]).slice(others.length) as [number, number, number, number, number, number, ...number[]];
   const scodeVersionMs = sandboxed ? versionWaitsMs.reduce((sum, waitMs) => sum + waitMs, 0) : 0;
   const quotaMs = quotaSeconds === undefined ? 0 : launchUsageQueryMs(quotaSeconds, [queryMs, graceMs, teardownMs, tableMs]);
-  const experimentMs = !experiment ? 0
-    : scodeVersionMs + versionGateMs + (EXPERIMENT_VERSION_READ_AGENTS.includes(agent) ? readMs + readRetryMs : 0);
+  const experimentMs = experiment ? scodeVersionMs + versionGateMs : 0;
   return {
     probesMs: quotaMs + versionGateMs + SCODE_LAUNCH_VERSION_PROBES * scodeVersionMs +
       (sandboxed ? SCODE_LAUNCH_HELP_PROBES * helpMs : 0) + experimentMs + (LITELLM_HELPER_AGENTS.includes(agent) ? litellmMs : 0),

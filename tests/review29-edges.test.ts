@@ -99,13 +99,12 @@ test("a NO_PROXY entry that covers a token host is withheld from the child and h
   await proxy.close();
 });
 
-test("a hermetic walk that reaches its directory bound refuses the launch, on Cursor and on Gemini", () => {
+test("a hermetic walk that reaches its directory bound refuses the launch", () => {
   const top = dir(join(root, "shadow"));
   dir(join(top, ".git"));
   for (const name of ["a1", "a2", "a3", "a4"]) dir(join(top, "a", name));
   const nested = file(join(top, "src", "pkg", "AGENTS.md"));
-  file(join(top, "src", "pkg", "GEMINI.md"));
-  for (const agent of ["cursor", "gemini"] as const) {
+  for (const agent of ["cursor"] as const) {
     let thrown: unknown;
     try { hermeticShadowPaths(agent, top, 4); } catch (error) { thrown = error; }
     expect(thrown).toBeInstanceOf(UsageRefusalError);
@@ -215,7 +214,7 @@ function totals(records: CallRecord[]): string[] {
 
 test("calls totals never say every cost was unreported while a record reported an estimate", () => {
   const estimate: CallRecord = { ...BASE_RECORD, agent: "claude", usage: { ...emptyUsage(), cost_usd: 0.5 } };
-  const silent: CallRecord = { ...BASE_RECORD, agent: "gemini", usage: emptyUsage() };
+  const silent: CallRecord = { ...BASE_RECORD, agent: "qwen", usage: emptyUsage() };
   const mixed = totals([estimate, silent])[0]!;
   expect(mixed).toContain("cost=unknown");
   expect(mixed).not.toContain("cost: all");

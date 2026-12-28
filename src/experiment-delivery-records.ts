@@ -6,7 +6,7 @@ import type { JsonObject } from "./experiment-server.js";
  * emit these only after their provider-request and stdout checks pass, so
  * a failed verification never records an unchanged result. Calls contain
  * the verified model-facing result: the relay content, or an explicitly
- * accepted native projection (Gemini's untrusted-context wrapper). */
+ * accepted native projection. */
 export function recordVerifiedDeliveries(
   source: { record: (kind: string, fields: JsonObject) => void },
   harness: string,

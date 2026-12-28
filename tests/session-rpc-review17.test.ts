@@ -15,7 +15,6 @@ import { COPILOT_DRIVER_PROFILE } from "../src/session/copilot-driver.js";
 import { CopilotRpcSessionDriver } from "../src/session/copilot-rpc-driver.js";
 import { CopilotRpcFramer, encodeCopilotRpc } from "../src/session/copilot-rpc-framing.js";
 import { KIMI_ACP_EXIT_GRACE_MS, KimiAcpRun } from "../src/kimi-acp-run.js";
-import { GEMINI_ACP_DRIVER_PROFILE, GeminiAcpSessionDriver } from "../src/session/gemini-acp-driver.js";
 import { PI_DRIVER_PROFILE } from "../src/session/pi-driver.js";
 import { PiRpcSessionDriver } from "../src/session/pi-rpc-driver.js";
 import type { SessionPrivateHome } from "../src/session/private-home-types.js";
@@ -129,19 +128,6 @@ describe("stdout closed before the protocol finished the turn fails that turn (e
     expect(h.completions().map((event) => event.finish)).toEqual(["failed", "end"]);
     expect(h.stops.count).toBe(1);
     // The session stayed open; its exit code reports the process that had to be stopped.
-    expect(await h.end()).toBe(1);
-  });
-
-  test("Gemini ACP: the child is stopped and the turn fails with the reason", async () => {
-    const h = rig((spawnTurn, sink) => new GeminiAcpSessionDriver({ ...BASE, profile: GEMINI_ACP_DRIVER_PROFILE, resumeSessionId: null,
-      harnessHome: "/synthetic/gemini", permissionPolicy: "deny", spawnTurn, sink }));
-    await h.user();
-    await h.reply({ protocolVersion: 1 });
-    await h.reply({ sessionId: ID });
-    expect(h.children[0]!.wrote.some((wire) => JSON.parse(wire).method === "session/prompt")).toBe(true);
-    h.driver.handleHarnessEnd(); await h.tick();
-    expect(h.stops.count).toBe(1);
-    expect(h.completions()[0]).toMatchObject({ finish: "failed", reason: "Gemini ACP closed its output before the prompt response" });
     expect(await h.end()).toBe(1);
   });
 

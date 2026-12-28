@@ -25,7 +25,7 @@
  *   ID, or use --continue/--resume to resume an existing session."
  *   (byte 2063646) — the second string settles the semantics: --session-id
  *   STARTS a new session under a caller-supplied id, --resume <id> resumes
- *   an existing one. The codemux-minted model (claude/gemini), not the
+ *   an existing one. The codemux-minted model (claude), not the
  *   deferred one (goose/opencode): the first turn names the mint, every
  *   later turn resumes it.
  * - The id shape (chunk-ZEZKIS2K.js, packages/cli/src/config/session-id.ts):

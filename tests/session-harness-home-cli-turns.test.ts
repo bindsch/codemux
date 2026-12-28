@@ -5,12 +5,12 @@ import { turnLaunchFixture, type TurnLaunchAgent } from "./helpers/session-turn-
 import { runSessionCommand } from "./helpers/session-command.js";
 import { registerNoLeakedSignals } from "./helpers/signal-listeners.js";
 import { prepareSessionEnvironment } from "../src/session/cli-environment.js";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
+import { CursorAdapter } from "../src/adapters/cursor.js";
 import { withKeepEnvExemption } from "../src/sandbox.js";
 import * as runtime from "../src/cli-runtime.js";
 
 registerNoLeakedSignals();
-const agents: TurnLaunchAgent[] = ["cursor", "droid", "pi", "qwen", "gemini", "copilot", "goose"];
+const agents: TurnLaunchAgent[] = ["cursor", "droid", "pi", "qwen", "copilot", "goose"];
 
 function fixture(agent: TurnLaunchAgent) {
   const f = turnLaunchFixture(agent);
@@ -102,32 +102,32 @@ test.each(agents)("%s caller preview creates no caller state", async (agent) => 
 });
 
 test("native authentication remains injected when caller-home environments are scrubbed", () => {
-  const previous = process.env.GEMINI_API_KEY;
-  process.env.GEMINI_API_KEY = "synthetic-native-key";
+  const previous = process.env.CURSOR_API_KEY;
+  process.env.CURSOR_API_KEY = "synthetic-native-key";
   try {
-    const adapter = new GeminiAdapter({ GEMINI_API_KEY: "synthetic-native-key" });
-    const prepared = prepareSessionEnvironment({ adapter, runLike: { agent: "gemini", prompt: "synthetic" },
-      passthroughEnv: [], sandboxed: true, sandboxOptions: { scrubEnv: true }, override: null, callerHomeAgent: "gemini" });
+    const adapter = new CursorAdapter(undefined, { CURSOR_API_KEY: "synthetic-native-key" });
+    const prepared = prepareSessionEnvironment({ adapter, runLike: { agent: "cursor", prompt: "synthetic" },
+      passthroughEnv: [], sandboxed: true, sandboxOptions: { scrubEnv: true }, override: null, callerHomeAgent: "cursor" });
     expect(prepared.needsKeepEnvPreflight).toBe(true);
     const built = prepared.buildSessionEnvironment(undefined);
-    expect(built.runEnv.GEMINI_API_KEY).toBe("synthetic-native-key");
-    expect(built.env.GEMINI_API_KEY).toBe("synthetic-native-key");
-    expect(withKeepEnvExemption({ scrubEnv: true }, built.runEnv, false).keepEnv).toContain("GEMINI_API_KEY");
+    expect(built.runEnv.CURSOR_API_KEY).toBe("synthetic-native-key");
+    expect(built.env.CURSOR_API_KEY).toBe("synthetic-native-key");
+    expect(withKeepEnvExemption({ scrubEnv: true }, built.runEnv, false).keepEnv).toContain("CURSOR_API_KEY");
   } finally {
-    if (previous === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = previous;
+    if (previous === undefined) delete process.env.CURSOR_API_KEY; else process.env.CURSOR_API_KEY = previous;
   }
 });
 
 test("native key is preserved by the CLI sandbox policy without exposing its value", async () => {
-  const f = fixture("gemini");
-  f.env.GEMINI_API_KEY = "synthetic-native-key";
+  const f = fixture("cursor");
+  f.env.CURSOR_API_KEY = "synthetic-native-key";
   f.binaries.scode = 'if [ "$1" = "--help" ]; then printf "%s\\n" "--keep-env"; exit 0; fi\n' + f.binaries.scode;
   const preflight = spyOn(runtime, "assertScodeKeepEnvSupport").mockResolvedValue(undefined);
   try {
     const result = await runSessionCommand(f.args([...f.flags, "--print-sandbox", "--sandbox-scrub-env"]), f.binaries,
       { registryFile: f.registryFile, env: f.env, setup: f.setup });
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.stdout).toContain("GEMINI_API_KEY");
+    expect(result.stdout).toContain("CURSOR_API_KEY");
     expect(result.stdout).not.toContain("synthetic-native-key");
     expect(preflight).toHaveBeenCalled();
   } finally { preflight.mockRestore(); f.cleanup(); }

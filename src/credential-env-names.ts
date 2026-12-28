@@ -19,13 +19,13 @@ export const HARNESS_AUTH_ENV_NAMES: Readonly<Record<AgentId, readonly string[]>
   // agy: none. A key is never agy's authentication (sandbox-login-policy.ts),
   // so it is not a name codemux injects for a caller-owned home: it reaches
   // the child, or is scrubbed, under the ordinary environment rules. The two
-  // Google key names stay credential names through the gemini entry.
+  // Google key names stay credential names through the aider entry.
   agy: [],
   aider: ["ANTHROPIC_API_KEY", "AZURE_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
     "GROQ_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"],
   claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], cline: [],
   codex: ["CODEX_API_KEY", "OPENAI_API_KEY"], copilot: ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
-  cursor: ["CURSOR_API_KEY"], droid: ["FACTORY_API_KEY"], gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  cursor: ["CURSOR_API_KEY"], droid: ["FACTORY_API_KEY"],
   goose: [], kimi: ["KIMI_API_KEY", "OPENAI_API_KEY"], opencode: [], openhands: ["LLM_API_KEY"], pi: [],
   qwen: ["DASHSCOPE_API_KEY", "OPENAI_API_KEY", "QWEN_API_KEY"], zai: ["ANTHROPIC_AUTH_TOKEN", "ZAI_API_KEY"],
 };

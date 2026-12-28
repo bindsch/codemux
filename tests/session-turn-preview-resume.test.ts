@@ -8,7 +8,7 @@ import { createFakeBinaryEnv } from "./helpers/cli.js";
 import { treeSnapshot } from "./helpers/tree-snapshot.js";
 
 const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/turn-preview-resume-")));
-const agents = ["pi", "gemini", "copilot", "droid", "goose", "cline", "openhands", "qwen"] as const;
+const agents = ["pi", "copilot", "droid", "goose", "cline", "openhands", "qwen"] as const;
 const fake = createFakeBinaryEnv({
   ...Object.fromEntries(agents.map((agent) => [agent, "echo 'unexpected harness launch' >&2; exit 99"])),
   scode: "if [ \"$1\" = --help ]; then echo --keep-env; exit 0; fi; exit 99",

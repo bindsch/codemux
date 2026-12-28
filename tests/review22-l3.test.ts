@@ -1,9 +1,9 @@
-/** Regression tests for the round-22 findings on the Gemini session store,
+/** Regression tests for the round-22 findings on
  * the JSONL result parsers, the release gate's token check, and the
  * session usage fold. Each finding's test fails on the source before its
  * fix; the Cline delta test pins the field list that fix made explicit. */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { verifyResultEnvelope } from "../scripts/live-gate/probes.js";
 import { markHarnessEstimate } from "../src/cost-source.js";
@@ -14,75 +14,12 @@ import { openhandsMalformedLine, parseOpenhandsResultEnvelope } from "../src/res
 import { parsePiResultEnvelope, piResult } from "../src/result-envelope/pi.js";
 import { clineTurnUsage } from "../src/session/cline-usage.js";
 import { parseCursorSessionTurn } from "../src/session/cursor-session.js";
-import { findGeminiSessionFile } from "../src/session/gemini-rebind.js";
-import { geminiLoadRefusal, geminiSessionFiles } from "../src/session/gemini-store-guard.js";
 import { parsePiSessionTurn } from "../src/session/pi-session.js";
 import { addTurnUsage, addUsage } from "../src/session/usage.js";
 import type { ResultUsageBlock, RunRequest, RunResult } from "../src/types.js";
 
 const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/review22-l3-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-
-const ID = "724123b3-6757-4db8-a65b-b2b489eab597";
-const OTHER = "724123b3-0000-4000-8000-000000000000";
-const META = { sessionId: ID, projectHash: "h", kind: "main" };
-const CONTEXT = { id: "ctx", type: "user", content: [{ text: "<session_context>\nsetup" }] };
-/** What a `session/load` of Gemini CLI 0.60.0 appends for its new recording. */
-const LOAD_RECORDS = [META, { $set: { messages: [CONTEXT] } }];
-const TRANSCRIPT = [...LOAD_RECORDS,
-  { id: "u1", type: "user", content: [{ text: "Remember the word PELICAN." }] },
-  { id: "g1", type: "gemini", content: "OK" }];
-const jsonl = (records: unknown[]) => `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
-const FIRST = "session-2026-12-11T13-26-724123b3.jsonl";
-const LATER = "session-2026-12-11T13-29-724123b3.jsonl";
-
-function store(files: Record<string, unknown[] | string>, settings?: unknown) {
-  const dir = mkdtempSync(join(root, "s-"));
-  const brand = join(dir, ".gemini"), cwd = join(dir, "work"), chats = join(brand, "tmp", "work", "chats");
-  mkdirSync(chats, { recursive: true });
-  mkdirSync(cwd);
-  writeFileSync(join(brand, "projects.json"), JSON.stringify({ projects: { [cwd]: "work" } }));
-  if (settings !== undefined) writeFileSync(join(brand, "settings.json"), JSON.stringify(settings));
-  for (const [name, records] of Object.entries(files)) writeFileSync(join(chats, name), typeof records === "string" ? records : jsonl(records));
-  return { brand, cwd, chats };
-}
-
-describe("the Gemini session store", () => {
-  test("E6: the transcript is found beside the file a load left with the same session id", () => {
-    const s = store({ [FIRST]: TRANSCRIPT, [LATER]: LOAD_RECORDS });
-    expect(findGeminiSessionFile(s.brand, ID)).toBe(join(s.chats, FIRST));
-    // Several such files, one per load.
-    const many = store({ [FIRST]: TRANSCRIPT, [LATER]: LOAD_RECORDS, "session-2026-12-11T13-31-724123b3.jsonl": [...LOAD_RECORDS, ...LOAD_RECORDS] });
-    expect(findGeminiSessionFile(many.brand, ID)).toBe(join(many.chats, FIRST));
-    // Two files with messages Gemini would resume: no single transcript.
-    const two = store({ [FIRST]: TRANSCRIPT, [LATER]: TRANSCRIPT });
-    expect(findGeminiSessionFile(two.brand, ID)).toBeNull();
-    // A session whose one file holds no resumable message is still its one file.
-    const only = store({ [LATER]: LOAD_RECORDS });
-    expect(findGeminiSessionFile(only.brand, ID)).toBe(join(only.chats, LATER));
-    // Files with the id and no transcript among them: nothing to move.
-    const none = store({ [FIRST]: LOAD_RECORDS, [LATER]: LOAD_RECORDS });
-    expect(findGeminiSessionFile(none.brand, ID)).toBeNull();
-  });
-
-  test("E7: a file of another session with the same eight characters refuses the start while cleanup is on", () => {
-    const broken = [{ ...META, sessionId: OTHER }, { $set: { messages: [CONTEXT] } }];
-    const healthy = [{ ...META, sessionId: OTHER }, TRANSCRIPT[2]];
-    for (const [name, records] of [[LATER, broken], [LATER, healthy], [LATER, "not json\n"], ["session-2026-12-11T13-29-724123b3.json", "{}"]] as const) {
-      const s = store({ [FIRST]: TRANSCRIPT, [name]: records as unknown[] | string });
-      expect(geminiSessionFiles(s.brand, s.cwd, ID)).toEqual({ chats: s.chats, transcripts: [FIRST], empty: [], others: [name] });
-      const reason = geminiLoadRefusal(s.brand, s.cwd, ID)!;
-      expect(reason).toContain(`could delete the history of session ${ID}`);
-      expect(reason).toContain(name);
-      expect(reason).toContain("general.sessionRetention.enabled");
-      const off = store({ [FIRST]: TRANSCRIPT, [name]: records as unknown[] | string }, { general: { sessionRetention: { enabled: false } } });
-      expect(geminiLoadRefusal(off.brand, off.cwd, ID)).toBeNull();
-    }
-    // Another prefix is no risk.
-    const apart = store({ [FIRST]: TRANSCRIPT, "session-2026-12-11T13-29-1646667d.jsonl": broken });
-    expect(geminiLoadRefusal(apart.brand, apart.cwd, ID)).toBeNull();
-  });
-});
 
 const request = { agent: "cursor", prompt: "p", resultJson: true } as unknown as RunRequest;
 const run = (stdout: string): RunResult => ({ stdout, stderr: "", exitCode: 0, success: true } as unknown as RunResult);

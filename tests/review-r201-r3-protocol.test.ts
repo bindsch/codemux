@@ -72,7 +72,7 @@ for (const [agent, frames] of Object.entries(whole)) {
 }
 
 test("conformance coverage names every session agent, including the four native RPC/ACP suites", () => {
-  expect([...Object.keys(native), ...Object.keys(whole), "pi", "copilot", "gemini", "cline"].sort())
+  expect([...Object.keys(native), ...Object.keys(whole), "pi", "copilot", "cline"].sort())
     .toEqual(Object.keys(SESSION_AGENTS).sort());
 });
 

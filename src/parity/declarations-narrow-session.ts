@@ -16,12 +16,10 @@ const TUI_CAP_REASON = "The harness has no setting for this cap. codemux's provi
   "(src/tui-meter.ts). No such launch exists for Droid: its TUI asks for a Factory login on the test host before it sends a model request. The meter does carry the cap there: " +
   "the launch is refused unless codemux's environment sets CODEMUX_TRY_UNPROVEN=1, which is how the live run is made (src/unproven-carriers.ts lists the command).";
 const TRY = "The launch is refused unless codemux's environment sets CODEMUX_TRY_UNPROVEN=1, which is how the live run is made (src/unproven-carriers.ts lists the command).";
-const capGaps = (who: readonly ("agy" | "aider" | "codex" | "droid" | "gemini" | "openhands")[], reason = CAP_REASON) =>
+const capGaps = (who: readonly ("agy" | "aider" | "codex" | "droid" | "openhands")[], reason = CAP_REASON) =>
   [...(who.length === 0 ? [] : [gap(who, reason, "cannot be honored", "src/provider-override.ts", "cannot be honored: ${support}")]), CURSOR_NO_OVERRIDE];
 const PROVIDER_NET = [
   gap(["agy"], "The harness reaches its provider through googleapis.com hosts, which share Google's front end with other Google services.",
-    "--sandbox-provider-net needs a provider override for", "src/provider-net.ts", "--sandbox-provider-net needs a provider override for"),
-  gap(["gemini"], "On a Google account login, and on an API-key login that uses the Gemini API, the harness reaches its provider through googleapis.com hosts, which share Google's front end with other Google services. A session on an API-key login whose GOOGLE_GEMINI_BASE_URL names another https endpoint is kept to that endpoint (src/own-route-gemini.ts); that session has no live run.",
     "--sandbox-provider-net needs a provider override for", "src/provider-net.ts", "--sandbox-provider-net needs a provider override for"),
   gap(["copilot"], "Copilot reaches its provider through api.github.com, which also serves the content of public repositories.",
     "--sandbox-provider-net needs a provider override for", "src/provider-net.ts", "which also serves the content of public repositories"),
@@ -52,8 +50,6 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
         "--permission-policy deny requires --hermetic for native deny rules", request, "requires --hermetic for native deny rules"),
       gap(["kimi", "opencode", "openhands"],
         "The harness asks the caller only over ACP, at --auto low. A deny session runs its headless print mode at every level, which asks nobody, and that mode's native deny rules are written into the private home only a hermetic session owns.",
-        "--permission-policy deny requires --hermetic for native deny rules", request, "requires --hermetic for native deny rules"),
-      gap(["gemini"], "Gemini asks the caller only where its approval mode asks, and at medium and high it asks nothing. A deny session's rules are a native policy file, written into the private home only a hermetic session owns.",
         "--permission-policy deny requires --hermetic for native deny rules", request, "requires --hermetic for native deny rules"),
     ],
   },
@@ -126,8 +122,8 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
         "waits for the first turn", CAPS, "STEER_FIRST_TURN_AGENTS"),
       gap(["qwen"], STEER_FIRST + "After an interrupted first turn the next turn fails: Qwen Code exits 1 and prints no result object, because the interrupted turn stored no conversation to resume (live on the test host).",
         "waits for the first turn", CAPS, "STEER_FIRST_TURN_AGENTS"),
-      gap(["cline", "gemini"], STEER_FIRST + "After a canceled first prompt the harness has stored no session, and loading it for the next turn fails: " +
-        "\"Cline ACP session/load failed: Resource not found\" and \"Gemini ACP session/load failed: Internal error (No previous sessions found for this project.)\" (live on the test host).",
+      gap(["cline"], STEER_FIRST + "After a canceled first prompt the harness has stored no session, and loading it for the next turn fails: " +
+        "\"Cline ACP session/load failed: Resource not found\" (live on the test host).",
         "waits for the first turn", CAPS, "STEER_FIRST_TURN_AGENTS"),
       gap(["agy"], STEER_FIRST + AGY_QUOTA, "waits for the first turn", CAPS, "STEER_FIRST_TURN_AGENTS"),
       gap(["cursor"], STEER_FIRST + NO_CURSOR, "waits for the first turn", CAPS, "STEER_FIRST_TURN_AGENTS"),
@@ -165,7 +161,7 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
   "session.usage-stream.own-login": {
     means: "The session reports token usage while a turn runs without a provider override.",
     gaps: [
-      gap(["cline", "gemini", "kimi", "droid", "qwen"], OWN_LOGIN_METER +
+      gap(["cline", "kimi", "droid", "qwen"], OWN_LOGIN_METER +
         "On its own login the harness's session wire names token counts only at the end of a turn, and no setting of the harness puts the meter in front of its own endpoint.",
         "usage_stream: false", "src/session/droid-session.ts", "usage_stream: false"),
       gap(["aider", "goose", "openhands"], OWN_LOGIN_METER +
@@ -186,7 +182,7 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
       gap(["pi", "cursor"], "The carrier is implemented and has no live run (src/session/session-budget-carriers.ts): Pi's budget extension on every turn, and Cursor's chat record read while the session lives. " +
         "Neither the test host nor the Mac that proved the Z.AI carrier has a provider login for Pi. On 2026-12-24 a Cursor session on that Mac (Cursor 2026.12.23) stayed under its limit and ended with its reading; no session reached its limit, because a Cursor session's second turn did not end that day, with or without a limit. " + TRY,
         "--max-budget-usd is not supported on a session for", "src/session/session-meter.ts", "--max-budget-usd is not supported on a session for"),
-      gap(["agy", "cline", "copilot", "droid", "gemini", "kimi", "qwen"],
+      gap(["agy", "cline", "copilot", "droid", "kimi", "qwen"],
         "codemux's provider meter keeps the limit for the whole session on a provider override only; the harness's own login does not pass through the meter on a session.",
         "--max-budget-usd on a session needs a provider override for", "src/session/session-meter.ts", "--max-budget-usd on a session needs a provider override for"),
       gap(["aider", "goose", "openhands"], "The limit is kept on the harness's own login only where its own configuration names an OpenAI-compatible endpoint or selects the OpenAI provider (src/own-route.ts), as on a run: the meter then stands in front of that endpoint for the whole session. With any other provider, and without a model on Aider, the session has no meter and the flag is refused.",
@@ -203,7 +199,6 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
     means: "A hermetic session works in a directory that holds project instruction files.",
     gaps: [
       gap(["agy"], "The hermetic agy session needs a clean explicit working directory; the sandbox mounts that hide project files on a run are set up per run.", "agy --hermetic requires an explicit --cwd owned by this run", notes, "Requires a clean explicit working directory and sandbox isolation."),
-      gap(["gemini"], "The hermetic Gemini session needs a clean explicit working directory.", "gemini isolation requires an explicit --cwd owned by this run", "src/adapters/gemini.ts", "gemini isolation requires an explicit --cwd owned by this run"),
       gap(["openhands"], "The hermetic OpenHands session needs a clean explicit working directory.", "openhands --hermetic requires an explicit --cwd owned by this run", "src/adapters/openhands.ts", "openhands --hermetic requires an explicit --cwd owned by this run"),
     ],
   },
@@ -217,7 +212,7 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
   },
   "session.resume.repeated": {
     means: "A session can be resumed any number of times.",
-    gaps: [gap(["gemini"], "Gemini 0.60.0 fails session/load with \"Internal error\" on the second resume of any session.", "Internal error", "src/parity/reasons-rebind.ts", "fails session/load")],
+    gaps: [],
   },
   "session.interrupt.keeps-work": {
     means: "An interrupt cancels the turn inside the harness, which stays running and keeps the work done so far.",
@@ -236,7 +231,7 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
   },
   "session.rebind-cwd.keeps-native-id": {
     means: "After --rebind-cwd the session keeps the harness's native session id.",
-    gaps: [gap(["goose", "gemini", "kimi"], "The harness resumes a session only in the directory it was created in, so codemux copies the session into the new directory under a new native id.",
+    gaps: [gap(["goose", "kimi"], "The harness resumes a session only in the directory it was created in, so codemux copies the session into the new directory under a new native id.",
       "a new native id", "src/parity/reasons-rebind.ts", "goose session import, which creates a session under a new Goose id")],
   },
   "session.harness-home.own-login": {
@@ -269,7 +264,7 @@ export const SESSION_NARROW: Readonly<Record<SessionNarrow, NarrowCell>> = {
       gap(["pi"], "The carrier is implemented and has no live run (src/tui-budget.ts): Pi's budget extension. " +
         "Neither the test host nor the Mac that proved the Claude Code, Z.AI and Cursor carriers has a provider login for Pi (on the host its TUI did load the extension). " + TRY,
         "--max-budget-usd is not supported on tui for", "src/tui-meter.ts", "--max-budget-usd is not supported on tui for"),
-      gap(["agy", "cline", "copilot", "droid", "gemini", "kimi", "qwen"],
+      gap(["agy", "cline", "copilot", "droid", "kimi", "qwen"],
         "codemux's provider meter keeps the limit for the whole TUI launch on a provider override only; the harness's own login does not pass through the meter on a TUI launch.",
         "--max-budget-usd on tui needs a provider override for", "src/tui-meter.ts", "--max-budget-usd on tui needs a provider override for"),
       gap(["aider", "goose", "openhands"], "The limit is kept on the harness's own login only where its own configuration names an OpenAI-compatible endpoint or selects the OpenAI provider (src/own-route.ts), as on a run: the meter then stands in front of that endpoint for the whole TUI launch. With any other provider, and without a model on Aider, the TUI launch has no meter and the flag is refused.",

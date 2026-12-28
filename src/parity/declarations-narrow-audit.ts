@@ -3,7 +3,7 @@ import { gap, type NarrowCell } from "./narrow-features.js";
 import type { AuditNarrowFeature } from "./narrow-more-features.js";
 import { CURSOR_LOW_EDIT, WEB_ACCESS_NARROW } from "./reasons-web-access.js";
 
-const ALL: readonly AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "gemini", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
+const ALL: readonly AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
 const except = (...agents: AgentId[]): AgentId[] => ALL.filter((agent) => !agents.includes(agent));
 
 /** Cells for the findings of the 2026-12-23 parity audits that had no

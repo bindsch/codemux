@@ -41,7 +41,6 @@ const NATIVE_WIRE: Record<AgentId, Wire | null> = {
   cursor: resultLine,
   droid: resultLine,
   goose: (answer) => lines({ content: answer, usage: {} }),
-  gemini: (answer) => lines({ response: answer, stats: {} }),
   kimi: (answer) => lines({ role: "assistant", content: answer }, kimiResumeHint()),
   openhands: (answer) => lines({ kind: "MessageEvent", source: "agent", llm_message: { content: answer } }),
   opencode: (answer) => lines({ type: "text", sessionID: "ses_0123456789abcdef", part: { text: answer } },

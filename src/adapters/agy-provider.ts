@@ -11,7 +11,7 @@
  * saved, so no settings file is written for it.
  *
  * The endpoint must speak the Gemini API (`models/<model>:generateContent`
- * and `:streamGenerateContent`), as for the gemini adapter. agy has no
+ * and `:streamGenerateContent`). agy has no
  * setting for a context cap, and its output-cap variable is not
  * documented, so both token caps are kept by codemux's provider meter on
  * `run`, `check`, session, and TUI (src/provider-meter/policy.ts,

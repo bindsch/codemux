@@ -2,7 +2,7 @@ import type { AgentId } from "../types.js";
 import { gap, type NarrowCell } from "./narrow-features.js";
 import type { RefusalNarrowFeature } from "./narrow-more-features.js";
 
-const ALL: readonly AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "gemini", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
+const ALL: readonly AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
 const except = (...agents: AgentId[]): AgentId[] => ALL.filter((agent) => !agents.includes(agent));
 const NO_CURSOR_OVERRIDE = gap(["cursor"], "Cursor has no provider override, so no override run exists.",
   "cursor provider override is unsupported", "src/cursor-provider-limitation.ts", "cursor provider override is unsupported");
@@ -49,7 +49,7 @@ export const REFUSAL_NARROW: Readonly<Record<RefusalNarrowFeature, NarrowCell>> 
   "run.provider-override.without-model": {
     means: "A provider override with an endpoint and a key runs without a model name: the harness's own default is used.",
     gaps: [
-      gap(["aider", "codex", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi"], "The override needs a model from --model or the harness's CODEMUX_<AGENT>_PROVIDER_MODEL variable and is refused without one.",
+      gap(["aider", "codex", "droid", "goose", "kimi", "opencode", "openhands", "pi"], "The override needs a model from --model or the harness's CODEMUX_<AGENT>_PROVIDER_MODEL variable and is refused without one.",
         "needs a model for the provider override; pass --model or set", "src/adapters/goose.ts", "goose needs a model for the provider override"),
       gap(["claude", "zai"], "The override needs a model from --model or the PROVIDER_MODEL variable.",
         "needs a model for the provider override; pass --model or set", "src/claude-provider.ts", "needs a model for the provider override"),
@@ -107,8 +107,7 @@ export const REFUSAL_NARROW: Readonly<Record<RefusalNarrowFeature, NarrowCell>> 
   },
   "run.experiment-project-settings.with-token-caps": {
     means: "--experiment-project-settings works together with the provider override's token caps.",
-    gaps: [gap(["gemini"], "Gemini's project settings can override the output cap, so the combination is refused.",
-      "gemini project settings can override provider output token caps; omit one of these options", "src/adapters/gemini.ts", "gemini project settings can override provider output token caps")],
+    gaps: [],
   },
   "run.experiment-project-settings.any-directory": {
     means: "--experiment-project-settings runs in any working directory, with or without --cwd, whatever its ancestors hold.",
@@ -165,8 +164,7 @@ export const REFUSAL_NARROW: Readonly<Record<RefusalNarrowFeature, NarrowCell>> 
   },
   "run.tools-none.plain.with-workspace-execution-settings": {
     means: "A plain --tools none run works whatever execution settings the workspace holds.",
-    gaps: [gap(["gemini"], "Gemini workspace settings that start programs are refused on a tool-free run.",
-      "workspace execution settings are refused", "src/parity/declarations-run.ts", "Workspace execution settings remain refused")],
+    gaps: [],
   },
   "session.tools.change-on-resume": {
     means: "A resumed session may name another --tools value than the session was created with.",

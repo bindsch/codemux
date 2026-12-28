@@ -1,9 +1,8 @@
 /** Review 24, findings 6 to 8: a terminal record without its verdict
  * field, or with one of the wrong type, was read as a success (Cursor
  * and Qwen without `subtype`, Copilot without `exitCode`, Droid with
- * `is_error: "true"`); Gemini dropped a severity-error event that came
- * before a successful result; OpenHands accepted a partly written error
- * frame as the end of a good answer. One table over all 16 harnesses:
+ * `is_error: "true"`); OpenHands accepted a partly written error
+ * frame as the end of a good answer. One table over all 15 harnesses:
  * the good stream succeeds, and every listed defect fails the run. Pure
  * parsing; no harness is started. */
 import { describe, expect, test } from "bun:test";
@@ -17,7 +16,6 @@ import { verdictFieldsDefect } from "../src/result-envelope/common.js";
 import { copilotResult } from "../src/result-envelope/copilot.js";
 import { cursorResult } from "../src/result-envelope/cursor.js";
 import { droidResult } from "../src/result-envelope/droid.js";
-import { geminiStreamResult } from "../src/result-envelope/gemini.js";
 import { openhandsResult } from "../src/result-envelope/openhands.js";
 import { piResult } from "../src/result-envelope/pi.js";
 import { qwenResult } from "../src/result-envelope/qwen.js";
@@ -64,9 +62,6 @@ const droidMessage = { type: "message", role: "assistant", text: "OK" };
 const droidCompletion = { type: "completion", finalText: "OK", session_id: "s-1" };
 const copilotMessage = { type: "assistant.message", data: { content: "OK" } };
 const copilotEnd: Frame = { type: "result", sessionId: "s-1", exitCode: 0 };
-const geminiInit = { type: "init", session_id: "s-1" };
-const geminiMessage = { type: "message", role: "assistant", content: "OK" };
-const geminiEnd: Frame = { type: "result", status: "success", stats: {} };
 const gooseMessage = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "OK" }] } };
 const gooseWhole = (metadata: unknown): string => `${JSON.stringify({ messages: [{ role: "assistant", content: [{ type: "text", text: "OK" }] }], metadata }, null, 2)}\n`;
 const clineText = { type: "agent_event", event: { type: "content_end", contentType: "text", text: "OK" } };
@@ -119,17 +114,6 @@ const TABLE: Record<string, Row | Elsewhere> = {
       "exitCode as a fraction": lines(copilotMessage, { ...copilotEnd, exitCode: 0.5 }),
       "a session error before the result": lines(copilotMessage, { type: "session.error", data: { message: "provider failed" } }, copilotEnd),
       "a cut frame after the result": lines(copilotMessage, copilotEnd) + CUT,
-    },
-  },
-  gemini: {
-    succeeds: structured((result, run) => geminiStreamResult(result, run), "gemini"), good: lines(geminiInit, geminiMessage, geminiEnd),
-    defects: {
-      "the review's case: a severity-error event before a successful result": lines(geminiInit, geminiMessage, { type: "error", severity: "error", message: "provider failed" }, geminiEnd),
-      "a severity-error event without a message": lines(geminiInit, geminiMessage, { type: "error", severity: "error" }, geminiEnd),
-      "an error event without a severity": lines(geminiInit, geminiMessage, { type: "error", message: "provider failed" }, geminiEnd),
-      "a result without status": lines(geminiInit, geminiMessage, without(geminiEnd, "status")),
-      "status as a boolean": lines(geminiInit, geminiMessage, { ...geminiEnd, status: true }),
-      "a cut frame after the result": lines(geminiInit, geminiMessage, geminiEnd) + CUT,
     },
   },
   goose: {

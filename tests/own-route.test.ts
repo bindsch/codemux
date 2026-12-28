@@ -62,9 +62,9 @@ const unknown = (agent: AgentId, extra: Partial<RunRequest>, environment: NodeJS
 };
 
 test("the harnesses with an own-configuration route keep a meter budget", () => {
-  expect([...OWN_CONFIG_ROUTE_AGENTS].sort()).toEqual(["aider", "droid", "gemini", "goose", "openhands", "qwen"]);
+  expect([...OWN_CONFIG_ROUTE_AGENTS].sort()).toEqual(["aider", "droid", "goose", "openhands", "qwen"]);
   for (const agent of OWN_CONFIG_ROUTE_AGENTS) expect(METER_BUDGET_AGENTS.has(agent)).toBe(true);
-  for (const agent of ["cline", "droid", "kimi", "qwen", "gemini", "copilot"] as const) expect(ownRoute(agent, request(agent), { HOME: home() })).toBeNull();
+  for (const agent of ["cline", "droid", "kimi", "qwen", "copilot"] as const) expect(ownRoute(agent, request(agent), { HOME: home() })).toBeNull();
 });
 
 test("an endpoint is a plain http(s) URL without credentials or a query", () => {

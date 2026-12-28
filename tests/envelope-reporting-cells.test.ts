@@ -36,7 +36,7 @@ const summary = (records: MeterRecord[], fields: Partial<MeterSummary> = {}): Me
 describe("run.result-json.common-answer-field", () => {
   const others = (Object.keys(RESULT_ANSWER_FIELD) as AgentId[]).filter((agent) => RESULT_ANSWER_FIELD[agent] !== COMMON_ANSWER_FIELD);
   test("ten harnesses name their answer field differently", () => {
-    expect(others.sort()).toEqual(["agy", "aider", "cline", "copilot", "gemini", "goose", "kimi", "opencode", "openhands", "pi"]);
+    expect(others.sort()).toEqual(["agy", "aider", "cline", "copilot", "goose", "kimi", "opencode", "openhands", "pi"]);
   });
   for (const agent of others) test(`${agent}: result follows the harness's own field with the same value`, () => {
     const native = RESULT_ANSWER_FIELD[agent]!;

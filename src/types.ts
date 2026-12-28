@@ -10,7 +10,6 @@ export const AGENT_IDS = Object.freeze([
   "cursor",
   "droid",
   "goose",
-  "gemini",
   "kimi",
   "opencode",
   "openhands",

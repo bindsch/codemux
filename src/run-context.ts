@@ -7,7 +7,6 @@ import type { ExperimentBridge } from "./experiment-bridge.js";
 import type { ExperimentCodexRun } from "./experiment-codex-run.js";
 import type { ExperimentKimiRun } from "./experiment-kimi-run.js";
 import type { OpencodeExperimentRun } from "./opencode-experiment-run.js";
-import type { GeminiExperimentRun } from "./gemini-experiment-run.js";
 import type { AgyExperimentRun } from "./agy-experiment-run.js";
 import type { AgySpendMonitor } from "./adapters/agy-spend-monitor.js";
 import type { CursorSpendMonitor } from "./adapters/cursor-spend.js";
@@ -30,7 +29,6 @@ import type { CursorExperimentRun } from "./cursor-experiment-run.js";
 import type { QwenEffortSettings } from "./qwen-effort.js";
 import type { KimiNoToolsFile } from "./kimi-no-tools.js";
 import type { KimiHermeticHome } from "./kimi-hermetic.js";
-import type { GeminiHermeticHome } from "./gemini-hermetic.js";
 import type { CopilotHermeticHome } from "./copilot-hermetic.js";
 import type { GooseHermeticHome } from "./goose-hermetic.js";
 import type { OpenhandsHermeticHome } from "./openhands-hermetic.js";
@@ -78,7 +76,6 @@ export interface RunContext {
   experimentCodex?: ExperimentCodexRun;
   experimentKimi?: ExperimentKimiRun;
   experimentOpencode?: OpencodeExperimentRun;
-  experimentGemini?: GeminiExperimentRun;
   /** Agy: this run's planted-config experiment host (src/agy-experiment-run.ts). */
   experimentAgy?: AgyExperimentRun;
   experimentPi?: PiExperimentRun;
@@ -191,12 +188,6 @@ export interface RunContext {
   kimiNoToolsFile?: KimiNoToolsFile;
   /** Kimi: private HOME and brand home for a hermetic run. */
   kimiHermeticHome?: KimiHermeticHome;
-  /** Gemini: private GEMINI_CLI_HOME for a hermetic or --tools none run. */
-  geminiHermeticHome?: GeminiHermeticHome;
-  /** The run starts from `geminiHermeticHome` because the sandbox is strict. */
-  geminiStrictHome?: boolean;
-  /** The private home selects API-key authentication for the run's own login (src/own-route-gemini.ts). */
-  geminiKeyHome?: boolean;
   /** Copilot: private COPILOT_HOME (the config directory) for a hermetic run. */
   copilotHermeticHome?: CopilotHermeticHome;
   /** Goose: private XDG root for a hermetic run. */

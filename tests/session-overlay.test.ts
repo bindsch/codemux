@@ -243,7 +243,7 @@ describe("file changes are derived from the working directory", () => {
     try { git(cwd, "status"); } catch { /* the script is no fsmonitor; only its start matters */ }
     expect(existsSync(marker)).toBe(true);
     unlinkSync(marker);
-    const session = harness("gemini", cwd);
+    const session = harness("qwen", cwd);
     session.driver.handleCallerLine(user("go"));
     await settle(1100);
     writeFileSync(join(cwd, "a.txt"), "two, longer\n");

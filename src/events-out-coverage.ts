@@ -19,7 +19,6 @@ export const EVENTS_COVERAGE: Readonly<Record<AgentId, { source: string; content
   cursor: { source: "`--output-format stream-json` lines", contents: "full", note: "The tool's name is the member of the line's payload that holds the call (`editToolCall`, `shellToolCall`); `input` is its `args` and `output` its `result`." },
   droid: { source: "`exec --output-format stream-json` lines", contents: "full" },
   goose: { source: "`run --output-format stream-json` lines", contents: "full", note: "Goose prints an answer in pieces, and each piece is one `message`." },
-  gemini: { source: "`--output-format stream-json` lines", contents: "full" },
   kimi: { source: "`--output-format stream-json` lines; for a prompt from a file, the JSON-RPC lines of `kimi acp`", contents: "full", note: "Usage is not in Kimi's stream; it is in the run envelope." },
   opencode: { source: "`run --format json` lines", contents: "full", note: "A tool's call and result arrive on one line, when the tool has finished." },
   openhands: { source: "`--headless --json` lines, with status text between them", contents: "full", note: "Usage is not in the stream; it is in the run envelope." },

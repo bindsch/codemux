@@ -11,7 +11,6 @@ import { COPILOT_DRIVER_PROFILE } from "../src/session/copilot-driver.js";
 import { PI_DRIVER_PROFILE } from "../src/session/pi-driver.js";
 import { GOOSE_DRIVER_PROFILE } from "../src/session/goose-driver.js";
 import { OPENHANDS_DRIVER_PROFILE } from "../src/session/openhands-driver.js";
-import { GEMINI_DRIVER_PROFILE } from "../src/session/gemini-driver.js";
 import { engineSession, fakeTurnProcess } from "./helpers/session-turn-engine.js";
 
 const id = "11111111-2222-4333-8444-555555555555";
@@ -72,10 +71,6 @@ const failures = [
   { name: "openhands error event", profile: OPENHANDS_DRIVER_PROFILE, stdout: lines(
     { kind: "MessageEvent", source: "agent", llm_message: { role: "assistant", content: [{ type: "text", text: "Partial answer" }] } },
     { kind: "ConversationErrorEvent", source: "environment", code: "ModelError", detail: "provider failed" }) + `\nConversation ID: ${id.replaceAll("-", "")}\n` },
-  { name: "gemini error status without text", profile: GEMINI_DRIVER_PROFILE, stdout: lines(
-    { type: "init", session_id: id, model: "configured" },
-    { type: "message", role: "assistant", content: "Partial answer" },
-    { type: "result", status: "error" }) },
   { name: "droid stream error", profile: DROID_DRIVER_PROFILE, stdout: lines(
     { type: "system", session_id: id }, { type: "message", role: "assistant", text: "Partial answer" },
     { type: "error", message: "provider failed" }) },

@@ -164,7 +164,7 @@ test("the session guard refuses a --pass-env name the agent's plant sets, and on
   expect(() => assertSessionCanaryRequest({ ...guards, agent: "codex", passthroughEnv: ["CODEX_HOME"] }))
     .toThrow(/--pass-env CODEX_HOME for codex/);
   for (const name of HARNESS_HOME_CANARY_CLEARED_ENV) {
-    expect(() => assertSessionCanaryRequest({ ...guards, agent: "gemini", passthroughEnv: [name] })).toThrow(UsageRefusalError);
+    expect(() => assertSessionCanaryRequest({ ...guards, agent: "qwen", passthroughEnv: [name] })).toThrow(UsageRefusalError);
   }
   // zai's caller-home arm rewrites its gateway key (review round 2 of REL1).
   expect(() => assertSessionCanaryRequest({ ...guards, agent: "zai", passthroughEnv: ["ZAI_API_KEY"] }))

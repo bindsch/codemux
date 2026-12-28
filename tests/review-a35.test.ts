@@ -5,7 +5,7 @@
  * rule's in session-asking-rule.test.ts.
  */
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +14,6 @@ import { streamCallLog } from "../src/call-log-reader.js";
 import { CLAUDE_TOKEN_HOSTS } from "../src/claude-refresh-guard.js";
 import { plainBodyTaker, startRefreshGuardProxy } from "../src/claude-refresh-guard-proxy.js";
 import * as fileIo from "../src/file-io.js";
-import { GEMINI_LOGIN_FILE, writeGeminiAccessOnlyLogin } from "../src/gemini-access-login.js";
 import { removePrivateFile } from "../src/private-write.js";
 import { INITIAL_BYTES_PER_TOKEN, PromptRatio, estimatedPromptTokens } from "../src/provider-meter/policy.js";
 import { claimForResume, recordSessionStart } from "../src/session/registry.js";
@@ -33,17 +32,6 @@ let count = 0;
 const fresh = (name: string): string => { const dir = join(root, `${name}-${count += 1}`); mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; };
 
 describe("security 2: a login removal does not follow a replaced private directory", () => {
-  test("gemini: a `.gemini` that became a link refuses the logout removal and leaves the link's target alone", () => {
-    const source = fresh("gemini-source"); // the operator is logged out: no login file
-    const home = fresh("gemini-home");
-    const elsewhere = fresh("elsewhere");
-    writeFileSync(join(elsewhere, GEMINI_LOGIN_FILE), "{\"synthetic\":true}");
-    // What a sandboxed child with write access to its home can do.
-    symlinkSync(elsewhere, join(home, ".gemini"));
-    expect(() => writeGeminiAccessOnlyLogin(source, join(home, ".gemini"))).toThrow("must be a directory owned by the current user");
-    expect(existsSync(join(elsewhere, GEMINI_LOGIN_FILE))).toBe(true);
-  });
-
   test("removePrivateFile unlinks the entry itself, and a missing directory or entry is no error", () => {
     const dir = fresh("private");
     const target = join(fresh("target"), "kept");

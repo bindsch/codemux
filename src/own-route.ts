@@ -1,8 +1,7 @@
 /**
  * The endpoint a harness's own configuration sends its model requests to,
  * for harnesses that serve several providers (Aider, Goose, OpenHands),
- * for Qwen Code on a login that names a base URL and for Gemini CLI on an
- * API-key login.
+ * and for Qwen Code on a login that names a base URL.
  *
  * Two things use it. The default-route provider meter
  * (src/provider-meter/launch.ts) stands in front of that endpoint on a
@@ -26,7 +25,6 @@ import { litellmCacheFile } from "./own-route-litellm-cache.js";
 import { droidRoute } from "./own-route-droid.js";
 import { assertNoAiderProjectExecutionConfig } from "./project-safety.js";
 import { validateWorkingDirectory } from "./validation.js";
-import { geminiRoute } from "./own-route-gemini.js";
 import { qwenRoute } from "./own-route-qwen.js";
 import { isModelRequestPath } from "./provider-meter/admission.js";
 import { ROUTED_BASE, type MeterRoute } from "./provider-meter/routes.js";
@@ -239,19 +237,13 @@ const qwen: Carrier = {
   deliver: () => ({ env: {}, omit: [] }),
 };
 
-/** Gemini CLI: src/own-route-gemini.ts. The variable comes before an env file's; the adapter adds the private home that selects API-key authentication. */
-const gemini: Carrier = {
-  route: (request, environment) => geminiRoute(request, environment, plainEndpoint),
-  deliver: (local) => ({ env: { GOOGLE_GEMINI_BASE_URL: local }, omit: [] }),
-};
-
 /** Droid: src/own-route-droid.ts. The adapter delivers the meter in the run's --settings file; the variable is the one that carries a literal key (src/droid-provider.ts). */
 const droid: Carrier = {
   route: (request, environment) => droidRoute(request, environment, plainEndpoint, "CODEMUX_DROID_PROVIDER_API_KEY"),
   deliver: () => ({ env: {}, omit: [] }),
 };
 
-const CARRIERS: Partial<Record<AgentId, Carrier>> = { aider, droid, gemini, goose, openhands, qwen };
+const CARRIERS: Partial<Record<AgentId, Carrier>> = { aider, droid, goose, openhands, qwen };
 
 /** The route of this run on the harness's own configuration; null when the harness has no carrier or no configuration. */
 export function ownRoute(agent: AgentId, request: RunRequest | undefined, environment: NodeJS.ProcessEnv): OwnRoute {

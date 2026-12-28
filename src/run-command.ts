@@ -1,4 +1,5 @@
 import { validateProjectSettingsRequest } from "./claude-project-settings.js";
+import { unknownAgentMessage } from "./removed-agents.js";
 import { launchNeedsVersion } from "./launch/version-required.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import {
@@ -134,9 +135,7 @@ export function registerRunCommand(
 
         if (!AGENT_IDS.includes(agentId)) {
           // Preserve the two-line error under handleUnexpectedError's prefix.
-          throw new UsageRefusalError(
-            `Unknown agent '${agentId}'\nAvailable agents: ${AGENT_IDS.join(", ")}`
-          );
+          throw new UsageRefusalError(unknownAgentMessage(agentId));
         }
 
         const requestedAutonomy = parseAutonomyOption(options.auto) ?? "read-only";

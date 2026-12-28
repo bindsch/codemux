@@ -166,8 +166,8 @@ test("settings that run nothing need no meter: permission rules on Claude and Op
 });
 
 test("a project file that can only name the endpoint is refused on every launch", () => {
-  expect(Object.keys(PROJECT_REDIRECT_FILES).sort()).toEqual(["agy", "gemini"]);
-  for (const agent of ["agy", "gemini"] as const) {
+  expect(Object.keys(PROJECT_REDIRECT_FILES).sort()).toEqual(["agy"]);
+  for (const agent of ["agy"] as const) {
     const cwd = mkdtempSync(join(root, `${agent}-env-`));
     mkdirSync(join(cwd, ".gemini"));
     writeFileSync(join(cwd, ".gemini", ".env"), "GOOGLE_GEMINI_BASE_URL=http://other.example\n");
@@ -176,13 +176,10 @@ test("a project file that can only name the endpoint is refused on every launch"
     expect(() => assertNoProjectRedirectFiles({ ...request(agent, cwd), experimentProjectSettings: false })).not.toThrow();
   }
   // The adapter's own validation refuses it, also with the meter in place.
-  const cwd = mkdtempSync(join(root, "gemini-env-run-"));
+  const cwd = mkdtempSync(join(root, "agy-env-run-"));
   mkdirSync(join(cwd, ".gemini"));
   writeFileSync(join(cwd, ".gemini", ".env"), "GOOGLE_GEMINI_BASE_URL=http://other.example\n");
-  expect(() => validateRunRequestFor(getAdapter("gemini", overrideEnv("gemini")), request("gemini", cwd))).toThrow(/\.gemini\/\.env/);
-  // On Gemini's own login no key of codemux's is in reach: the file is the harness's own matter, as before.
-  const login = (() => { try { validateRunRequestFor(getAdapter("gemini", { PATH: "", HOME: "/nonexistent-home" }), request("gemini", cwd)); return ""; } catch (error) { return String(error); } })();
-  expect(login).not.toMatch(/can name the endpoint/);
+  expect(() => validateRunRequestFor(getAdapter("agy", overrideEnv("agy")), request("agy", cwd))).toThrow(/\.gemini\/\.env/);
 });
 
 test("the request validation of every adapter refuses project commands without the launch gate", () => {

@@ -10,8 +10,8 @@ mkdirSync(join(import.meta.dir, "../scratch"), { recursive: true });
 const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/strict-tui-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-test("the strict TUI home applies to strict and untrusted launches of Gemini, Qwen, and Kimi only", () => {
-  expect([...STRICT_TUI_HOME_AGENTS].sort()).toEqual(["gemini", "kimi", "qwen"]);
+test("the strict TUI home applies to strict and untrusted launches of Qwen and Kimi only", () => {
+  expect([...STRICT_TUI_HOME_AGENTS].sort()).toEqual(["kimi", "qwen"]);
   for (const agent of STRICT_TUI_HOME_AGENTS) {
     expect(strictTuiHomeApplies(agent, { strict: true })).toBe(true);
     expect(strictTuiHomeApplies(agent, { trust: "untrusted" })).toBe(true);
@@ -50,9 +50,9 @@ test("a print-only strict Qwen TUI names a home and writes nothing", () => {
   launch.cleanup();
 });
 
-test("the TUI command wires the strict home for the three harnesses and passes the sandbox options to the Playwright helpers", () => {
+test("the TUI command wires the strict home for the two harnesses and passes the sandbox options to the Playwright helpers", () => {
   const source = readFileSync(join(import.meta.dir, "..", "src", "tui-command.ts"), "utf8");
   expect(source).toContain("strictTuiHomeApplies(agentId, sandboxOptions)");
   expect(source).toContain("droidCommand ?? strictLaunch?.command ??");
-  expect(source.match(/printOnly: Boolean\(options\.printSandbox\) \}, sandboxOptions\)/g)?.length).toBeGreaterThanOrEqual(3);
+  expect(source.match(/printOnly: Boolean\(options\.printSandbox\) \}, sandboxOptions\)/g)?.length).toBeGreaterThanOrEqual(2);
 });

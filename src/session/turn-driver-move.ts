@@ -2,7 +2,7 @@
  * The copy move of the shared turn engine: `--rebind-cwd` on a harness
  * whose own resume keeps the directory a session was created in and whose
  * only way to another directory is a copy: under a new id of its own
- * (Goose: `goose session export` and `goose session import`; Gemini), or
+ * (Goose: `goose session export` and `goose session import`), or
  * a new file codemux writes in the new directory's store under the same
  * id, where the harness has no copy command (Qwen: qwen-rebind.ts).
  *
@@ -10,7 +10,7 @@
  * session store. A move back to a directory the session was in before
  * always copies from the directory the record names: the older copy left
  * there is never resumed in its place (pi-rebind.ts, qwen-rebind.ts set
- * it aside under another name; Goose, Gemini and Kimi copy under a new
+ * it aside under another name; Goose and Kimi copy under a new
  * id). On Goose the harness exports
  * the session, codemux names the new directory in that exported document,
  * and the harness imports it, which creates a second session. The codemux

@@ -65,10 +65,6 @@ export const UNPROVEN_CARRIERS: Readonly<Record<UnprovenCell, Partial<Record<Age
     // meter route turned off so that the limit came from the stream's usage (src/adapters/qwen-spend.ts). The price is stated:
     // the models of a Qwen OAuth login have no list price.
     qwen: "CODEMUX_TRY_UNPROVEN=1 CODEMUX_QWEN_PROVIDER_INPUT_USD_PER_MTOK=1 CODEMUX_QWEN_PROVIDER_OUTPUT_USD_PER_MTOK=4 codemux run -a qwen --result-json --max-budget-usd 1 -p 'Reply with the word ok.'",
-    // The test host has no Google account login. 2026-12-24, Gemini CLI 0.60.0 on an API-key login against a stand-in endpoint, with the
-    // meter route turned off (an env file names the endpoint) so that the limit came from Gemini's chat record (src/adapters/gemini-spend.ts).
-    // The price is stated: the table the carrier reads holds no Gemini model.
-    gemini: "CODEMUX_TRY_UNPROVEN=1 CODEMUX_GEMINI_PROVIDER_INPUT_USD_PER_MTOK=1 CODEMUX_GEMINI_PROVIDER_OUTPUT_USD_PER_MTOK=4 codemux run -a gemini --result-json --max-budget-usd 1 -p 'Reply with the word ok.'",
     // The test host has no Factory login. 2026-12-24, Droid 0.221.0 on a model of its own customModels list against a stand-in endpoint, with the
     // meter route turned off (the entry sets extraHeaders) so that the limit came from the totals of Droid's session (src/adapters/droid-spend.ts).
     droid: "CODEMUX_TRY_UNPROVEN=1 codemux run -a droid -m <Factory model with a list price> --result-json --max-budget-usd 1 -p 'Reply with the word ok.'",

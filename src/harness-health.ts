@@ -351,17 +351,6 @@ export function agyLoginState(home: string, _environment: NodeJS.ProcessEnv, pla
   return storeUnconfirmed(store);
 }
 
-/** gemini: `~/.gemini/oauth_creds.json`, else an API key. */
-export function geminiLoginState(home: string, environment: NodeJS.ProcessEnv): LoginState {
-  const store = "~/.gemini/oauth_creds.json";
-  const file = fileExistsModeOk(join(home, ".gemini", "oauth_creds.json"));
-  if (file === true) return { state: "logged-in", store };
-  const envName = firstSetEnv(environment, ALLOWED_CREDENTIAL_ENV.gemini);
-  if (envName !== null) return { state: "logged-in", store: envName };
-  if (file === "unreadable") return storeUnreadable(store);
-  return storeUnconfirmed(store);
-}
-
 /** goose: a configured provider in `~/.config/goose/config.yaml` (the
  * file `goose doctor` itself reads), else an API key. */
 export function gooseLoginState(home: string, environment: NodeJS.ProcessEnv): LoginState {

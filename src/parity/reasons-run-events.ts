@@ -16,7 +16,7 @@ const MAC_LOGIN = (version: string): string =>
   `Live on 2026-12-24 (macOS, scode 0.7.2, ${version}, the harness's own login, --auto medium, once plain and once with --hermetic): exit 0 both times, and the normalized file held message, tool_call and tool_result lines.`;
 export const EVENTS_LIVE:Partial<Record<AgentId, string>> = {
   aider: "Live on 2026-12-24 (Linux, scode 0.7.0, Aider 0.86.2 through the provider override on a local endpoint): exit 0, 13 output lines and the answer as one message.",
-  cline: STAND_IN, copilot: STAND_IN, droid: STAND_IN, gemini: STAND_IN, goose: STAND_IN, openhands: STAND_IN, pi: STAND_IN, qwen: STAND_IN, zai: STAND_IN,
+  cline: STAND_IN, copilot: STAND_IN, droid: STAND_IN, goose: STAND_IN, openhands: STAND_IN, pi: STAND_IN, qwen: STAND_IN, zai: STAND_IN,
   kimi: OWN_LOGIN, opencode: OWN_LOGIN,
   claude: `${MAC_LOGIN("Claude Code 2.1.337, model haiku")} A third run at --auto read-only with a question held a message and no tool line.`,
   cursor: `${MAC_LOGIN("Cursor 2026.12.23, model composer-2.5")} A write the harness denied in the first run is a tool_result with is_error true.`,

@@ -4,6 +4,7 @@
 // options, timeouts, working directory, and the run-like request every
 // adapter gate re-checks. src/session/cli.ts owns the command and
 // calls this phase first.
+import { unknownAgentMessage } from "../removed-agents.js";
 import { withProviderNetTargets } from "../provider-net.js";
 import { AGENT_IDS, getAdapter } from "../adapters/index.js";
 import { loginStoreCliOptions, parseBudgetUsdOption } from "../cli-runtime/options.js";
@@ -79,8 +80,7 @@ export function resolveSessionRequest(
 ) {
   const agentId = options.agent as AgentId;
   if (!AGENT_IDS.includes(agentId)) {
-    console.error(`Error: Unknown agent '${agentId}'`);
-    console.error(`Available agents: ${AGENT_IDS.join(", ")}`);
+    console.error(`Error: ${unknownAgentMessage(agentId)}`);
     process.exit(64);
   }
   const sessionSupport = SESSION_AGENTS[agentId];
@@ -220,7 +220,7 @@ export function resolveSessionRequest(
       `--permission-policy accepts 'default' or 'deny' in this release; '${options.permissionPolicy}' is not supported`
     );
   }
-  // Gemini and Cline ask the caller and still carry native deny rules.
+  // Some agents ask the caller and still carry native deny rules (Cline).
   if (options.permissionPolicy === "deny" && (sessionSupport.approvals === "none" || sessionSupport.denyRules !== undefined) &&
       agentId !== "aider") {
     if (sessionSupport.denyRules !== "native" && (sessionSupport.denyRules !== "hermetic" || !hermetic)) {
@@ -346,9 +346,9 @@ export function resolveSessionRequest(
       `${agentId} cannot enforce '${autonomy}' autonomy without --sandbox`
     );
   }
-  // Gemini and OpenHands carry the level in a private settings file: a plain
+  // OpenHands carries the level in a private settings file: a plain
   // session's turn builds the run's (adapter.prepareRun), and a session with
-  // a home of its own writes it there before every turn (session-effort.ts).
+  // a home of its own writes it there before every turn (openhands-turn.ts).
   const effort = asUsage(() => resolveEffortForAdapter(agentId, caps, requestedEffort, { adapter, model, passthroughEnv, cwd: options.cwd, launch: "session" as const }));
   // A plain run builds a private directory per launch; a session's turns
   // share one home, which only the hermetic session owns.
@@ -413,9 +413,9 @@ export function resolveSessionRequest(
   const runLike: RunRequest = {
     agent: agentId,
     ...(agentId === "claude" || agentId === "zai" || agentId === "opencode" || agentId === "aider" || agentId === "copilot" ||
-      agentId === "gemini" || agentId === "pi" || agentId === "cursor" ||
+      agentId === "pi" || agentId === "cursor" ||
       agentId === "droid" || agentId === "goose" || agentId === "codex" || agentId === "cline" || agentId === "kimi" || agentId === "qwen" || agentId === "openhands" ? { tools } : {}),
-    ...(agentId === "opencode" || agentId === "copilot" || agentId === "gemini" ||
+    ...(agentId === "opencode" || agentId === "copilot" ||
       agentId === "pi" || agentId === "goose" || agentId === "qwen" || agentId === "codex" || agentId === "cline" || agentId === "kimi" ||
       agentId === "agy" || agentId === "openhands" || agentId === "droid" || agentId === "aider" || agentId === "cursor" ? { enablePlaywrightMcp } : {}),
     prompt: "codemux session",

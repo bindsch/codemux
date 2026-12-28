@@ -153,7 +153,7 @@ describe("no call site reads a raw internal bound", () => {
   // Each constant below is defined once and read through its accessor.
   // A use outside the allowed files is a bound that would not scale.
   const RAW: Record<string, string[]> = {
-    DEFAULT_VERSION_PROBE_TIMEOUT_MS: ["harness-compatibility.ts", "launch/probe-allowance.ts"],
+    DEFAULT_VERSION_PROBE_TIMEOUT_MS: ["harness-compatibility.ts"],
     VERSION_VERDICT_PROBE_TIMEOUT_MS: ["harness-health-version.ts", "harness-health.ts", "doctor-machine-check.ts"],
     PROCESS_TABLE_TIMEOUT_MS: ["process-table.ts", "usage.ts", "launch/probe-allowance.ts"],
     PROCESS_GROUP_READ_MS: ["process-table.ts"],

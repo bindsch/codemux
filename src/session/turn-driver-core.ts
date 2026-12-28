@@ -1,6 +1,6 @@
 /**
  * The shared turn-per-process session engine for the second wave of
- * session agents (cursor, droid, pi, qwen, gemini, copilot, goose): one
+ * session agents (cursor, droid, pi, qwen, copilot, goose): one
  * headless harness process per caller input, the prompt on that
  * process's stdin or argv, the process's exit as the turn's verdict, and
  * the harness's own session id as the state that carries across turns.
@@ -105,7 +105,6 @@ export abstract class TurnDriverCore {
   protected turnModelEffective: string | null = null;
   protected turnError: string | null = null;
   /** The open turn's stream carried its terminal `result` event. */
-  protected turnResultSeen = false;
   protected registryRecorded = false;
   protected recordPending = false;
   protected resumeClaimed = false;

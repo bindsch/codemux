@@ -1,19 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { buildGeminiAcpCommand, GeminiAcpTransport, MAX_GEMINI_ACP_LINE_BYTES, type GeminiAcpHost } from "../src/session/gemini-acp.js";
+import { AcpTransport, MAX_ACP_LINE_BYTES, type AcpHost } from "../src/session/acp-transport.js";
 
 type Frame = Record<string, any>;
-const geminiSessionId = "aba628da-08e0-49ac-ab38-59deaf6fed52";
-const geminiOptions = [
+const nativeSessionId = "aba628da-08e0-49ac-ab38-59deaf6fed52";
+const permissionOptions = [
   { optionId: "remember", kind: "allow_always" },
   { optionId: "once", kind: "allow_once" },
   { optionId: "no", kind: "reject_once" },
 ];
 
-function geminiFixture(options: Partial<GeminiAcpHost> = {}) {
+function acpFixture(options: Partial<AcpHost> = {}) {
   const sent: Frame[] = [];
   const updates: Frame[] = [];
   const errors: Error[] = [];
-  const transport = new GeminiAcpTransport({
+  const transport = new AcpTransport("Cline", {
     ...options,
     write(line) { sent.push(JSON.parse(line)); return options.write?.(line) ?? true; },
     onUpdate(update) { updates.push(update); },
@@ -23,53 +23,47 @@ function geminiFixture(options: Partial<GeminiAcpHost> = {}) {
   const reply = (result: unknown) => receive({ id: sent.at(-1)!.id, result });
   const permission = (id: number, overrides: Frame = {}) => receive({
     id, method: "session/request_permission",
-    params: { sessionId: geminiSessionId, toolCall: { toolCallId: "tool-1", kind: "execute" }, options: geminiOptions, ...overrides },
+    params: { sessionId: nativeSessionId, toolCall: { toolCallId: "tool-1", kind: "execute" }, options: permissionOptions, ...overrides },
   });
   return { sent, updates, errors, transport, receive, reply, permission };
 }
 
-async function geminiReady(options: Partial<GeminiAcpHost> = {}, resume = false) {
-  const fixture = geminiFixture(options);
+async function acpReady(options: Partial<AcpHost> = {}, resume = false) {
+  const fixture = acpFixture(options);
   const initialized = fixture.transport.initialize();
   fixture.reply({ protocolVersion: 1 });
   await initialized;
-  const opened = fixture.transport.open({ cwd: "/project", ...(resume ? { resumeId: geminiSessionId } : {}) });
-  fixture.reply(resume ? {} : { sessionId: geminiSessionId });
+  const opened = fixture.transport.open({ cwd: "/project", ...(resume ? { resumeId: nativeSessionId } : {}) });
+  fixture.reply(resume ? {} : { sessionId: nativeSessionId });
   await opened;
   return fixture;
 }
 
-describe("Gemini native ACP transport", () => {
-  test("builds private native command with model, policy, and autonomy", () => {
-    expect(buildGeminiAcpCommand({ autonomy: "low" })).toEqual(["gemini", "--sandbox=false", "--acp", "--approval-mode", "default"]);
-    expect(buildGeminiAcpCommand({ autonomy: "high", home: "/private", model: "m", policyPath: "/policy" }))
-      .toEqual(["env", "GEMINI_CLI_HOME=/private", "gemini", "--sandbox=false", "--acp", "--approval-mode", "yolo", "-m", "m", "--policy", "/policy"]);
-  });
-
+describe("native ACP transport", () => {
   test("initializes, authenticates, buffers new-session updates, and sends exact text", async () => {
-    const f = geminiFixture();
-    await expect(f.transport.prompt("early")).rejects.toThrow("not initialized");
+    const f = acpFixture();
+    await expect(f.transport.prompt("early")).rejects.toThrow("Cline ACP is not initialized");
     const init = f.transport.initialize();
     expect(f.sent[0]).toMatchObject({ method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } });
     await expect(f.transport.initialize()).rejects.toThrow("already initialized");
     f.reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
     await init;
     await expect(f.transport.prompt("early")).rejects.toThrow("not ready");
-    const auth = f.transport.authenticate("gemini-api-key", { "api-key": "synthetic" });
-    expect(f.sent.at(-1)).toMatchObject({ method: "authenticate", params: { methodId: "gemini-api-key", _meta: { "api-key": "synthetic" } } });
+    const auth = f.transport.authenticate("api-key-login", { "api-key": "synthetic" });
+    expect(f.sent.at(-1)).toMatchObject({ method: "authenticate", params: { methodId: "api-key-login", _meta: { "api-key": "synthetic" } } });
     f.reply({}); await auth;
     const opened = f.transport.open({ cwd: "/project", mcpServers: [{ name: "fixture", command: "/fixture", args: [], env: [] }] });
-    f.receive({ method: "session/update", params: { sessionId: geminiSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: "default" } } });
+    f.receive({ method: "session/update", params: { sessionId: nativeSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: "default" } } });
     expect(f.updates).toHaveLength(0);
-    f.reply({ sessionId: geminiSessionId });
-    expect(await opened).toBe(geminiSessionId);
-    expect(f.transport.sessionId).toBe(geminiSessionId);
+    f.reply({ sessionId: nativeSessionId });
+    expect(await opened).toBe(nativeSessionId);
+    expect(f.transport.sessionId).toBe(nativeSessionId);
     expect(f.updates).toHaveLength(1);
     await expect(f.transport.open({ cwd: "/other" })).rejects.toThrow("already owns");
     const prompt = f.transport.prompt("exact\nUnicode λ");
-    expect(f.sent.at(-1)).toMatchObject({ method: "session/prompt", params: { sessionId: geminiSessionId, prompt: [{ type: "text", text: "exact\nUnicode λ" }] } });
+    expect(f.sent.at(-1)).toMatchObject({ method: "session/prompt", params: { sessionId: nativeSessionId, prompt: [{ type: "text", text: "exact\nUnicode λ" }] } });
     await expect(f.transport.prompt("overlap")).rejects.toThrow("active prompt");
-    f.receive({ method: "session/update", params: { sessionId: geminiSessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" } } } });
+    f.receive({ method: "session/update", params: { sessionId: nativeSessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" } } } });
     f.reply({ stopReason: "end_turn" });
     expect(await prompt).toEqual({ stopReason: "end_turn" });
     expect(f.updates.at(-1)?.content.text).toBe("answer");
@@ -77,26 +71,26 @@ describe("Gemini native ACP transport", () => {
   });
 
   test("resumes the requested native identity and streams replay before the load response", async () => {
-    const f = geminiFixture();
+    const f = acpFixture();
     const init = f.transport.initialize(); f.reply({ protocolVersion: 1 }); await init;
     await expect(f.transport.open({ cwd: "/project", resumeId: "../invalid" })).rejects.toThrow("invalid session");
-    const loaded = f.transport.open({ cwd: "/project", resumeId: geminiSessionId });
-    expect(f.sent.at(-1)).toMatchObject({ method: "session/load", params: { sessionId: geminiSessionId, cwd: "/project", mcpServers: [] } });
-    f.receive({ method: "session/update", params: { sessionId: geminiSessionId, update: { sessionUpdate: "user_message_chunk" } } });
+    const loaded = f.transport.open({ cwd: "/project", resumeId: nativeSessionId });
+    expect(f.sent.at(-1)).toMatchObject({ method: "session/load", params: { sessionId: nativeSessionId, cwd: "/project", mcpServers: [] } });
+    f.receive({ method: "session/update", params: { sessionId: nativeSessionId, update: { sessionUpdate: "user_message_chunk" } } });
     expect(f.updates).toHaveLength(1);
     f.reply({ modes: {} });
-    expect(await loaded).toBe(geminiSessionId);
+    expect(await loaded).toBe(nativeSessionId);
   });
 
   test("cancel is one notification and denies a pending permission even if its callback allows", async () => {
     let decide!: (choice: "allow" | "deny") => void;
-    const f = await geminiReady({ onPermission: () => new Promise((resolve) => { decide = resolve; }) });
+    const f = await acpReady({ onPermission: () => new Promise((resolve) => { decide = resolve; }) });
     const prompt = f.transport.prompt("work");
     const promptId = f.sent.at(-1)!.id;
     f.permission(90);
     expect(f.transport.cancel()).toBe(true);
     expect(f.transport.cancel()).toBe(false);
-    expect(f.sent.at(-1)).toEqual({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: geminiSessionId } });
+    expect(f.sent.at(-1)).toEqual({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: nativeSessionId } });
     decide("allow"); await Promise.resolve();
     expect(f.sent.at(-1)).toEqual({ jsonrpc: "2.0", id: 90, result: { outcome: { outcome: "selected", optionId: "no" } } });
     f.receive({ id: promptId, result: { stopReason: "cancelled" } }); // allow-british: native ACP enum
@@ -106,7 +100,7 @@ describe("Gemini native ACP transport", () => {
   test("denies by policy or callback failure and selects only a single-use grant", async () => {
     for (const mode of ["deny", "allow", "throw", "default"] as const) {
       let callbacks = 0;
-      const f = await geminiReady({ permissionPolicy: mode === "deny" ? "deny" : "default", ...(mode === "default" ? {} : {
+      const f = await acpReady({ permissionPolicy: mode === "deny" ? "deny" : "default", ...(mode === "default" ? {} : {
         onPermission: () => { callbacks++; if (mode === "throw") throw new Error("no decision"); return "allow" as const; },
       }) });
       const prompt = f.transport.prompt("work"); const promptId = f.sent.at(-1)!.id;
@@ -119,7 +113,7 @@ describe("Gemini native ACP transport", () => {
 
   test("late approval cannot cross the turn boundary", async () => {
     let decide!: (choice: "allow" | "deny") => void;
-    const f = await geminiReady({ onPermission: () => new Promise((resolve) => { decide = resolve; }) });
+    const f = await acpReady({ onPermission: () => new Promise((resolve) => { decide = resolve; }) });
     const first = f.transport.prompt("first"); const firstId = f.sent.at(-1)!.id;
     f.permission(92);
     f.receive({ id: firstId, result: { stopReason: "end_turn" } }); await first;
@@ -130,7 +124,7 @@ describe("Gemini native ACP transport", () => {
   });
 
   test("malformed, foreign, inactive, and unsupported permission choices never grant", async () => {
-    const f = await geminiReady({ onPermission: () => "allow" });
+    const f = await acpReady({ onPermission: () => "allow" });
     f.permission(93); await Promise.resolve();
     expect(f.sent.at(-1)?.result.outcome).toEqual({ outcome: "cancelled" }); // allow-british: native ACP enum
     const prompt = f.transport.prompt("work"); const promptId = f.sent.at(-1)!.id;
@@ -145,8 +139,8 @@ describe("Gemini native ACP transport", () => {
   });
 
   test("rejects malformed or oversized incoming frames and settles all pending requests", async () => {
-    for (const wire of ["broken", "[]", '{"jsonrpc":"1.0"}', '{"jsonrpc":"2.0","id":999,"result":{}}', " ".repeat(MAX_GEMINI_ACP_LINE_BYTES) + "x"]) {
-      const f = geminiFixture(); const init = f.transport.initialize();
+    for (const wire of ["broken", "[]", '{"jsonrpc":"1.0"}', '{"jsonrpc":"2.0","id":999,"result":{}}', " ".repeat(MAX_ACP_LINE_BYTES) + "x"]) {
+      const f = acpFixture(); const init = f.transport.initialize();
       f.transport.handleLine(wire); await expect(init).rejects.toThrow();
       expect(f.errors).toHaveLength(1);
       f.transport.close(); f.transport.handleLine("broken");
@@ -156,47 +150,47 @@ describe("Gemini native ACP transport", () => {
   });
 
   test("checks protocol version, session identities, result objects, and prompt completion", async () => {
-    const version = geminiFixture(); const init = version.transport.initialize(); version.reply({ protocolVersion: 2 });
+    const version = acpFixture(); const init = version.transport.initialize(); version.reply({ protocolVersion: 2 });
     await expect(init).rejects.toThrow("protocol version");
-    const missing = geminiFixture(); const missingInit = missing.transport.initialize(); missing.reply(null);
+    const missing = acpFixture(); const missingInit = missing.transport.initialize(); missing.reply(null);
     await expect(missingInit).rejects.toThrow("result object");
-    const f = await geminiReady(); const prompt = f.transport.prompt("work"); f.reply({});
+    const f = await acpReady(); const prompt = f.transport.prompt("work"); f.reply({});
     await expect(prompt).rejects.toThrow("stopReason");
-    const wrong = geminiFixture(); const ready = wrong.transport.initialize(); wrong.reply({ protocolVersion: 1 }); await ready;
+    const wrong = acpFixture(); const ready = wrong.transport.initialize(); wrong.reply({ protocolVersion: 1 }); await ready;
     const open = wrong.transport.open({ cwd: "/project" }); wrong.reply({ sessionId: "../foreign" });
     await expect(open).rejects.toThrow("valid session identity");
-    const error = geminiFixture(); const failed = error.transport.initialize();
+    const error = acpFixture(); const failed = error.transport.initialize();
     error.receive({ id: error.sent.at(-1)!.id, error: { message: "native error" } });
     await expect(failed).rejects.toThrow("native error");
   });
 
   test("foreign updates and excessive pre-session updates fail closed", async () => {
-    for (const params of [{ sessionId: "foreign", update: {} }, { sessionId: geminiSessionId }]) {
-      const f = await geminiReady(); const prompt = f.transport.prompt("work");
+    for (const params of [{ sessionId: "foreign", update: {} }, { sessionId: nativeSessionId }]) {
+      const f = await acpReady(); const prompt = f.transport.prompt("work");
       f.receive({ method: "session/update", params });
       await expect(prompt).rejects.toThrow(/foreign session|update object/);
     }
-    const f = geminiFixture(); const init = f.transport.initialize(); f.reply({ protocolVersion: 1 }); await init;
+    const f = acpFixture(); const init = f.transport.initialize(); f.reply({ protocolVersion: 1 }); await init;
     const open = f.transport.open({ cwd: "/project" });
-    for (let i = 0; i < 65; i++) f.receive({ method: "session/update", params: { sessionId: geminiSessionId, update: {} } });
+    for (let i = 0; i < 65; i++) f.receive({ method: "session/update", params: { sessionId: nativeSessionId, update: {} } });
     await expect(open).rejects.toThrow("too many updates");
   });
 
   test("writer closure, cancel failure, and excessive prompt bytes reject pending work", async () => {
-    const f = geminiFixture({ write: () => false });
+    const f = acpFixture({ write: () => false });
     await expect(f.transport.initialize()).rejects.toThrow("input closed");
     let writable = true;
-    const cancel = await geminiReady({ write: () => writable });
+    const cancel = await acpReady({ write: () => writable });
     const prompt = cancel.transport.prompt("work");
     writable = false;
     expect(() => cancel.transport.cancel()).toThrow("input closed"); await expect(prompt).rejects.toThrow("input closed");
-    const large = await geminiReady();
-    await expect(large.transport.prompt("x".repeat(MAX_GEMINI_ACP_LINE_BYTES))).rejects.toThrow("input frame exceeds");
+    const large = await acpReady();
+    await expect(large.transport.prompt("x".repeat(MAX_ACP_LINE_BYTES))).rejects.toThrow("input frame exceeds");
   });
 
   test("duplicate permission identities close the transport without granting a late callback", async () => {
     let decide!: (choice: "allow" | "deny") => void;
-    const f = await geminiReady({ onPermission: () => new Promise((resolve) => { decide = resolve; }) });
+    const f = await acpReady({ onPermission: () => new Promise((resolve) => { decide = resolve; }) });
     const prompt = f.transport.prompt("work");
     f.permission(95); f.permission(95); await expect(prompt).rejects.toThrow("repeated a permission");
     const writes = f.sent.length;
@@ -205,20 +199,14 @@ describe("Gemini native ACP transport", () => {
   });
 
   test("bounds pending requests and permissions", async () => {
-    const f = await geminiReady();
+    const f = await acpReady();
     const pending = Array.from({ length: 32 }, () => f.transport.authenticate("synthetic").catch((error: Error) => error.message));
     await expect(f.transport.authenticate("overflow")).rejects.toThrow("too many pending requests");
     f.transport.close();
     expect(await Promise.all(pending)).toHaveLength(32);
-    const permissions = await geminiReady({ onPermission: () => new Promise(() => {}) });
+    const permissions = await acpReady({ onPermission: () => new Promise(() => {}) });
     const prompt = permissions.transport.prompt("work");
     for (let i = 0; i < 33; i++) permissions.permission(100 + i);
     await expect(prompt).rejects.toThrow("too many pending permissions");
   });
-});
-
-// Review of 2026-12-09: --skip-trust belongs to sandboxed turns only.
-test("a sandboxed Gemini session turn trusts the caller's directory; an unsandboxed one does not", () => {
-  expect(buildGeminiAcpCommand({ autonomy: "low", sandboxed: true })).toEqual(["gemini", "--sandbox=false", "--skip-trust", "--acp", "--approval-mode", "default"]);
-  expect(buildGeminiAcpCommand({ autonomy: "low", sandboxed: false })).not.toContain("--skip-trust");
 });

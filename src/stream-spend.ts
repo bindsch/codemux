@@ -5,7 +5,7 @@
  *
  * The harness's adapter gives the run a `StreamSpendSink`. The sink reads
  * the stream line by line beside the run's own sink, and a parser of the
- * harness's wire (src/adapters/qwen-spend.ts; src/adapters/gemini-spend.ts
+ * harness's wire (src/adapters/qwen-spend.ts; src/adapters/kimi-spend.ts
  * and src/adapters/droid-spend.ts read a record of the harness beside the
  * stream, through `RecordSpendSink`) tells the watch each model
  * request the stream reports. The watch prices the request and stops the

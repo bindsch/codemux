@@ -5,7 +5,7 @@
  * initial content its run path's hermetic home carries, and the env(1)
  * assignments a hermetic turn's argv wraps in — plus the plain-session
  * store the registry records. Each recipe mirrors the agent's run
- * path (src/droid-hermetic.ts, gemini-hermetic.ts, copilot-hermetic.ts,
+ * path (src/droid-hermetic.ts, copilot-hermetic.ts,
  * goose-hermetic.ts, pi-provider.ts) so session turns and hermetic runs
  * cannot drift.
  */
@@ -41,8 +41,6 @@ import { qwenBrandHome } from "../qwen-effort.js";
 import { UsageRefusalError } from "../validation.js";
 import { COPILOT_SESSION_ID_PATTERN } from "./copilot-session.js";
 import { DROID_SESSION_ID_PATTERN } from "./droid-session.js";
-import { GEMINI_SESSION_ID_PATTERN } from "./gemini-session.js";
-import { populateGeminiStrictSessionHome } from "./gemini-strict-home.js";
 import { GOOSE_SESSION_ID_PATTERN } from "./goose-session.js";
 import { scopedResumePattern } from "./scoped-id.js";
 import { PI_SESSION_ID_PATTERN } from "./pi-session.js";
@@ -60,7 +58,7 @@ import type { TurnAgentId } from "./turn-driver-core.js";
  * usageError'd: this runs after a resume's claim, and only a throw
  * reaches the CLI catch that releases it. */
 export function turnSessionProviderOverride(
-  agent: "droid" | "pi" | "goose" | "gemini" | "qwen" | "cline"
+  agent: "droid" | "pi" | "goose" | "qwen" | "cline"
 ): (ProviderOverride & { baseUrl: string; apiKey: string }) | null {
   const override = readProviderOverride(agent, process.env);
   if (override === null) return null;
@@ -174,36 +172,6 @@ function populatePiSessionHome(
   linkLoginFile(source, join(dir, "auth.json"));
 }
 
-/** The gemini login files a hermetic home relinks (src/gemini-hermetic.ts,
- * GEMINI_LOGIN_FILES — not exported there; the same two names, quoted
- * from the bundle's SENSITIVE_SETTINGS_FILENAMES). */
-const GEMINI_SESSION_LOGIN_FILES = ["oauth_creds.json", "google_accounts.json"] as const;
-
-/** Populate a fresh gemini session home: `<home>/.gemini` holding the
- * login links (skipped under an API-key override, the run path's
- * apiKeyAuth rule). */
-function populateGeminiSessionHome(
-  dir: string,
-  realGeminiDir: string,
-  overrideActive: boolean
-): void {
-  const geminiDir = join(dir, ".gemini");
-  mkdirSync(geminiDir, { mode: 0o700 });
-  chmodSync(geminiDir, 0o700); // stated whatever the umask is
-  if (overrideActive) return;
-  for (const name of GEMINI_SESSION_LOGIN_FILES) {
-    const source = join(realGeminiDir, name);
-    let stat;
-    try {
-      stat = lstatSync(source);
-    } catch {
-      continue;
-    }
-    if (!stat.isFile()) continue;
-    linkLoginFile(source, join(geminiDir, name));
-  }
-}
-
 /** Populate a fresh copilot session home: the hard link to the real
  * config.json at the home root (src/copilot-hermetic.ts). A missing file
  * is not a failure — an env-token login needs none. */
@@ -233,9 +201,6 @@ export interface TurnAgentPrivateHomeInput {
   override: (ProviderOverride & { baseUrl: string; apiKey: string }) | null;
   /** The session's resolved --model, when one applies. */
   model: string | undefined;
-  /** A strict Gemini session that is not hermetic: it takes a home with
-   * the run path's strict content (gemini-strict-home.ts). */
-  geminiStrict?: boolean;
   /** The command's --permission-policy (openhands plants its native
    * deny rule in the home); absent means default. */
   permissionPolicy?: "default" | "deny";
@@ -251,8 +216,7 @@ export interface TurnAgentPrivateHomeInput {
 export function openTurnAgentPrivateHome(
   input: TurnAgentPrivateHomeInput
 ): SessionPrivateHome | null {
-  const geminiStrict = input.agent === "gemini" && input.geminiStrict === true && !input.hermetic;
-  if (!input.hermetic && !geminiStrict) return null;
+  if (!input.hermetic) return null;
   const stateRoot = turnAgentStateRoot(input.agent, input.passthroughEnv);
   const resume = input.resumeSessionId !== null;
   // The deferred identities (droid, goose) name no id at spawn: the home
@@ -308,17 +272,6 @@ export function openTurnAgentPrivateHome(
         populate: (dir) => populatePiSessionHome(dir, stateRoot, input.override, input.model),
       });
     }
-    case "gemini":
-      return openSessionPrivateHome({
-        parent: join(stateRoot, PARENT_DIR_NAME),
-        sessionId: knownId ?? undefined,
-        resume,
-        idPattern: GEMINI_SESSION_ID_PATTERN,
-        blockedPaths: [],
-        populate: (dir) => geminiStrict
-          ? populateGeminiStrictSessionHome(dir, stateRoot, input.override !== null)
-          : populateGeminiSessionHome(dir, stateRoot, input.override !== null),
-      });
     case "copilot":
       return openSessionPrivateHome({
         parent: join(stateRoot, PARENT_DIR_NAME),
@@ -390,9 +343,8 @@ export function gooseSessionHermeticAssignments(home: string, projectSettings = 
 /**
  * The run context a HERMETIC session hands the adapter's env assembly on
  * every turn (the kimi-turn-context.ts pattern): the session's private
- * home through the field whose gate the adapter enforces — gemini's
- * getRunEnv refuses a hermetic launch whose context carries no home,
- * pi's refuses an override launch whose context carries no agent
+ * home through the field whose gate the adapter enforces — pi's
+ * getRunEnv refuses an override launch whose context carries no agent
  * directory — while droid, copilot, and goose ride their redirect on
  * argv alone and get the field only so their env assembly agrees with
  * the argv. The path fields read through getters so they follow the
@@ -425,18 +377,6 @@ export function turnAgentHermeticTurnContext(
         piProviderAgentDir: {
           get path(): string {
             return home.dir;
-          },
-          finalize: () => {},
-        },
-      };
-    case "gemini":
-      return {
-        geminiHermeticHome: {
-          get home(): string {
-            return home.dir;
-          },
-          get geminiDir(): string {
-            return join(home.dir, ".gemini");
           },
           finalize: () => {},
         },

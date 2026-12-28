@@ -49,8 +49,8 @@ test("linux: a caller block over the wrapped executable leaves it ungranted outs
   expect(() => buildScodeCommand(command, cwd, "low", { ...blocked, strict: true }, "scode", env, true, false, false, "linux")).toThrow();
 });
 
-// Seen live on 2026-12-09 with Gemini installed under a bun prefix beside
-// HOME: "bwrap: execvp <prefix>/node_modules/@google/gemini-cli/bundle/gemini.js:
+// Seen live on 2026-12-09 with a Node harness installed under a bun prefix beside
+// HOME: "bwrap: execvp <prefix>/node_modules/<package>/bundle/<harness>.js:
 // No such file or directory". scode binds no leading command on Linux.
 test("linux: a leading executable outside the visible roots gets an exact read-only grant outside strict", () => {
   expect(values(build([binary], "linux"), "--allow-ro")).toEqual([binary]);
@@ -71,16 +71,16 @@ test("linux: a Node-package harness outside the visible roots also gets its node
   mkdirSync(join(modules, "@scope", "tool", "bundle"), { recursive: true });
   writeFileSync(launcher, "#!/usr/bin/env node\n");
   const env = { HOME: join(root, "home"), PATH: "/usr/bin:/bin" };
-  const grants = (command: string[], agentId: "gemini" | "claude", platform: NodeJS.Platform = "linux") =>
+  const grants = (command: string[], agentId: "claude" | "qwen", platform: NodeJS.Platform = "linux") =>
     values(buildScodeCommand(command, cwd, "low", { agentId }, "scode", env, true, false, false, platform), "--allow-ro");
   // Leading and env-wrapped launches alike.
-  expect(grants([launcher], "gemini").sort()).toEqual([launcher, modules].sort());
-  expect(grants(["/usr/bin/env", "X=1", launcher], "gemini").sort()).toEqual([launcher, modules].sort());
+  expect(grants([launcher], "qwen").sort()).toEqual([launcher, modules].sort());
+  expect(grants(["/usr/bin/env", "X=1", launcher], "qwen").sort()).toEqual([launcher, modules].sort());
   // Another harness gets the executable only; macOS never gets the directory outside strict.
   expect(grants([launcher], "claude")).toEqual([launcher]);
-  expect(grants([launcher], "gemini", "darwin")).not.toContain(modules);
+  expect(grants([launcher], "qwen", "darwin")).not.toContain(modules);
   // A caller block inside the directory leaves the directory ungranted.
-  const blocked = { agentId: "gemini" as const, blockPaths: [join(modules, "other")], callerBlockPaths: [join(modules, "other")] };
+  const blocked = { agentId: "qwen" as const, blockPaths: [join(modules, "other")], callerBlockPaths: [join(modules, "other")] };
   expect(values(buildScodeCommand([launcher], cwd, "low", blocked, "scode", env, true, false, false, "linux"), "--allow-ro")).toEqual([launcher]);
 });
 
@@ -143,7 +143,7 @@ test("linux: an install directory inside a blocked operator store is not granted
   const launcher = join(modules, "tool", "cli.js");
   mkdirSync(join(modules, "tool"), { recursive: true });
   writeFileSync(launcher, "#!/usr/bin/env node\n");
-  const argv = buildScodeCommand([launcher], cwd, "low", { agentId: "gemini", harnessHomeBlockedPaths: [store] }, "scode",
+  const argv = buildScodeCommand([launcher], cwd, "low", { agentId: "qwen", harnessHomeBlockedPaths: [store] }, "scode",
     { HOME: join(root, "home"), PATH: "/usr/bin:/bin" }, true, false, false, "linux");
   expect(values(argv, "--allow-ro")).toContain(launcher);
   expect(values(argv, "--allow-ro")).not.toContain(modules);

@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { AiderPlaywrightTools } from "../src/aider-playwright.js";
 import { claudeFamilyRunResult } from "../src/claude-family-run.js";
 import { settledChatResponse } from "../src/experiment-meter-capture.js";
-import { geminiStreamResult } from "../src/result-envelope/gemini.js";
 import { goosePlainResult, gooseResult } from "../src/result-envelope/goose.js";
 import { qwenPlainResult, qwenResult } from "../src/result-envelope/qwen.js";
 import { buildScodeCommand } from "../src/sandbox.js";
@@ -137,30 +136,11 @@ describe("review 17 X, finding D: an error event makes a captured stream unsettl
 describe("review 17 X, finding E: a malformed frame fails the structured answer", () => {
   const run = (stdout: string): RunResult => ({ stdout, stderr: "", exitCode: 0, success: true });
   const lines = (...frames: (Json | string)[]): string => frames.map((frame) => `${typeof frame === "string" ? frame : JSON.stringify(frame)}\n`).join("");
-  const BROKEN = '{"type":"message","role":"assistant","content":"lost';
   const expectFailed = (result: RunResult): void => {
     expect(result.success).toBe(false);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("line 3 of the structured output is not a JSON frame");
   };
-
-  const gemini = (middle: Json | string, tail = ""): string => lines({ type: "init", session_id: "s", model: "m" },
-    { type: "message", role: "assistant", content: "first ", delta: true }, middle,
-    { type: "message", role: "assistant", content: "last", delta: true }, { type: "result", status: "success", stats: {} }) + tail;
-  test("gemini", () => {
-    const whole = gemini({ type: "message", role: "assistant", content: "middle ", delta: true });
-    expect(geminiStreamResult(run(whole), { agent: "gemini", prompt: "p" })).toMatchObject({ success: true, stdout: "first middle last\n" });
-    expectFailed(geminiStreamResult(run(gemini(BROKEN)), { agent: "gemini", prompt: "p" }));
-    expectFailed(geminiStreamResult(run(gemini(BROKEN)), { agent: "gemini", prompt: "p", resultJson: true }));
-    // A frame cut at the end of the capture, after the terminal frame, fails the run too (review 24):
-    // the cut frame can be an error event. Cut text that opens no frame does not.
-    const cut = geminiStreamResult(run(`${whole}${BROKEN}`), { agent: "gemini", prompt: "p" });
-    expect(cut.success).toBe(false);
-    expect(cut.stderr).toContain("of the structured output is not a JSON frame");
-    expect(geminiStreamResult(run(`${whole}Goodbye`), { agent: "gemini", prompt: "p" })).toMatchObject({ success: true, stdout: "first middle last\n" });
-    // Text printed before the stream is not a frame.
-    expect(geminiStreamResult(run(`starting\n${whole}`), { agent: "gemini", prompt: "p" }).success).toBe(true);
-  });
 
   const qwenText = (id: string, text: string): Json => ({ type: "assistant", parent_tool_use_id: null, message: { id, content: [{ type: "text", text }], stop_reason: null } });
   const qwen = (middle: Json | string): string => lines({ type: "system", subtype: "init" }, qwenText("m1", "first"), middle, qwenText("m3", "last"),

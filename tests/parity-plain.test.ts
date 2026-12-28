@@ -3,7 +3,7 @@
  * sandbox, which every harness requires at the default autonomy), the
  * default autonomy, and nothing else but the feature's own option. The
  * request goes through the real validator for every harness (agy, aider,
- * claude, cline, codex, copilot, cursor, droid, goose, gemini, kimi,
+ * claude, cline, codex, copilot, cursor, droid, goose, kimi,
  * opencode, openhands, pi, qwen, zai).
  *
  * A harness whose broad cell is supported must accept the plain request,
@@ -76,8 +76,8 @@ const NARROW_REQUESTS: Partial<Record<NarrowFeature, Probe>> = {
 };
 
 /** Rules of a feature that hold for every harness, so that the plain
- * request alone is refused on all sixteen with the same text. The test
- * checks that all sixteen do refuse with it. */
+ * request alone is refused on all fifteen with the same text. The test
+ * checks that all fifteen do refuse with it. */
 const SAME_ON_EVERY_HARNESS: Partial<Record<BaseFeature, string>> = {
   "run.playwright-mcp": "--enable-playwright-mcp requires --sandbox",
   // Copilot words it "--experiment-project-settings for copilot requires --hermetic".

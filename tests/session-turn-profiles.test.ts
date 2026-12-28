@@ -10,7 +10,6 @@ import { describe, expect, spyOn, test } from "bun:test";
 import type { BaseAdapter, RunContext } from "../src/adapters/base.js";
 import { withKeepEnvExemption, type SandboxOptions } from "../src/sandbox.js";
 import { CURSOR_DRIVER_PROFILE } from "../src/session/cursor-driver.js";
-import { GEMINI_DRIVER_PROFILE } from "../src/session/gemini-driver.js";
 import type { TurnCommandInput } from "../src/session/turn-driver-types.js";
 import { buildSessionTurnSpawn } from "../src/session/turn-driver-spawn.js";
 import * as spawnModule from "../src/session/spawn.js";
@@ -39,50 +38,6 @@ describe("the minted identities' guards", () => {
     });
   });
 
-  test("gemini's builder refuses a null id; every stream arm maps", () => {
-    expect(() =>
-      GEMINI_DRIVER_PROFILE.buildTurnCommand!({ ...COMMAND, sessionId: null })
-    ).toThrow("the minted gemini identity names its id before any turn");
-    const parse = GEMINI_DRIVER_PROFILE.parseStreamLine!;
-    const id = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-    const line = (event: Record<string, unknown>): string => JSON.stringify(event);
-    expect(parse(line({ type: "init", session_id: id, model: "m" }), id)).toEqual({
-      kind: "confirmed",
-      sessionId: id,
-      model: "m",
-    });
-    expect(parse(line({ type: "message", role: "assistant", content: "hi", delta: true }), id)).toEqual({
-      kind: "assistant",
-      text: "hi",
-      delta: true,
-    });
-    expect(
-      parse(line({ type: "tool_use", tool_id: "t1", tool_name: "read", parameters: { a: 1 } }), id)
-    ).toEqual({ kind: "tool_use", callId: "t1", name: "read", input: { a: 1 } });
-    expect(
-      parse(line({ type: "tool_result", tool_id: "t1", status: "error", output: "bad" }), id)
-    ).toEqual({ kind: "tool_result", callId: "t1", output: "bad", isError: true });
-    expect(parse(line({ type: "error", severity: "error", message: "quota" }), id)).toEqual({
-      kind: "error",
-      message: "quota",
-      failsTurn: true,
-    });
-    expect(parse(line({ type: "error", severity: "warning", message: "note" }), id)).toEqual({
-      kind: "error",
-      message: "note",
-      failsTurn: false,
-    });
-    const result = parse(
-      line({ type: "result", status: "error", error: { type: "other", message: "quota" }, stats: { input_tokens: 1, output_tokens: 1 } }),
-      id
-    );
-    expect(result).toMatchObject({ kind: "result", failed: true, failureReason: "quota" });
-    expect(parse(line({ type: "message", role: "user", content: "echo" }), id)).toEqual({ kind: "unknown" });
-    expect(parse(line({ type: "init", session_id: "2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d" }), id)).toMatchObject({
-      kind: "grammar_error",
-    });
-    expect(parse("not json", id)).toMatchObject({ kind: "unusable" });
-  });
 });
 
 describe("the shared spawn closure", () => {

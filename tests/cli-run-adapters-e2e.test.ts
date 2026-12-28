@@ -1,5 +1,5 @@
-// Run-path end-to-end coverage for the eight adapters that had no fake-run
-// test (audit finding tests.md #9): gemini, cline, pi, qwen, aider, droid,
+// Run-path end-to-end coverage for the seven adapters that had no fake-run
+// test (audit finding tests.md #9): cline, pi, qwen, aider, droid,
 // copilot, cursor. Every test drives the real `codemux run` CLI against a
 // fake harness binary and pins, end to end: the harness argv the adapter
 // builds (prompt transport, model flag, autonomy flags for the level under
@@ -7,7 +7,6 @@
 // the caller. The shared style is the goose test in
 // tests/cli-run.test.ts (`--no-sandbox --auto high` so no wrapper stands
 // between codemux and the harness).
-import { GEMINI_WEB_GRANT_PATH } from "../src/gemini-policy.js";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -17,7 +16,7 @@ import { createFakeBinaryEnv, runCli, type CliResult } from "./helpers/cli.js";
 const REPO_ROOT = join(import.meta.dir, "..");
 
 // The fake harness. It answers the compatibility gate's version probe when
-// the adapter has a version floor (aider, droid, copilot, cursor; gemini,
+// the adapter has a version floor (aider, droid, copilot, cursor;
 // cline, pi and qwen carry no contract), then prints its argv, the requested
 // environment variables, and whatever arrives on stdin between markers, so
 // each test can assert the prompt transport and the delivered environment.
@@ -32,7 +31,7 @@ function fakeHarnessBody(
     // bytes, models a turn that consumed its confirmations, and exits —
     // what a real headless aider does once its turn completes.
     stdinBytes?: number;
-    answerWire?: "gemini" | "pi" | "aider" | "droid" | "cursor" | "copilot";
+    answerWire?: "pi" | "qwen" | "aider" | "droid" | "cursor" | "copilot";
   } = {}
 ): string {
   const lines: string[] = [];
@@ -67,8 +66,7 @@ function fakeHarnessBody(
       } else if (agent === "copilot") {
         console.log(JSON.stringify({ type: "assistant.message", data: { content: text } }));
         console.log(JSON.stringify({ type: "result", exitCode: 0, usage: {} }));
-      } else console.log(JSON.stringify(agent === "gemini" ? { response: text, stats: {} }
-        : agent === "pi" ? { type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } }
+      } else console.log(JSON.stringify(agent === "pi" ? { type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } }
         : { type: "result", subtype: "success", is_error: false, result: agent === "cursor" ? text.trimEnd() : text }));`;
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     lines.push(`} | ${quote(process.execPath)} -e ${quote(script)} -- "$@"`);
@@ -91,12 +89,6 @@ function argvLines(stdout: string): string[] {
     .split("\n")
     .filter((line) => line.startsWith("ARG:"))
     .map((line) => line.slice("ARG:".length));
-}
-
-function envValue(stdout: string, name: string): string | undefined {
-  const prefix = `ENV:${name}=`;
-  const line = stdout.split("\n").find((candidate) => candidate.startsWith(prefix));
-  return line === undefined ? undefined : line.slice(prefix.length);
 }
 
 function stdinPayload(stdout: string): string | null {
@@ -157,69 +149,6 @@ function expectUnmangledOutput(run: FakeRun): void {
   expect(run.exitCode, run.stderr).toBe(0);
   expect(run.stdout.endsWith("STDIN-END\n")).toBe(true);
 }
-
-describe("run e2e - gemini", () => {
-  const PROMPT = "e2e gemini run path prompt";
-
-  test("high autonomy: stdin prompt, -m model, yolo approval mode, settings env", async () => {
-    const run = await runFakeHarness(
-      { gemini: fakeHarnessBody({ env: ["GEMINI_CLI_SYSTEM_SETTINGS_PATH"], answerWire: "gemini" }) },
-      "gemini",
-      ["-m", "gemini-3-pro-preview", "-p", PROMPT]
-    );
-    expectUnmangledOutput(run);
-    // --no-sandbox spawns the harness directly, so the argv is exactly the
-    // adapter's with nothing in front of it.
-    expect(run.argv).toEqual([
-      "--sandbox=false",
-      "-m",
-      "gemini-3-pro-preview",
-      "--approval-mode",
-      "yolo",
-      "--output-format",
-      "stream-json",
-      "-p",
-      "",
-    ]);
-    // The prompt rides stdin; -p "" only selects headless mode.
-    expect(run.stdin).toBe(PROMPT);
-    // The settings variable is named only where the Gemini CLI would load
-    // the file, which needs a root-owned chain; a checkout is user-owned,
-    // so the run carries no variable instead of one the CLI would skip
-    // with a warning (live matrix 2026-11-07; tests/adapters-gemini.test.ts
-    // covers the root-owned case through the host seam).
-    expect(envValue(run.stdout, "GEMINI_CLI_SYSTEM_SETTINGS_PATH")).toBe("unset");
-  });
-
-  test("read-only under scode: plan approval mode survives the sandbox wrapper", async () => {
-    const run = await runFakeHarness(
-      {
-        gemini: fakeHarnessBody({ env: ["GEMINI_CLI_SYSTEM_SETTINGS_PATH"], answerWire: "gemini" }),
-        scode: PASSTHROUGH_SCODE,
-      },
-      "gemini",
-      ["-m", "gemini-3-pro-preview", "-p", PROMPT],
-      { auto: "read-only", sandbox: true }
-    );
-    expectUnmangledOutput(run);
-    // The passthrough scode drops its own flags, so the printed argv is the
-    // harness's: gemini maps read-only to plan, not to yolo.
-    expect(run.argv).toEqual([
-      "--sandbox=false", "--skip-trust",
-      // Web fetch at read-only: the shipped policy rule (tests/gemini-policy.test.ts).
-      "--policy", GEMINI_WEB_GRANT_PATH,
-      "-m",
-      "gemini-3-pro-preview",
-      "--approval-mode",
-      "plan",
-      "--output-format",
-      "stream-json",
-      "-p",
-      "",
-    ]);
-    expect(run.stdin).toBe(PROMPT);
-  });
-});
 
 describe("run e2e - cline", () => {
   test("high autonomy: --json wire, --model, auto-approve true, stdin prompt", async () => {
@@ -300,6 +229,22 @@ describe("run e2e - qwen", () => {
       "--approval-mode",
       "yolo",
     ]);
+    expect(run.stdin).toBe(PROMPT);
+  });
+
+  test("read-only under scode: plan approval mode survives the sandbox wrapper", async () => {
+    const PROMPT = "e2e qwen read-only prompt";
+    const run = await runFakeHarness(
+      { qwen: fakeHarnessBody({ answerWire: "qwen" }), scode: PASSTHROUGH_SCODE },
+      "qwen",
+      ["-m", "qwen3-coder-plus", "-p", PROMPT],
+      { auto: "read-only", sandbox: true }
+    );
+    expectUnmangledOutput(run);
+    // The passthrough scode drops its own flags, so the printed argv is the
+    // harness's: qwen maps read-only to plan, not to yolo.
+    expect(run.argv[run.argv.indexOf("--approval-mode") + 1]).toBe("plan");
+    expect(run.argv).not.toContain("yolo");
     expect(run.stdin).toBe(PROMPT);
   });
 });

@@ -1,13 +1,11 @@
 /** Regression tests for review round 11, group C (sessions and harness
- * homes). One describe per finding; each failed before its fix. The
- * strict Gemini session home is in tests/session-gemini-strict-home.test.ts. */
+ * homes). One describe per finding; each failed before its fix. */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GooseAdapter } from "../src/adapters/goose.js";
 import { writeCursorPlaywrightMcp } from "../src/cursor-mcp.js";
 import { GOOSE_ADDITIONAL_CONFIG_ENV, gooseNoSkillsConfigPath } from "../src/goose-no-web.js";
-import { geminiLoadFileName, geminiLoadRefusal, geminiSessionFiles } from "../src/session/gemini-store-guard.js";
 import { GOOSE_DRIVER_PROFILE } from "../src/session/goose-driver.js";
 import { kimiLineForSession } from "../src/session/kimi-driver.js";
 import { parseKimiStreamLine } from "../src/session/kimi-session.js";
@@ -20,76 +18,6 @@ mkdirSync(join(import.meta.dir, "../scratch"), { recursive: true });
 const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/review11-sessions-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => Object.assign(NATIVE_SESSION, { id: null, movePending: false }));
-
-describe("C2: the Gemini resume guard refuses when it cannot scan the store", () => {
-  const ID = "724123b3-6757-4db8-a65b-b2b489eab597";
-  const META = { sessionId: ID, projectHash: "h", kind: "main" };
-  const CONTEXT = { id: "ctx", type: "user", content: [{ text: "<session_context>\nsetup" }] };
-  const LOAD = [META, { $set: { messages: [CONTEXT] } }];
-  const TRANSCRIPT = [...LOAD, { id: "u1", type: "user", content: [{ text: "Remember the word PELICAN." }] }, { id: "g1", type: "gemini", content: "OK" }];
-  const jsonl = (records: unknown[]) => `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
-  const FIRST = geminiLoadFileName(ID, new Date("2026-12-11T13:26:05.000Z"));
-  const LATER = geminiLoadFileName(ID, new Date("2026-12-11T13:27:10.000Z"));
-
-  function store(settings?: unknown) {
-    const dir = mkdtempSync(join(root, "gemini-"));
-    const brand = join(dir, ".gemini"), cwd = join(dir, "work"), chats = join(brand, "tmp", "work", "chats");
-    mkdirSync(chats, { recursive: true });
-    mkdirSync(cwd);
-    writeFileSync(join(brand, "projects.json"), JSON.stringify({ projects: { [cwd]: "work" } }));
-    if (settings !== undefined) writeFileSync(join(brand, "settings.json"), JSON.stringify(settings));
-    writeFileSync(join(chats, FIRST), jsonl(TRANSCRIPT));
-    writeFileSync(join(chats, LATER), jsonl(LOAD));
-    return { brand, cwd, chats };
-  }
-
-  test("a chats directory that is not a directory refuses the start, and nothing is written", () => {
-    const s = store();
-    rmSync(s.chats, { recursive: true });
-    writeFileSync(s.chats, "not a directory");
-    expect(geminiSessionFiles(s.brand, s.cwd, ID)).toBeNull();
-    const reason = geminiLoadRefusal(s.brand, s.cwd, ID)!;
-    expect(reason).toContain(`cannot check that starting Gemini CLI keeps the history of session ${ID}`);
-    expect(reason).toContain(s.chats);
-    expect(reason).toContain("general.sessionRetention.enabled");
-    expect(readdirSync(join(s.chats, ".."))).toEqual(["chats"]);
-  });
-
-  test("a project list that exists and cannot be read refuses the start", () => {
-    const s = store();
-    writeFileSync(join(s.brand, "projects.json"), "{ not json");
-    expect(geminiLoadRefusal(s.brand, s.cwd, ID)).toContain("projects.json cannot be read");
-  });
-
-  test("a session file that cannot be read refuses the start", () => {
-    const s = store();
-    // A directory under a session file's name: the read fails.
-    rmSync(join(s.chats, LATER));
-    mkdirSync(join(s.chats, LATER));
-    expect(geminiLoadRefusal(s.brand, s.cwd, ID)).toContain(`${join(s.chats, LATER)} cannot be read`);
-  });
-
-  test("with session cleanup off nothing can be deleted, so an unreadable store does not refuse", () => {
-    const s = store({ general: { sessionRetention: { enabled: false } } });
-    rmSync(s.chats, { recursive: true });
-    writeFileSync(s.chats, "not a directory");
-    expect(geminiLoadRefusal(s.brand, s.cwd, ID)).toBeNull();
-  });
-
-  test("a store with no project list, or no entry for the directory, holds nothing to delete", () => {
-    const s = store();
-    expect(geminiLoadRefusal(s.brand, join(s.cwd, "elsewhere"), ID)).toBeNull();
-    rmSync(join(s.brand, "projects.json"));
-    expect(geminiLoadRefusal(s.brand, s.cwd, ID)).toBeNull();
-  });
-
-  test("other sessions' files do not count toward the scan limit", () => {
-    const s = store();
-    for (let index = 0; index < 10_001; index++) writeFileSync(join(s.chats, `session-2026-12-11T13-30-${String(index).padStart(8, "0")}.jsonl`), "");
-    // Before the fix this store was not scanned at all and the start was allowed.
-    expect(geminiLoadRefusal(s.brand, s.cwd, ID)).toContain(`would delete the history of session ${ID}`);
-  });
-});
 
 describe("C3: the end of a session during a move's command", () => {
   const ID = "goose-3e2a3c12-073a-4ea0-a156-1380981ade97--20261211_9";

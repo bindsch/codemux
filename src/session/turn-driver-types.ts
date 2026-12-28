@@ -1,7 +1,7 @@
 /**
  * The shared turn-per-process engine's vocabulary (turn-driver-core.ts
  * holds the state and end path, turn-driver-turns.ts the turn
- * machinery, turn-driver.ts the caller edges): the seven-agent id, the
+ * machinery, turn-driver.ts the caller edges): the agent id, the
  * unified turn verdict and stream-event shapes every profile maps onto,
  * the per-turn command input, and the driver options record. Pure
  * types, no behavior — split from the core so each module stays small
@@ -24,7 +24,6 @@ export type TurnAgentId =
   | "droid"
   | "pi"
   | "qwen"
-  | "gemini"
   | "copilot"
   | "goose"
   | "openhands";
@@ -50,7 +49,7 @@ export interface TurnAgentTurnVerdict {
   failureReason: string | null;
 }
 
-/** One line-stream parse result (gemini's stream-json wire). */
+/** One line-stream parse result. */
 export type TurnAgentStreamEvent =
   | { kind: "confirmed"; sessionId: string; model: string | null }
   | { kind: "assistant"; text: string; delta: boolean }
@@ -64,9 +63,8 @@ export type TurnAgentStreamEvent =
   | {
       kind: "error";
       message: string;
-      /** True when this error fails the turn (gemini severity "error");
-       * false for notices (other severities), which report without
-       * failing. */
+      /** True when this error fails the turn; false for a
+       * notice, which reports without failing. */
       failsTurn: boolean;
     }
   | {
@@ -96,8 +94,6 @@ export interface TurnProviderExtras {
   denyPolicy?: boolean;
   providerSettingsPath?: string;
   providerModelId?: string;
-  geminiHome?: string;
-  geminiPolicyPath?: string;
   qwenPlaywrightPath?: string;
   /** openhands: the private persistence directory a plain turn's `--effort` rides (the run's own carrier). */
   openhandsPersistenceDir?: string;
@@ -153,10 +149,8 @@ export interface TurnCommandInput {
   /** The per-turn provider artifacts (TurnProviderExtras), flattened. */
   providerSettingsPath?: string;
   providerModelId?: string;
-  geminiHome?: string;
   openhandsPersistenceDir?: string;
   openhandsOwnRoute?: boolean;
-  geminiPolicyPath?: string;
   qwenPlaywrightPath?: string;
   /** The sandbox-scoped Playwright server reapply (goose's per-turn
    * --with-extension carrier; the session gate refused a non-sandboxed
@@ -178,7 +172,7 @@ export interface TurnAgentProfile {
   /** The per-turn argv over the agent's pure session module. */
   buildTurnCommand(input: TurnCommandInput): string[];
   /** The whole-stdout turn parse. Exactly one of parseTurnOutput and
-   * parseStreamLine is set: the line-stream wire (gemini) parses per
+   * parseStreamLine is set: a line-stream wire parses per
    * line and emits as the turn runs; the whole-stdout wires parse once
    * at the turn's exit. */
   parseTurnOutput?(stdout: string, knownSessionId: string | null, turn?: { tools?: ToolSelection }): TurnAgentTurnVerdict;
@@ -203,11 +197,6 @@ export interface TurnAgentProfile {
    * once as `assistant_delta` or `usage`. The buffer still decides the
    * turn's answer, usage and verdict at its exit. */
   peekLine?(line: string): { delta: string } | { usage: ResultUsageBlock } | null;
-  /** Set by a line-stream wire whose every turn ends with a `result`
-   * event (gemini's stream-json). A turn whose process exits 0 without
-   * that event is then a failed turn: the stream was cut short, and its
-   * text is not a whole answer. */
-  streamEndsWithResult?: boolean;
 }
 
 /** The shared engine's options — the opencode driver's options record

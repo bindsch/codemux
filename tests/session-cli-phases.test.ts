@@ -132,7 +132,7 @@ describe("the harness-home resolvers", () => {
     expect(claude && claude.resumePattern.test("0123456789abcdef")).toBe(false);
     expect(codex && codex.resumePattern.test("0123456789abcdef")).toBe(true);
     expect(Object.keys(SESSION_AGENTS).sort()).toEqual(
-      ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini",
+      ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid",
         "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"]
     );
   });

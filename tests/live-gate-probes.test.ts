@@ -281,7 +281,7 @@ test("live gate includes only selected harnesses in its probes, report, and tota
   const calls: string[] = [];
   const options = parseOptions(["--only", "agy,kimi", "--skip", "kimi", "--probe", "A,B"], "");
   try {
-    const rows = await runProbes([factsFor("agy"), factsFor("kimi"), factsFor("gemini")], options, {
+    const rows = await runProbes([factsFor("agy"), factsFor("kimi"), factsFor("qwen")], options, {
       async run(command) {
         const agent = command[3]!;
         calls.push(agent);
@@ -293,7 +293,7 @@ test("live gate includes only selected harnesses in its probes, report, and tota
     expect(rows.map((row) => row.agent)).toEqual(["agy", "kimi"]);
     const report = formatReport(reportInput({ rows, only: options.only, probes: ["A", "B"] }));
     expect(report.split("\n")[2]).toBe("Scope: --only agy,kimi (installed harnesses only).");
-    expect(report).not.toContain("gemini");
+    expect(report).not.toContain("qwen");
     expect(report).toContain(`live-gate (${join(ROOT, "bin/codemux")}): 2 pass, 0 fail, 2 skip, 0 unsupported`);
   } finally {
     rmSync(reportDirectory, { recursive: true, force: true });

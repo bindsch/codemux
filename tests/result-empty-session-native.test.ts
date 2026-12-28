@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { readCallLog } from "../src/call-log.js";
 import { CopilotAdapter } from "../src/adapters/copilot.js";
 import { KimiSessionDriver } from "../src/session/kimi-driver.js";
+import { ClineSessionDriver } from "../src/session/cline-driver.js";
+import { CLINE_ACP_DRIVER_PROFILE } from "../src/session/cline-session.js";
 import { PiRpcSessionDriver } from "../src/session/pi-rpc-driver.js";
 import { PI_DRIVER_PROFILE } from "../src/session/pi-driver.js";
-import { GeminiAcpSessionDriver, GEMINI_ACP_DRIVER_PROFILE } from "../src/session/gemini-acp-driver.js";
 import { CopilotRpcSessionDriver } from "../src/session/copilot-rpc-driver.js";
 import { COPILOT_DRIVER_PROFILE } from "../src/session/copilot-driver.js";
 import { CopilotRpcFramer, encodeCopilotRpc } from "../src/session/copilot-rpc-framing.js";
@@ -58,12 +59,12 @@ test("kimi whitespace success fails in both the event and the session ledger", a
   }
 });
 
-function rpcFixture(agent: "pi" | "gemini" | "copilot") {
+function rpcFixture(agent: "pi" | "copilot") {
   const events: Event[] = [];
   const children: FakeTurnProcess[] = [];
-  let driver: PiRpcSessionDriver | GeminiAcpSessionDriver | CopilotRpcSessionDriver;
+  let driver: PiRpcSessionDriver | CopilotRpcSessionDriver;
   const options: TurnAgentDriverOptions = {
-    profile: agent === "pi" ? PI_DRIVER_PROFILE : agent === "gemini" ? GEMINI_ACP_DRIVER_PROFILE : COPILOT_DRIVER_PROFILE,
+    profile: agent === "pi" ? PI_DRIVER_PROFILE : COPILOT_DRIVER_PROFILE,
     resumeSessionId: null, mintedSessionId: ID, autonomy: "high", cwd: process.cwd(),
     hermetic: false, sandboxed: false, sandboxTrust: "standard", sandboxNoNet: false,
     sandboxScrubEnv: false, passEnv: [], authorPrefix: false, sessionTimeoutMs: null,
@@ -82,7 +83,6 @@ function rpcFixture(agent: "pi" | "gemini" | "copilot") {
     sink: (line) => { events.push(JSON.parse(line)); },
   };
   driver = agent === "pi" ? new PiRpcSessionDriver(options)
-    : agent === "gemini" ? new GeminiAcpSessionDriver(options)
     : new CopilotRpcSessionDriver({ ...options, adapter: new CopilotAdapter({}),
       request: { agent: "copilot", prompt: "", cwd: process.cwd(), hermetic: false },
       context: () => undefined, rpcTimeoutMs: 1000 });
@@ -116,26 +116,49 @@ test("pi RPC empty successful responses fail", async () => {
   }
 });
 
-test("gemini ACP counts only nonempty assistant chunks as an answer", async () => {
+test("cline ACP counts only nonempty assistant chunks as an answer", async () => {
+  const id = "1794230000000_Ab-12_cli";
   for (const text of [undefined, " \n\t", "answer"]) {
-    const h = rpcFixture("gemini");
+    const events: Event[] = [], children: FakeTurnProcess[] = [];
+    const driver = new ClineSessionDriver({
+      profile: CLINE_ACP_DRIVER_PROFILE, resumeSessionId: null, autonomy: "low", model: "custom/m", cwd: process.cwd(),
+      hermetic: false, sandboxed: false, sandboxTrust: "standard", sandboxNoNet: false, sandboxScrubEnv: false, passEnv: [],
+      authorPrefix: false, sessionTimeoutMs: null, registryPath: null, harnessHome: "/synthetic/cline", providerBaseUrl: null,
+      privateHome: null, final: false,
+      readUsage: async () => ({ input_tokens: 5, output_tokens: 3, cached_input_tokens: 3, total_tokens: 11, cost_usd: 0.25 }),
+      spawnTurn: async (build) => {
+        build({});
+        const child = fakeTurnProcess();
+        child.endInput = () => child.exit(0);
+        child.requestStop = () => child.exit(0);
+        child.awaitEndAnswer = () => child.exited.then(() => {});
+        children.push(child);
+        return child;
+      },
+      sink: (line) => { events.push(JSON.parse(line)); },
+    });
+    const code = driver.run();
+    const line = (value: unknown) => driver.handleHarnessLine(JSON.stringify(value));
+    const reply = async (result: unknown) => {
+      line({ jsonrpc: "2.0", id: JSON.parse(children[0]!.wrote.at(-1)!).id, result });
+      await tick();
+    };
     try {
-      await h.user();
-      const reply = async (result: unknown) => {
-        const request = JSON.parse(h.children[0]!.wrote.at(-1)!);
-        h.line({ jsonrpc: "2.0", id: request.id, result });
-        await tick();
-      };
+      driver.handleCallerLine(JSON.stringify({ type: "user", text: "question" }));
+      await tick();
       await reply({ protocolVersion: 1 });
-      await reply({ sessionId: ID });
-      if (text !== undefined) h.line({ jsonrpc: "2.0", method: "session/update", params: { sessionId: ID,
+      await reply({ sessionId: id });
+      await reply({ configOptions: [] });
+      await reply({});
+      if (text !== undefined) line({ jsonrpc: "2.0", method: "session/update", params: { sessionId: id,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
       await reply({ stopReason: "end_turn" });
-      const completed = h.events.find((event) => event.type === "turn_completed")!;
+      const completed = events.find((event) => event.type === "turn_completed")!;
       expect(completed.finish).toBe(text === "answer" ? "end" : "failed");
       if (text !== "answer") expect(completed.reason).toBe("empty answer");
-      await h.end();
-    } finally { h.driver.dispose(); }
+      driver.handleCallerEnd();
+      expect(await code).toBe(0);
+    } finally { driver.dispose(); }
   }
 });
 

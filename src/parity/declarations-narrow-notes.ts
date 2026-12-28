@@ -6,7 +6,7 @@ import type { NoteNarrowFeature } from "./narrow-more-features.js";
 const strict = "src/parity/reasons-strict.ts";
 const session = "src/parity/declarations-session.ts";
 const run = "src/parity/declarations-run.ts";
-const TUI_ALL: readonly AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "gemini", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
+const TUI_ALL: readonly AgentId[] = ["agy", "aider", "claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"];
 const STRICT_ROUTE: readonly AgentId[] = ["aider", "cline", "copilot", "droid", "goose", "openhands", "pi", "qwen"];
 
 /** The three conditions the strict-sandbox notes state, per command. */
@@ -16,12 +16,10 @@ function strictCells(surface: "run" | "check" | "session" | "tui"): [NarrowCell,
     gap(surface === "tui" ? [...STRICT_ROUTE, "opencode"] : STRICT_ROUTE,
       "The live proof ran through a provider override, because the probe machines hold no login for the harness; the launch on the harness's own login was not shown live.",
       "no live proof on the harness's own login", strict, "through the provider override"),
-    gap(["gemini"], "The live proof ran against a loopback stand-in provider, with no model and no Google login; the login path has fixture coverage only.",
-      "no live proof on the harness's own login", strict, "has fixture coverage only"),
   ];
   if (surface !== "tui") route.push(gap(["kimi"], "The live proof used Kimi's standalone install; the npm package form has fixture coverage only.",
     "no live proof for the npm package form", strict, "has fixture coverage only"));
-  const olderScode: AgentId[] = ["agy", "cursor", "gemini", "opencode"];
+  const olderScode: AgentId[] = ["agy", "cursor", "opencode"];
   const configuration: AgentId[] = surface === "tui" ? ["aider", "claude", "codex", "zai"] : ["claude", "codex", "zai"];
   const scode = surface === "tui"
     ? [gap(olderScode, "The strict launch needs a read-only grant, which scode has from 0.6.7, and on macOS a strict TUI needs scode 0.7.1; an older scode refuses the launch with exit 64.",
@@ -44,7 +42,7 @@ const [checkRoute, checkScode, checkConfig] = strictCells("check");
 const [sessionRoute, sessionScode, sessionConfig] = strictCells("session");
 const [tuiRoute, tuiScode, tuiConfig] = strictCells("tui");
 
-const NO_DOLLAR_COST = gap(["agy", "cursor", "kimi", "copilot", "droid", "gemini", "openhands", "qwen"],
+const NO_DOLLAR_COST = gap(["agy", "cursor", "kimi", "copilot", "droid", "openhands", "qwen"],
   "The harness reports no dollar cost, so cost_usd stays null; where codemux has an estimate it is in cost_estimate_usd.",
   "cost_usd: null", "src/parity/reasons-meter-route.ts", "The harness reports no dollar cost, so cost_usd stays null");
 const SCOPE: readonly NarrowGap[] = [
@@ -146,7 +144,7 @@ export const NOTE_NARROW: Readonly<Record<NoteNarrowFeature, NarrowCell>> = {
   "session.playwright-mcp.every-autonomy": {
     means: "A session accepts --enable-playwright-mcp at every autonomy level.",
     gaps: [
-      gap(["agy", "aider", "claude", "codex", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"], "Only --auto low is accepted.",
+      gap(["agy", "aider", "claude", "codex", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"], "Only --auto low is accepted.",
         "--enable-playwright-mcp requires --auto low for sessions", "src/session/cli-request.ts", "--enable-playwright-mcp requires --auto low for sessions"),
       gap(["cline", "copilot", "droid"], "Only --auto medium and high are accepted.",
         "sessions requires --auto medium or high", "src/session/cli-request.ts", "sessions requires --auto medium or high"),
@@ -156,7 +154,7 @@ export const NOTE_NARROW: Readonly<Record<NoteNarrowFeature, NarrowCell>> = {
   },
   "session.harness-home.mixed-credential-stores": {
     means: "--harness-home works when the caller's home holds logins in more than one credential store.",
-    gaps: [gap(["agy", "aider", "copilot", "cursor", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen"],
+    gaps: [gap(["agy", "aider", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen"],
       "A caller home with mixed credential stores needs a provider override.",
       "requires a provider override", "src/parity/features.ts", "mixed credential stores require a provider override")],
   },

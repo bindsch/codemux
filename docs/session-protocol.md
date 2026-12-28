@@ -55,8 +55,8 @@ turn driver already does. An enabled author prefix counts as prompt text.
 The whole input line is at most 17 MiB, measured on the delivered payload:
 the carriage return of a CRLF-terminated line is stripped before delivery
 and does not count against the cap. Transport wrapping and escaping can
-make a smaller text undeliverable and produce `text_too_long`. Gemini and
-Cline ACP frames have a 1 MiB limit; Copilot RPC bodies have a 16 MiB limit.
+make a smaller text undeliverable and produce `text_too_long`. Cline
+ACP frames have a 1 MiB limit; Copilot RPC bodies have a 16 MiB limit.
 Pi RPC prompts must fit the 17 MiB harness write limit after JSON escaping.
 Aider, Goose, Kimi, and OpenHands impose a stricter 32 KiB limit on
 harness-bound text, including the author prefix. Aider and OpenHands use
@@ -166,7 +166,7 @@ no extra length guarantee beyond the framing and queue bounds below.
 | `usage` | `turn_id: string \| null`; `usage: Usage` below |
 | `permission_request` | `request_id: string`; `tool: string`; `input: object`; `options: ["allow", "deny"] \| ["deny"]` |
 | `permission_resolved` | `request_id: string`; `resolution: "allow" \| "deny" \| "timeout" \| "superseded"`; optional `message: string` — the denial text sent to the harness, omitted when none was (an allow, or a Codex decline, whose wire answer carries no text) |
-| `permission_denied` | `request_id: string`; `tool: string`; optional `message: string` — the denial text sent by Claude/ZAI or Copilot, omitted on a Codex, Gemini or Cline decline (Kimi, OpenCode, Goose, OpenHands, Pi, Qwen, Droid and Aider never emit this event: their deny sessions ask nothing); the `--permission-policy deny` record of a request answered immediately; it never joins the pending set, so a caller decision receives `unknown_request` and no `permission_resolved` follows |
+| `permission_denied` | `request_id: string`; `tool: string`; optional `message: string` — the denial text sent by Claude/ZAI or Copilot, omitted on a Codex or Cline decline (Kimi, OpenCode, Goose, OpenHands, Pi, Qwen, Droid and Aider never emit this event: their deny sessions ask nothing); the `--permission-policy deny` record of a request answered immediately; it never joins the pending set, so a caller decision receives `unknown_request` and no `permission_resolved` follows |
 | `turn_completed` | `turn_id: string \| null`; `finish: "end" \| "interrupted" \| "failed"`; optional `reason: string`; `usage: Usage`; `model_served: string \| null`; `model_served_source: "provider" \| "harness" \| null`; `model_alias: string \| null` |
 | `unknown` | No additional fields; `raw` carries the unmapped line |
 | `error` | `fatal: boolean`; `source: "codemux" \| "harness"`; `message: string` |
@@ -230,7 +230,7 @@ All nine fields are present:
 | `user_during_turn` | `"inject" \| "queue" \| false` |
 | `steer` | `true \| "interrupt" \| false` |
 | `interrupt` | boolean |
-| `permissions` | boolean: Claude, ZAI, Codex, Gemini, Cline, Copilot, Pi, Qwen, Kimi, OpenCode, Goose, OpenHands, Droid and Aider ask the caller |
+| `permissions` | boolean: Claude, ZAI, Codex, Cline, Copilot, Pi, Qwen, Kimi, OpenCode, Goose, OpenHands, Droid and Aider ask the caller |
 | `deltas` | boolean |
 | `file_changes` | `"native" \| "derived" \| false` |
 | `usage_stream` | boolean |
@@ -262,7 +262,7 @@ turn that ends in an error result with zero token counts reports those
 counts as null ([failed calls](results-and-usage.md#failed-calls-that-report-zeros)). Input excludes cache-served tokens;
 cached input includes cache reads and writes. A derived total requires all
 token parts; a known native total can remain available when the input/cache
-split is unknown (for example, Gemini ACP).
+split is unknown.
 An unknown or overflowing count is null: token counts are whole non-negative
 safe integers, and a count past that range — or a fold whose sum would
 leave it — reports null in the event and in the ledger's closing summary,
@@ -313,7 +313,6 @@ emitted for it. The table is `ASKING_RULE` in
 |---|---|---|
 | Claude, Z.AI | `--permission-mode manual` with the stdio prompt tool and no allow rule | Read, Grep, Glob and LS inside the working directory, and the shell commands the harness itself classifies as read-only |
 | Codex | Approval policy `on-request` in a read-only sandbox without network | Every command that fits the read-only sandbox (see below) |
-| Gemini | `--approval-mode default` | Its reading tools |
 | Cline | `--auto-approve false`; codemux answers a request of kind `read` or `search` that names at least one path, all inside the working directory | `read_files`, and a search that names its paths, inside the working directory. A request that names no path codemux recognizes (`path`, `paths`, `files[].path`) is asked |
 | Copilot | `session.permissions.configure`: read requests approved, tool requests not, paths and URLs restricted | Reads inside the working directory |
 | Pi | The `codemux-ask` extension asks before every tool but its reading tools | `read`, `grep`, `find`, `ls` |

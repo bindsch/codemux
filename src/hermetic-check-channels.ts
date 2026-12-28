@@ -13,7 +13,7 @@ export interface InstructionCheckChannel {
   files: Readonly<Record<string, string>>;
   control: { drop: "hermetic" | "no-custom-instructions" };
   /** Both runs receive the scratch home; the hermetic adapter overrides it. */
-  homeEnv?: "HOME" | "GEMINI_CLI_HOME" | "COPILOT_HOME" | "XDG_CONFIG_HOME";
+  homeEnv?: "HOME" | "COPILOT_HOME" | "XDG_CONFIG_HOME";
   /** These agents already have planters that preserve their login carriers. */
   custom?: "kimi" | "agy";
   evidence: string;
@@ -142,17 +142,6 @@ export const HERMETIC_CHECK_CHANNELS: Readonly<Record<HermeticAgentId, HermeticC
       "E() joins these to homeDir and marks them 'isPersonal:!0'. " +
       "dK calls C(Bb,e,\"Agents.md\"). A project AGENTS.md would reach both runs, " +
       "so this check plants only the home instruction file.",
-  },
-  gemini: {
-    kind: "channel", location: "home", homeEnv: "GEMINI_CLI_HOME",
-    files: { ".gemini/GEMINI.md": INSTRUCTIONS }, control: { drop: "hermetic" },
-    evidence: "Read 2026-11-09: @google/gemini-cli/package.json says 0.60.0. " +
-      "bundle/chunk-VCAJDPDX.js:251984 homedir() reads " +
-      "'process.env[\"GEMINI_CLI_HOME\"]'; :253172 getGlobalGeminiDir() returns " +
-      "'path4.join(homeDir, GEMINI_DIR)', with GEMINI_DIR='.gemini'; :253523 " +
-      "getGlobalMemoryFilePath() joins that directory and getCurrentGeminiMdFilename(). " +
-      "bundle/chunk-CMLALLX3.js:66240 defaults to '[\"GEMINI.md\"]'. " +
-      "Both runs keep a clean cwd and the same planted home.",
   },
   goose: {
     kind: "channel", location: "home", homeEnv: "XDG_CONFIG_HOME",

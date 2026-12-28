@@ -57,9 +57,8 @@ describe("provider meter in a launch", () => {
     expect(meterFor("opencode", environment("opencode"), { experimentMcp: "spec.json" } as Partial<RunRequest>)).toBeNull();
     expect(meterFor("claude", environment("claude"))).toBeNull();
     expect(meterFor("goose", environment("goose"))).toBeNull();
-    // copilot and gemini report no cost: an override run is metered for its cost estimate.
+    // copilot reports no cost: an override run is metered for its cost estimate.
     expect(meterFor("copilot", environment("copilot"))).not.toBeNull();
-    expect(meterFor("gemini", environment("gemini"))).not.toBeNull();
     expect(meterFor("cursor", environment("cursor"))).toBeNull();
   });
 
@@ -74,8 +73,8 @@ describe("provider meter in a launch", () => {
   test("the caps the meter carries are accepted while it is up and refused otherwise", async () => {
     const rows: Array<[AgentId, string, string]> = Object.entries(METER_CAPS).flatMap(([agent, caps]) =>
       caps!.map((cap): [AgentId, string, string] => [agent as AgentId, cap === "maxOutputTokens" ? "MAX_OUTPUT_TOKENS" : "MAX_CONTEXT_TOKENS",
-        cap === "maxOutputTokens" ? "MAX_OUTPUT_TOKENS cannot be honored" : agent === "gemini" ? "gemini cannot set provider max-context-tokens" : "MAX_CONTEXT_TOKENS cannot be honored"]));
-    expect(rows.map(([agent]) => agent).sort()).toEqual(["agy", "agy", "aider", "codex", "droid", "gemini", "openhands", "openhands"]);
+        cap === "maxOutputTokens" ? "MAX_OUTPUT_TOKENS cannot be honored" : "MAX_CONTEXT_TOKENS cannot be honored"]));
+    expect(rows.map(([agent]) => agent).sort()).toEqual(["agy", "agy", "aider", "codex", "droid", "openhands", "openhands"]);
     for (const [agent, name, refusal] of rows) {
       const env = environment(agent, { [name]: "4096" });
       const request: RunRequest = { agent, prompt: "synthetic", autonomy: "high" };

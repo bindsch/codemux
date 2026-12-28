@@ -15,7 +15,7 @@ import type { AgentId } from "../types.js";
 import { pathInsideScope } from "./ceiling/paths.js";
 
 /** The harnesses whose sessions have a permission channel. */
-export const ASKING_AGENTS = ["claude", "zai", "codex", "gemini", "cline", "copilot", "pi", "qwen", "kimi", "opencode", "goose", "openhands", "droid", "aider"] as const satisfies readonly AgentId[];
+export const ASKING_AGENTS = ["claude", "zai", "codex", "cline", "copilot", "pi", "qwen", "kimi", "opencode", "goose", "openhands", "droid", "aider"] as const satisfies readonly AgentId[];
 export type AskingAgent = (typeof ASKING_AGENTS)[number];
 
 export interface AskingRuleRow {
@@ -41,7 +41,6 @@ export const ASKING_RULE: Readonly<Record<AskingAgent, AskingRuleRow>> = {
     unasked: "Read, Grep, Glob, LS inside the working directory, and the shell commands the harness itself classifies as read-only" },
   codex: { carrier: "setting", how: "approvalPolicy on-request in a read-only sandbox without network",
     unasked: "every command that runs inside the read-only sandbox: it can write nothing and reach no network" },
-  gemini: { carrier: "setting", how: "--approval-mode default", unasked: "its reading tools (read_file, list_directory, glob, search_file_content)" },
   cline: { carrier: "answer", how: "--auto-approve false asks about every call; codemux answers a request of kind `read` or `search` that names at least one path, all inside the working directory",
     unasked: "read_files, and a search that names its paths, inside the working directory" },
   copilot: { carrier: "setting", how: "session.permissions.configure: approveAllReadPermissionRequests true, approveAllToolPermissionRequests false, paths and urls restricted",

@@ -67,12 +67,12 @@ type Cap = "maxOutputTokens" | "maxContextTokens";
 /** The meter-kept caps a TUI launch accepts: those a live TUI launch
  * through codemux has shown the meter to keep (2026-12-23, Linux: Codex
  * 0.169.0 and Aider 0.86.2 on a local OpenAI-compatible endpoint;
- * OpenHands, Gemini and Antigravity on the same endpoint behind a
+ * OpenHands and Antigravity on the same endpoint behind a
  * forwarder that drops tool declarations and answers the Gemini wire).
  * The other entry of METER_CAPS, Droid's context cap, stays refused on a
  * TUI launch with the adapter's own text: Droid's TUI asks for a Factory
  * login before it sends a model request. */
-export const TUI_METER_CAPS: Partial<Record<AgentId, readonly Cap[]>> = { codex: ["maxOutputTokens"], aider: ["maxContextTokens"], openhands: ["maxOutputTokens", "maxContextTokens"], gemini: ["maxContextTokens"], agy: ["maxOutputTokens", "maxContextTokens"] };
+export const TUI_METER_CAPS: Partial<Record<AgentId, readonly Cap[]>> = { codex: ["maxOutputTokens"], aider: ["maxContextTokens"], openhands: ["maxOutputTokens", "maxContextTokens"], agy: ["maxOutputTokens", "maxContextTokens"] };
 
 /** The token caps of this launch that only a meter can keep. */
 function meterCaps(adapter: BaseAdapter): Cap[] {

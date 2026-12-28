@@ -1,6 +1,6 @@
 /**
  * Review 20, edges 5: the walk below the working directory fails closed. A
- * subdirectory that can be searched but not listed can hold a GEMINI.md
+ * subdirectory that can be searched but not listed can hold a CLAUDE.md
  * the harness opens by name, so it refuses the hermetic launch by name.
  * Fixture trees only: no harness is started.
  */
@@ -25,8 +25,8 @@ function project(name: string): { cwd: string; sub: string } {
   const cwd = join(top, "work");
   const sub = join(cwd, "a", "locked");
   mkdirSync(sub, { recursive: true });
-  writeFileSync(join(sub, "GEMINI.md"), "instructions");
-  writeFileSync(join(cwd, "a", "GEMINI.md"), "instructions");
+  writeFileSync(join(sub, "CLAUDE.md"), "instructions");
+  writeFileSync(join(cwd, "a", "CLAUDE.md"), "instructions");
   return { cwd, sub };
 }
 
@@ -37,8 +37,8 @@ test.skipIf(!asUser)("a searchable subdirectory that cannot be listed refuses th
   const { cwd, sub } = project("searchable");
   chmodSync(sub, 0o311); // search and write, no read: open-by-name works, listing does not
   locked.push(sub);
-  expect(() => hermeticShadowPaths("gemini", cwd)).toThrow(`gemini --hermetic cannot read ${sub}`);
-  const request: RunRequest = { agent: "gemini", prompt: "x", cwd, hermetic: true, sandboxed: true };
+  expect(() => hermeticShadowPaths("cursor", cwd)).toThrow(`cursor --hermetic cannot read ${sub}`);
+  const request: RunRequest = { agent: "cursor", prompt: "x", cwd, hermetic: true, sandboxed: true };
   const sandbox: SandboxOptions = { blockPaths: [] };
   expect(() => shadowHermeticInstructions(request, sandbox)).toThrow("cannot rule out or hide project instruction files there");
   expect(sandbox.blockPaths).toEqual([]);
@@ -48,10 +48,10 @@ test.skipIf(!asUser)("a subdirectory this user cannot search either is left out:
   const { cwd, sub } = project("closed");
   chmodSync(sub, 0o000);
   locked.push(sub);
-  expect(hermeticShadowPaths("gemini", cwd)).toEqual([join(cwd, "a", "GEMINI.md")]);
+  expect(hermeticShadowPaths("cursor", cwd)).toEqual([join(cwd, "a", "CLAUDE.md")]);
 });
 
-test("a readable tree still lists every GEMINI.md below the working directory", () => {
+test("a readable tree still lists every CLAUDE.md below the working directory", () => {
   const { cwd, sub } = project("readable");
-  expect(hermeticShadowPaths("gemini", cwd).sort()).toEqual([join(cwd, "a", "GEMINI.md"), join(sub, "GEMINI.md")].sort());
+  expect(hermeticShadowPaths("cursor", cwd).sort()).toEqual([join(cwd, "a", "CLAUDE.md"), join(sub, "CLAUDE.md")].sort());
 });

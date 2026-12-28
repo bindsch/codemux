@@ -27,7 +27,6 @@ const CREDENTIALS_BY_AGENT = {
   cursor: ["CURSOR_API_ENDPOINT", "CURSOR_API_KEY"],
   droid: ["FACTORY_API_KEY"],
   goose: [],
-  gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
   kimi: ["KIMI_API_KEY", "OPENAI_API_KEY"],
   opencode: [],
   openhands: ["LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"],

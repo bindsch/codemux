@@ -12,7 +12,6 @@ import { ClineAdapter } from "../src/adapters/cline.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { CopilotAdapter } from "../src/adapters/copilot.js";
 import { CursorAdapter } from "../src/adapters/cursor.js";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
 import { getAdapter } from "../src/adapters/index.js";
 import { OpenHandsAdapter } from "../src/adapters/openhands.js";
 import { PiAdapter } from "../src/adapters/pi.js";
@@ -21,7 +20,6 @@ import { QwenAdapter } from "../src/adapters/qwen.js";
 import { ZaiAdapter } from "../src/adapters/zai.js";
 import type { RunContext } from "../src/adapters/base.js";
 import { ClaudeStreamFold } from "../src/claude-stream-answer.js";
-import { geminiStreamFold } from "../src/gemini-stream-answer.js";
 import { evaluateCanary } from "../src/hermetic-canary.js";
 import { CodexPlainFold, OpenCodePlainFold } from "../src/plain-unwrap.js";
 import type { StdoutSink } from "../src/process-runner.js";
@@ -80,16 +78,6 @@ const families: Family[] = [
     ]),
     process: (result, context) => new CursorAdapter((name) => (name === "agent" ? "/fake/agent" : null), {})
       .processRunResult(result, { agent: "cursor", prompt: "p" }, context) },
-  { agent: "gemini", sink: geminiStreamFold,
-    stream: (leaked) => lines([
-      { type: "init", session_id: "g1", model: "m" },
-      { type: "message", role: "user", content: "p" },
-      { type: "tool_use", tool_name: "read_file", tool_id: "t1", parameters: { path: "GEMINI.md" } },
-      { type: "tool_result", tool_id: "t1", status: "success", output: leaked },
-      { type: "message", role: "assistant", content: "OK", delta: true },
-      { type: "result", status: "success", stats: { input_tokens: 1, output_tokens: 1, cached: 0 } },
-    ]),
-    process: (result, context) => new GeminiAdapter({}).processRunResult(result, { agent: "gemini", prompt: "p" }, context) },
   { agent: "qwen", sink: qwenStreamFold,
     stream: (leaked) => lines([
       { type: "system", subtype: "init", session_id: "q1" },

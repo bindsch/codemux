@@ -37,7 +37,7 @@ describe("validateAgentFilter", () => {
   test("--only keeps adapter order; --skip subtracts; commas split", () => {
     expect(validateAgentFilter(["codex,claude"])).toEqual(["codex", "claude"]);
     expect(validateAgentFilter(undefined, ["agy"])).not.toContain("agy");
-    expect(validateAgentFilter()).toHaveLength(16);
+    expect(validateAgentFilter()).toHaveLength(15);
   });
 
   test("an unknown name is a usage refusal listing the agents", () => {

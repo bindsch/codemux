@@ -116,9 +116,9 @@ export function strictRuntimeGrants(
   // GOOSE_PATH_ROOT, ...) is not followed: a preview reads the ambient
   // environment and a launch a sanitized one, so following it would make
   // the two differ, and such a directory can be anywhere.
-  // Gemini's, Qwen's and Cline's settings directories are not granted,
+  // ~/.gemini and Qwen's and Cline's settings directories are not granted,
   // wherever they are: each holds settings its CLI later loads outside a
-  // sandbox (and ~/.gemini also Antigravity's login token), and a writable
+  // sandbox (and ~/.gemini Antigravity's login token), and a writable
   // grant would override a block the operator configured beneath it.
   // With such a variable set the default directory is not the one in use,
   // so nothing is granted: the launch that relocates state grants its own.
@@ -241,7 +241,7 @@ function pythonEnvironmentRoots(executable: string): string[] {
 /** Harnesses distributed as Node packages. */
 // Kimi ships as a native binary and, since 2.9, also as the npm package
 // @moonshot-ai/kimi-code; which one runs depends on PATH order.
-const NODE_PACKAGE_AGENTS: ReadonlySet<AgentId> = new Set(["cline", "copilot", "gemini", "kimi", "pi", "qwen"]);
+const NODE_PACKAGE_AGENTS: ReadonlySet<AgentId> = new Set(["cline", "copilot", "kimi", "pi", "qwen"]);
 
 /** Codemux's static resource directory, as the adapters name its files. */
 const CODEMUX_RESOURCES = dirname(fileURLToPath(new URL("../resources/aider-empty.yml", import.meta.url)));

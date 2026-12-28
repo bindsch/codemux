@@ -16,7 +16,7 @@ import type { SandboxOptions } from "../src/sandbox.js";
 import type { AgentId, RunRequest } from "../src/types.js";
 import type { FakeHermeticCheckInput } from "./fixtures/live/fake-hermetic-check.js";
 
-const pairedAgents = ["agy", "aider", "claude", "codex", "copilot", "droid", "gemini", "goose",
+const pairedAgents = ["agy", "aider", "claude", "codex", "copilot", "droid", "goose",
   "kimi", "opencode", "openhands", "pi", "zai"] as const;
 const nativeGetAdapter = adapters.getAdapter;
 const nativePlant = canaries.plantCanary;
@@ -204,8 +204,8 @@ test("Qwen with --session refuses with exit 64 before version, availability, pla
 });
 
 // The refusal premise is the adapter's own flag: only a harness whose
-// plain runs refuse --tools none needs the refusal (gemini gained plain
-// tool removal, so its control can retain the selection).
+// plain runs refuse --tools none needs the refusal (a harness that
+// removes tools on a plain run has a control that can retain the selection).
 const controlCannotRetainToolsNone = pairedAgents.filter((agent) =>
   nativeGetAdapter(agent, { PATH: "" }).capabilities().toolsNoneRequiresHermetic === true);
 test.each(controlCannotRetainToolsNone)("%s refuses tools-none when the control cannot retain it", async (agent) => {
@@ -241,17 +241,15 @@ test.each(["claude", "zai", "kimi"] as const)("%s experiment plans retain the sp
   });
 });
 
-test("hermetic validation uses the managed cwd even when the caller has Gemini execution settings", async () => {
+test("hermetic validation uses the managed cwd even when the caller has execution settings", async () => {
   await synthetic(async (scope) => {
     const caller = join(scope.root, "caller");
-    mkdirSync(join(caller, ".gemini"), { recursive: true });
-    writeFileSync(join(caller, ".gemini/settings.json"), JSON.stringify({
-      mcpServers: { synthetic: { command: "must-not-run" } },
-    }));
+    mkdirSync(join(caller, ".factory"), { recursive: true });
+    writeFileSync(join(caller, ".factory/hooks.json"), "must-not-run");
     const previousCwd = process.cwd();
     process.chdir(caller);
     try {
-      const result = await runCheck(scope, "gemini");
+      const result = await runCheck(scope, "droid");
       expect(result.code).toBe(0);
       expect(result.validations.length).toBeGreaterThanOrEqual(2);
       for (const request of result.validations) expect(request.cwd).toBe(result.requests[0]!.cwd);
@@ -280,8 +278,6 @@ test.each(pairedAgents.filter((agent) => agent !== "agy"))("%s preserves the pai
 
 const loginRows = [
   { agent: "copilot", source: ".copilot/config.json", target: "config.json" },
-  { agent: "gemini", source: ".gemini/oauth_creds.json", target: ".gemini/oauth_creds.json" },
-  { agent: "gemini", source: ".gemini/google_accounts.json", target: ".gemini/google_accounts.json" },
   { agent: "droid", source: ".factory/auth.json", target: ".factory/auth.json" },
 ] as const;
 test.each([...loginRows])("$agent copies only its synthetic $source login into disposable state", async ({ agent, source, target }) => {
@@ -356,11 +352,11 @@ test.each([
 
 test("a home wrapper forwards native preparation with the scratch write grant", async () => {
   await synthetic((scope) => {
-    const adapter = scope.adapter("gemini");
+    const adapter = scope.adapter("droid");
     const context: RunContext = {};
     const prepare = spyOn(adapter, "prepareRun").mockReturnValue(context);
     scope.mocks.push(prepare);
-    const plan = createHermeticCheckPlan(adapter, baseRequest("gemini"), launchOptions);
+    const plan = createHermeticCheckPlan(adapter, baseRequest("droid"), launchOptions);
     const sandbox = { cwd: plan.canary.cwd, harnessStateDirs: [] } as SandboxOptions;
     const intent = { printOnly: true };
     try {
@@ -372,18 +368,18 @@ test("a home wrapper forwards native preparation with the scratch write grant", 
 });
 
 test.each([
-  { command: ["env", "GEMINI_CLI_HOME=native-home", "gemini"], preserved: true },
-  { command: ["env", "-u", "GEMINI_CLI_HOME", "gemini"], preserved: true },
-  { command: ["env", "UNRELATED=kept", "gemini"], preserved: false },
+  { command: ["env", "HOME=native-home", "droid"], preserved: true },
+  { command: ["env", "-u", "HOME", "droid"], preserved: true },
+  { command: ["env", "UNRELATED=kept", "droid"], preserved: false },
 ])("a home wrapper keeps one env prefix for $command", async ({ command, preserved }) => {
   await synthetic((scope) => {
-    const adapter = scope.adapter("gemini");
+    const adapter = scope.adapter("droid");
     scope.mocks.push(spyOn(adapter, "buildRunCommand").mockReturnValue([...command]));
-    const plan = createHermeticCheckPlan(adapter, baseRequest("gemini"), launchOptions);
+    const plan = createHermeticCheckPlan(adapter, baseRequest("droid"), launchOptions);
     try {
       const built = plan.probe.adapter.buildRunCommand(plan.probe.request);
       expect(built.filter((arg) => arg === "env")).toHaveLength(1);
-      expect(built).toEqual(preserved ? [...command] : ["env", "UNRELATED=kept", `GEMINI_CLI_HOME=${plan.canary.home}`, "gemini"]);
+      expect(built).toEqual(preserved ? [...command] : ["env", "UNRELATED=kept", `HOME=${plan.canary.home}`, "droid"]);
     } finally { plan.canary.cleanup(); }
   });
 });

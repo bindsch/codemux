@@ -131,13 +131,13 @@ describe("information commands", () => {
       expect(labels(id)).not.toContain("model(run)");
       expect(labels(id)).not.toContain("effort(run)");
     }
-    // Every adapter with an effort carrier has it in TUI too (Gemini and
-    // OpenHands through the private settings file their runs use, Cursor
+    // Every adapter with an effort carrier has it in TUI too (OpenHands
+    // through the private settings file its runs use, Cursor
     // through the model id), so no label is marked run-only.
     expect(PARITY.cursor["tui.effort"].state).toBe("supported");
     expect([...printed.entries()].flatMap(([id, list]) =>
       list.filter((label) => label.endsWith("(run)")).map((label) => `${id}:${label}`))).toEqual([]);
-    for (const id of ["gemini", "openhands"]) expect(labels(id)).toContain("effort");
+    for (const id of ["openhands"]) expect(labels(id)).toContain("effort");
     expect(labels("claude")).toContain("model");
     expect(labels("claude")).not.toContain("model(run)");
     expect(labels("claude")).toContain("budget");
@@ -226,7 +226,7 @@ describe("information commands", () => {
     // codex and opencode: kept by codemux's default-route meter on run and check.
     // agy and aider through qwen: kept by the meter on a provider-override run only.
     // cursor: kept from its own chat record on run and check.
-    expect(agentsSupporting("run.max-budget-usd").sort()).toEqual(["agy", "aider","claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"]);
+    expect(agentsSupporting("run.max-budget-usd").sort()).toEqual(["agy", "aider","claude", "cline", "codex", "copilot", "cursor", "droid", "goose", "kimi", "opencode", "openhands", "pi", "qwen", "zai"]);
     expect([...byId.entries()].filter(([, value]) => value).map(([id]) => id).sort())
       .toEqual(agentsSupporting("run.max-budget-usd").sort());
   });
@@ -235,20 +235,19 @@ describe("information commands", () => {
     // The capabilities block is this module's rendering, so its test stays
     // here; the machine-check table above it lives in tests/doctor-*.test.ts.
     // A fake claude binary serves both claude and zai (same binary name);
-    // gemini has no contract, so its verdict is the no-contract label.
-    // openhands is installed-only-here; it and gemini gained session
-    // drivers in the parity passes, so every Sessions line reads yes.
+    // pi has no contract, so its verdict is the no-contract label.
+    // openhands is installed-only-here. Every Sessions line reads yes.
     const fake = createFakeBinaryEnv({
       scode: fakeScodeHelp(),
       usagemux: fakeUsagemux(),
       claude: `if [ "$1" = "--version" ]; then printf '2.1.300 (Claude Code)\\n'; exit 0; fi`,
-      gemini: `if [ "$1" = "--version" ]; then printf 'gemini version 1.2.3\\n'; exit 0; fi`,
+      pi: `if [ "$1" = "--version" ]; then printf '0.85.1\\n'; exit 0; fi`,
       // The version banner reports the SDK version first; the contract's
       // pattern reads the CLI version after "OpenHands CLI" (1.16.0).
       openhands: `if [ "$1" = "--version" ]; then printf 'openhands-sdk 1.2.3\\nOpenHands CLI 1.16.0\\n'; exit 0; fi`,
     });
     try {
-      const result = await runDoctor(["--only", "claude,gemini,openhands"], {
+      const result = await runDoctor(["--only", "claude,pi,openhands"], {
         path: fake.env.PATH!,
         home: fixtureHome(
           {
@@ -257,7 +256,7 @@ describe("information commands", () => {
               // (item 15): the mirror must carry an access token.
               claudeAiOauth: { accessToken: "synthetic-access-token", expiresAt: Date.now() + 3_600_000 },
             }),
-            ".gemini/oauth_creds.json": "{}",
+            ".pi/agent/auth.json": '{"synthetic":{}}',
           },
           homes
         ),
@@ -271,9 +270,7 @@ describe("information commands", () => {
       expect(result.output).toContain("  Result JSON: yes");
       expect(result.output).toContain("  Sessions: yes");
       expect(result.output).toContain("  Version contract: ok (2.1.300)");
-      expect(result.output).toContain("gemini (gemini): ✅ installed");
-      // gemini declares result JSON in the 2.0.0 parity pass and sessions
-      // in the session-surface pass, so its Sessions row reads yes.
+      expect(result.output).toContain("pi (pi): ✅ installed");
       expect(result.output).toContain("  Result JSON: yes");
       expect(result.output).toContain("  Sessions: yes");
       expect(result.output).toContain("  Version contract: no contract");

@@ -22,7 +22,6 @@ export const CITATION_FIXES: Readonly<Record<AgentId, Partial<Record<BaseFeature
   cursor: { "session.print-sandbox": "tests/session-cli-command.test.ts", "session.playwright-mcp": "tests/review22-playwright-code-tools.test.ts" },
   droid: { "session.print-sandbox": "tests/session-cli-refusals.test.ts" },
   goose: {},
-  gemini: { "session.provider-override": "tests/session-cli-turn-launch.test.ts" },
   kimi: { "run.tools-none.writable-autonomy": "tests/kimi-no-tools-cleanup.test.ts", "check.experiment-mcp": "tests/experiment-kimi-acp.test.ts",
     "tui.model": PLAIN },
   opencode: { "run.tools-none.writable-autonomy": "tests/opencode-plain-no-tools.test.ts",

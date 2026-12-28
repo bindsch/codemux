@@ -2,7 +2,7 @@
  * Three kinds of check, and every narrow feature has at least one:
  * - probe: the plain request goes through the real validator for every
  *   harness (agy, aider, claude, cline, codex, copilot, cursor, droid, goose,
- *   gemini, kimi, opencode, openhands, pi, qwen, zai); a declared gap must
+ *   kimi, opencode, openhands, pi, qwen, zai); a declared gap must
  *   refuse with its text and exit code 64, and every other harness must pass;
  * - table: the declared gaps equal a capability table of the source;
  * - pin: the source text that states the behavior is still there. */
@@ -68,7 +68,7 @@ const PROBES: Partial<Record<NarrowFeature, Probe>> = {
   "run.effort.without-model": (agent) => runProbe(agent, cwd, { effort: "low" }),
   "run.prompt.any-text": (agent) => runProbe(agent, cwd, { prompt: "!ls" }),
   // Aider, Goose and OpenHands name the run's host in their own configuration (src/own-route.ts; tests/own-route.test.ts reads it from fixtures).
-  "run.sandbox-provider-net.own-login": (agent) => capture(() => providerNetTargets(agent, OWN_CONFIG_ROUTE_AGENTS.has(agent) && agent !== "gemini" ? "https://own-configuration.invalid/v1" : undefined)),
+  "run.sandbox-provider-net.own-login": (agent) => capture(() => providerNetTargets(agent, OWN_CONFIG_ROUTE_AGENTS.has(agent) ? "https://own-configuration.invalid/v1" : undefined)),
   "session.effort": (agent) => sessionProbe(agent, cwd, { effort: "low" }),
   "session.tools.plain": (agent) => sessionProbe(agent, cwd, { tools: "none" }),
   "session.permission-policy-deny.plain": (agent) => sessionProbe(agent, cwd, { permissionPolicy: "deny" }),
@@ -119,8 +119,7 @@ const overrideOnly = async (name: "usage_stream" | "deltas"): Promise<AgentId[]>
 const TABLES: Partial<Record<NarrowFeature, () => AgentId[] | Promise<AgentId[]>>> = {
   // Tool events are in the normalized file where the coverage table says full and a live run showed them.
   "run.events-out.tool-events": () => AGENT_IDS.filter((agent) => EVENTS_COVERAGE[agent].contents !== "full" || isUnproven("run.events-out", agent)),
-  // Gemini has a route for an API-key login only; its default login is on Google's own hosts and stays refused (src/own-route-gemini.ts).
-  "run.sandbox-provider-net.own-login": () => AGENT_IDS.filter((agent) => PROVIDER_NET_HOSTS[agent] === null && (!OWN_CONFIG_ROUTE_AGENTS.has(agent) || agent === "gemini")),
+  "run.sandbox-provider-net.own-login": () => AGENT_IDS.filter((agent) => PROVIDER_NET_HOSTS[agent] === null && !OWN_CONFIG_ROUTE_AGENTS.has(agent)),
   "session.sandbox-provider-net.own-login": () => AGENT_IDS.filter((agent) => PROVIDER_NET_HOSTS[agent] === null),
   "run.max-budget-usd.restricted-network": () => [...METER_BUDGET_AGENTS],
   "run.max-budget-usd.with-experiment-mcp": () => [...METER_BUDGET_AGENTS, "cursor"],

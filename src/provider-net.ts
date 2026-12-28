@@ -49,7 +49,6 @@ export const PROVIDER_NET_HOSTS: Readonly<Record<AgentId, readonly string[] | nu
   qwen: ["dashscope.aliyuncs.com", "coding.dashscope.aliyuncs.com", "chat.qwen.ai"],
   kimi: ["api.kimi.com", "auth.kimi.com"],
   agy: null,
-  gemini: null,
   copilot: null,
   opencode: null,
   pi: null,
@@ -69,7 +68,6 @@ const GOOGLE_FRONT_END =
  * works for each of them: the list is then the override's endpoint. */
 export const PROVIDER_NET_OVERRIDE_REASON: Readonly<Partial<Record<AgentId, string>>> = {
   agy: GOOGLE_FRONT_END,
-  gemini: GOOGLE_FRONT_END,
   copilot: "reaches its provider through api.github.com, which also serves the content of public repositories: " +
     "a run kept to that host can still read them",
   opencode: SEVERAL_PROVIDERS, pi: SEVERAL_PROVIDERS, goose: SEVERAL_PROVIDERS,

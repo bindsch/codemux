@@ -23,9 +23,6 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
       gap(["copilot"],
         "Refused on a GitHub login until a live run on one shows the carrier. The carrier is written (src/adapters/copilot-spend.ts): codemux prices each assistant.usage event of the observed run at a stated or list price and stops Copilot after the request that crosses the limit; CODEMUX_TRY_UNPROVEN=1 lets a launch try it (src/unproven-carriers.ts holds the proof command). Shown on 2026-12-24 with Copilot 1.0.85 against a stand-in for the GitHub and Copilot APIs with a placeholder token: within the limit, a two-request run, a stop after the first request, and an answer without usage (evidence copilot-record-within.txt, copilot-record-two-requests.txt, copilot-record-stop.txt, copilot-record-no-usage.txt). Unproven: any run on a real GitHub login, and the model id the usage event names when Copilot picks the model itself.",
         "has no spend limit flag; --max-budget-usd is unsupported", validate, "has no spend limit flag; --max-budget-usd is unsupported"),
-      gap(["gemini"],
-        "Refused on a Google account login, Gemini CLI's default, until a live run on one shows the carrier: the requests go to the Code Assist service with an OAuth token, so codemux has no meter in front of it. The carrier is written (src/adapters/gemini-spend.ts): on a run, codemux reads Gemini's chat record, which gains each model answer with its token counts while the run lives, prices the answers at a stated price and stops Gemini after the request that crosses the limit; a request Gemini makes beside the conversation (its model router, a subagent) is priced from the statistics of the closing event, when the run ends. CODEMUX_TRY_UNPROVEN=1 lets a launch try it (src/unproven-carriers.ts holds the proof command). Shown on 2026-12-24 with Gemini CLI 0.60.0 against a stand-in endpoint, on the Vertex AI login type, which has no meter route either: within the limit, a two-request run, a stop after the first request, a single request that crosses the limit, and an answer without usage (evidence gemini-record-within.txt, gemini-record-two-requests.txt, gemini-record-stop.txt, gemini-record-last-crosses.txt, gemini-record-no-usage.txt; gemini-record-timing-json.txt shows when the record is written). Unproven: any run on a real Google account login, whether the Code Assist service's answers carry usage, and a live run with a request beside the conversation (fixture tests only). The carrier also serves a Vertex AI login, under the same condition. On an API-key login a run has the meter in front of the endpoint the login uses (GOOGLE_GEMINI_BASE_URL, else the Gemini API; src/own-route-gemini.ts), shown live on 2026-12-24 against a stand-in endpoint.",
-        "has no spend limit flag; --max-budget-usd is unsupported", validate, "has no spend limit flag; --max-budget-usd is unsupported"),
       gap(["qwen"],
         "Refused on a Qwen OAuth login until a live run on one shows the carrier: the login names no base URL (the endpoint comes with the token), so codemux has no meter in front of it. The carrier is written (src/adapters/qwen-spend.ts): on a run, codemux prices the usage of each assistant message of Qwen's stream-json output at a stated or list price and stops Qwen after the request that crosses the limit; CODEMUX_TRY_UNPROVEN=1 lets a launch try it (src/unproven-carriers.ts holds the proof command). Shown on 2026-12-24 with Qwen Code 0.24.0 against a stand-in endpoint, on an API-key login without a meter route: within the limit, a two-request run, a stop after the first request, and an answer without usage (evidence qwen-stream-within.txt, qwen-stream-two-requests.txt, qwen-stream-stop.txt, qwen-stream-no-usage.txt). Unproven: any run on a real Qwen OAuth login, whether that endpoint's answers carry usage, and a subagent's requests, which the stream carries without counts (the run is stopped as budget-unpriced). Also refused on a login type other than openai (anthropic, gemini, vertex-ai), on an openai login that names no base URL, and where the settings name more than one endpoint. Works on an API-key login (the openai login type with one base URL): a run or check has the meter in front of that endpoint (src/own-route-qwen.ts). Live on 2026-12-24 against a stand-in endpoint, Qwen Code 0.24.0 (evidence qwen-settings-budget-within.txt, qwen-settings-budget-stop.txt, qwen-settings-served.txt, qwen-settings-check.txt).",
         "has no spend limit flag; --max-budget-usd is unsupported", validate, "has no spend limit flag; --max-budget-usd is unsupported"),
@@ -42,15 +39,15 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
   },
   "run.max-budget-usd.restricted-network": {
     means: "--max-budget-usd works with --sandbox-no-net, --sandbox-provider-net and --sandbox-trust untrusted.",
-    gaps: [gap(["agy", "aider", "cline", "codex", "copilot", "droid", "goose", "gemini", "kimi", "opencode", "openhands", "qwen"],
+    gaps: [gap(["agy", "aider", "cline", "codex", "copilot", "droid", "goose", "kimi", "opencode", "openhands", "qwen"],
       "The limit is kept by codemux's provider meter, a loopback HTTP proxy, which a sandbox with a restricted network cannot reach. Copilot's carrier for a GitHub login reads the events of its observed run, which needs a loopback endpoint as well.",
       "and refuses --sandbox-no-net, --sandbox-provider-net and --sandbox-trust untrusted", meterLaunch, "and refuses --sandbox-no-net, --sandbox-provider-net and --sandbox-trust untrusted")],
   },
   "run.max-budget-usd.with-experiment-mcp": {
     means: "--max-budget-usd works on an --experiment-mcp run.",
     gaps: [
-      gap(["agy", "aider", "cline", "codex", "copilot", "droid", "goose", "gemini", "kimi", "opencode", "openhands", "qwen"],
-        "The limit is kept by codemux's provider meter, and an experiment run does not start it. On Kimi's own login the limit is kept by a watch that the run's stdout sink starts; an experiment run uses that sink, and so does a prompt past the argv bound, which runs over Kimi's ACP server. Copilot's carrier for a GitHub login reads the usage events of its observed run, and an experiment run is not that run. Qwen's carrier for a Qwen OAuth login reads the stream through the run's output sink, which an experiment run replaces; Gemini's carrier for a Google account login and Droid's carrier for a Factory login start their reading from that sink as well.",
+      gap(["agy", "aider", "cline", "codex", "copilot", "droid", "goose", "kimi", "opencode", "openhands", "qwen"],
+        "The limit is kept by codemux's provider meter, and an experiment run does not start it. On Kimi's own login the limit is kept by a watch that the run's stdout sink starts; an experiment run uses that sink, and so does a prompt past the argv bound, which runs over Kimi's ACP server. Copilot's carrier for a GitHub login reads the usage events of its observed run, and an experiment run is not that run. Qwen's carrier for a Qwen OAuth login reads the stream through the run's output sink, which an experiment run replaces; Droid's carrier for a Factory login starts its reading from that sink as well.",
         "carries --max-budget-usd through codemux's provider meter, which an --experiment-mcp run does not use", meterLaunch, "which an --experiment-mcp run does not use"),
       gap(["cursor"], "Cursor's limit and its experiment run both read the run's stdout through one sink.",
         "cursor --experiment-mcp cannot be combined with --max-budget-usd", "src/adapters/cursor.ts", "cursor --experiment-mcp cannot be combined with --max-budget-usd"),
@@ -66,14 +63,12 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
       "from Copilot's usage events, which need a price", "src/adapters/copilot-spend.ts", "from Copilot's usage events, which need a price"),
     gap(["droid"], "Droid's carrier for a Factory login counts the limit from the token totals of Droid's session at the operator's stated price or a list price. Without a stated price, a run that names no model, or a model without a list price, is refused before launch.",
       "from the token totals of Droid's session, which need a price", "src/adapters/droid-spend.ts", "the token totals of Droid's session"),
-    gap(["gemini"], "Gemini's carrier for a Google account login counts the limit from Gemini's chat record at the operator's stated price or a list price of the table the carrier reads (src/complete/prices.ts), which holds no Gemini model. Without a stated price the flag is refused before launch.",
-      "from the token counts of Gemini's chat record, which need a price", "src/adapters/gemini-spend.ts", "the token counts of Gemini's chat record"),
     gap(["qwen"], "Qwen's carrier for a Qwen OAuth login counts the limit from the usage of Qwen's stream at the operator's stated price or a list price. The models of a Qwen OAuth login have no list price, so without a stated price the flag is refused before launch.",
       "from the usage of Qwen's stream-json messages, which need a price", "src/adapters/qwen-spend.ts", "the usage of Qwen's stream-json messages")],
   },
   "run.cost.own-login": {
     means: "On the harness's own login the envelope carries a dollar figure: the harness's reported cost, or codemux's labeled estimate from the reported token counts.",
-    gaps: [gap(["copilot", "droid", "gemini", "openhands", "qwen"],
+    gaps: [gap(["copilot", "droid", "openhands", "qwen"],
       "The harness reports no dollar cost, and codemux's list-price estimate covers codex, agy, cursor and kimi only, so cost_usd and cost_estimate_usd both stay null without a provider override. Qwen Code on an API-key login that names a base URL gets the provider meter's estimate (src/own-route-qwen.ts); on a Qwen OAuth login both stay null.",
       "cost_usd: null", "src/cost-estimate.ts", "new Set<AgentId>([\"codex\", \"agy\", \"cursor\", \"kimi\"])")],
   },
@@ -140,7 +135,6 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
       gap(["aider"], "The hermetic launch needs a working directory this run owns.", "aider --hermetic requires an explicit --cwd owned by this run", "src/aider-launcher.ts", "aider --hermetic requires an explicit --cwd owned by this run"),
       gap(["cline"], "The hermetic launch needs a working directory this run owns unless the sandbox hides the project files.", "cline --hermetic requires an explicit --cwd owned by this run", "src/adapters/cline.ts", "cline --hermetic requires an explicit --cwd owned by this run"),
       gap(["droid"], "The hermetic launch needs a working directory this run owns.", "droid --hermetic requires an explicit --cwd owned by this run", "src/adapters/droid.ts", "droid --hermetic requires an explicit --cwd owned by this run"),
-      gap(["gemini"], "The hermetic launch needs a working directory this run owns.", "gemini isolation requires an explicit --cwd owned by this run", "src/adapters/gemini.ts", "gemini isolation requires an explicit --cwd owned by this run"),
       gap(["openhands"], "The hermetic launch needs a working directory this run owns.", "openhands --hermetic requires an explicit --cwd owned by this run", "src/adapters/openhands.ts", "openhands --hermetic requires an explicit --cwd owned by this run"),
     ],
   },
@@ -151,7 +145,7 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
   },
   "run.hermetic.any-cwd.unsandboxed": {
     means: "--hermetic works in a directory that holds project instruction files, without --sandbox.",
-    gaps: [gap(["agy", "cline", "codex", "droid", "gemini", "kimi", "openhands"], SHADOW,
+    gaps: [gap(["agy", "cline", "codex", "droid", "kimi", "openhands"], SHADOW,
       "--hermetic cannot read", "src/hermetic-shadow.ts", "so it cannot rule out or hide project instruction files there"),
     gap(["cursor"], "Cursor loads project customization from the working directory and its ancestors, which only the sandbox hides.",
       "cursor --hermetic without the sandbox refuses project customization", "src/cursor-hermetic-rules.ts", "cursor --hermetic without the sandbox refuses project customization")],
@@ -192,8 +186,6 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
   "run.effort.none.every-model": {
     means: "--effort none turns thinking off on every model the harness offers.",
     gaps: [
-      gap(["gemini"], "Gemini 3 models take a level whose lowest value still thinks; on those `none` cannot turn thinking off.",
-        "always thinks", "src/gemini-settings.ts", "always thinks"),
       gap(["agy"], "On agy's own login, and on a model whose lowest level still thinks, `none` is dropped with a warning; only the provider meter on a provider-override run sets a zero thinking budget.",
         "cannot turn thinking off", "src/adapters/agy-effort-none.ts", "cannot turn thinking off for this launch"),
       gap(["claude", "zai"], "`none` applies on a closed model list; elsewhere it is dropped with a warning, because the run can be routed to a model that keeps thinking on.",
@@ -219,8 +211,6 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
     gaps: [
       gap(["agy"], "The harness reaches its provider through googleapis.com hosts, which share Google's front end with other Google services, so the proxy cannot keep the run to the provider.",
         "--sandbox-provider-net needs a provider override for", "src/provider-net.ts", "--sandbox-provider-net needs a provider override for"),
-      gap(["gemini"], "On a Google account login, and on an API-key login that uses the Gemini API, the harness reaches its provider through googleapis.com hosts, which share Google's front end with other Google services, so the proxy cannot keep the run to the provider. An API-key login whose GOOGLE_GEMINI_BASE_URL names another https endpoint is kept to that endpoint (src/own-route-gemini.ts), shown live on 2026-12-24 against a stand-in endpoint.",
-        "--sandbox-provider-net needs a provider override for", "src/provider-net.ts", "--sandbox-provider-net needs a provider override for"),
       gap(["copilot"], "Copilot reaches its provider through api.github.com, which also serves the content of public repositories.",
         "--sandbox-provider-net needs a provider override for", "src/provider-net.ts", "which also serves the content of public repositories"),
       gap(["cline", "opencode", "pi"], "The harness serves several providers, and codemux does not read which host this run will use from the harness's configuration.",
@@ -243,7 +233,7 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
   },
   "run.experiment-mcp.unchanged-schema": {
     means: "The experiment's tools reach the model with the schema and the result text the specification gives, with no accept_harness_* entry.",
-    gaps: [gap(["agy", "codex", "droid", "gemini", "kimi", "openhands"],
+    gaps: [gap(["agy", "codex", "droid", "kimi", "openhands"],
       "The harness changes the tool schema or adds text to tool results, so the specification must accept the change by name.",
       "requires accept_harness_", "src/experiment-mcp.ts", "requires accept_harness_schema")],
   },
@@ -254,7 +244,6 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
       gap(["codex"], "Higher levels override Codex's project rules.", "requires --auto low for codex", "src/codex-project-settings.ts", "requires --auto low for codex"),
       gap(["copilot"], "Copilot's native deny rules take precedence over allow flags.", "requires --auto low or high", "src/copilot-project-settings.ts", "requires --auto low or high"),
       gap(["cursor"], "At medium Cursor hands each decision to a server classifier, and at high it allows every call the project does not deny.", "requires --auto low for cursor", "src/cursor-project-settings.ts", "requires --auto low for cursor"),
-      gap(["gemini"], "Gemini's project settings mode is carried at low and high only.", "requires --auto low or high for gemini", "src/gemini-project-settings.ts", "requires --auto low or high for gemini"),
       gap(["kimi"], "Headless Kimi has no native autonomy control, so the level is the scode boundary alone.", "requires --auto low for kimi", "src/kimi-project-settings.ts", "requires --auto low for kimi"),
       gap(["openhands"], "Higher levels auto-approve every action in headless mode.", "requires --auto low", "src/openhands-project-settings.ts", "requires --auto low; higher levels auto-approve every action in headless mode"),
     ],
@@ -268,7 +257,7 @@ export const RUN_NARROW: Readonly<Record<RunNarrow, NarrowCell>> = {
   "run.provider-override.max-context-tokens.compacts": {
     means: "At the context cap the harness compacts and the run continues.",
     gaps: [
-      gap(["agy", "aider", "droid", "gemini", "openhands"], "The harness has no setting for a context limit; codemux's provider meter enforces the cap by failing the run when a request exceeds it.",
+      gap(["agy", "aider", "droid", "openhands"], "The harness has no setting for a context limit; codemux's provider meter enforces the cap by failing the run when a request exceeds it.",
         "context-cap", route, "The token caps the meter enforces because the harness has no carrier."),
       gap(["cursor"], "Cursor has no provider override.", "cannot be honored", "src/parity/reasons-run-carriers.ts", "CODEMUX_CURSOR_PROVIDER_MAX_CONTEXT_TOKENS cannot be honored"),
     ],

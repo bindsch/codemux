@@ -13,7 +13,6 @@ import { codexSessionCapabilities } from "./codex-session.js";
 import { copilotSessionCapabilities } from "./copilot-session.js";
 import { cursorSessionCapabilities } from "./cursor-session.js";
 import { droidSessionCapabilities } from "./droid-session.js";
-import { geminiSessionCapabilities } from "./gemini-session.js";
 import { gooseSessionCapabilities } from "./goose-session.js";
 import { kimiSessionCapabilities } from "./kimi-session.js";
 import { opencodeSessionCapabilities } from "./opencode-session.js";
@@ -25,7 +24,7 @@ import { zaiSessionCapabilities } from "./zai-session.js";
 const NATIVE: Record<AgentId, () => SessionCapabilities> = {
   agy: agySessionCapabilities, aider: aiderSessionCapabilities, claude: claudeSessionCapabilities,
   cline: clineSessionCapabilities, codex: codexSessionCapabilities, copilot: copilotSessionCapabilities,
-  cursor: cursorSessionCapabilities, droid: droidSessionCapabilities, gemini: geminiSessionCapabilities,
+  cursor: cursorSessionCapabilities, droid: droidSessionCapabilities,
   goose: gooseSessionCapabilities, kimi: kimiSessionCapabilities, opencode: opencodeSessionCapabilities,
   openhands: openhandsSessionCapabilities, pi: piSessionCapabilities, qwen: qwenSessionCapabilities,
   zai: zaiSessionCapabilities,

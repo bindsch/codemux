@@ -70,7 +70,6 @@ describe("estimateCallCost", () => {
     ["an unreported output count", call({ usage: usage(10, 0, null) })],
     ["an unreported cached count, which is not zero cached tokens", call({ usage: usage(1_000_000, null, 0) })],
     ["a null total, which marks a sum with a part missing", call({ usage: { ...usage(1_000_000, 0, 0), total_tokens: null } })],
-    ["gemini, whose output count leaves out billed thinking tokens", call({ agent: "gemini", model: "gemini-3.8-flash" })],
     ["copilot, which sums the tokens of every model a run used", call({ agent: "copilot" })],
     ["qwen, whose wire never yields a cached or total count", call({ agent: "qwen", model: "gpt-5.2" })],
     ["pi, where a null cost can mean several models", call({ agent: "pi" })],

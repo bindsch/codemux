@@ -148,13 +148,10 @@ export interface EffectiveScodeCommand {
 }
 
 // The legitimate empty arguments are the value of `--tools` (an empty
-// list removes Claude's tools) and gemini's `-p ""` (the empty flag selects
-// headless mode while the prompt rides stdin, src/adapters/gemini.ts); any
+// list removes Claude's tools); any
 // other empty argument is a wiring bug.
-const EMPTY_VALUE_FLAGS: Readonly<Partial<Record<AgentId, readonly string[]>>> = { gemini: ["-p"] };
 
-function commandIsValid(cmd: string[], agentId: AgentId): boolean {
-  const emptyValueFlags = ["--tools", ...(EMPTY_VALUE_FLAGS[agentId] ?? [])];
+function commandIsValid(cmd: string[]): boolean {
   return (
     Array.isArray(cmd) &&
     cmd.length > 0 &&
@@ -162,7 +159,7 @@ function commandIsValid(cmd: string[], agentId: AgentId): boolean {
     cmd[0].length > 0 &&
     cmd.every(
       (part, index) =>
-        typeof part === "string" && (part.length > 0 || emptyValueFlags.includes(cmd[index - 1] ?? ""))
+        typeof part === "string" && (part.length > 0 || cmd[index - 1] === "--tools")
     )
   );
 }
@@ -217,14 +214,14 @@ function verifyRunBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
         };
         adapter.validateRunRequest(req);
         const normalCmd = adapter.buildRunCommand(req);
-        if (!commandIsValid(normalCmd, agentId)) {
+        if (!commandIsValid(normalCmd)) {
           throw new Error(`invalid run command for autonomy='${autonomy}'`);
         }
 
         const sandboxedRequest = { ...req, sandboxed: true };
         adapter.validateRunRequest(sandboxedRequest);
         const sandboxedCmd = adapter.buildRunCommand(sandboxedRequest);
-        if (!commandIsValid(sandboxedCmd, agentId)) {
+        if (!commandIsValid(sandboxedCmd)) {
           throw new Error(`invalid sandboxed run command for autonomy='${autonomy}'`);
         }
       }
@@ -240,7 +237,7 @@ function verifyRunBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
         };
         adapter.validateRunRequest(modelRequest);
         const modelCmd = adapter.buildRunCommand(modelRequest);
-        if (!commandIsValid(modelCmd, agentId)) {
+        if (!commandIsValid(modelCmd)) {
           throw new Error("invalid run command with model");
         }
       }
@@ -275,7 +272,7 @@ function verifyRunBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
           tools: caps.supportsToolSelection ? "none" : "default",
         };
         hermeticAdapter.validateRunRequest(hermeticRequest);
-        if (!commandIsValid(hermeticAdapter.buildRunCommand(hermeticRequest), agentId)) {
+        if (!commandIsValid(hermeticAdapter.buildRunCommand(hermeticRequest))) {
           throw new Error("invalid hermetic run command");
         }
       }
@@ -294,7 +291,7 @@ function verifyRunBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
           };
           adapter.validateRunRequest(effortRequest);
           const effortCmd = adapter.buildRunCommand(effortRequest);
-          if (!commandIsValid(effortCmd, agentId)) {
+          if (!commandIsValid(effortCmd)) {
             throw new Error(`invalid run command with effort='${effort}'`);
           }
         }
@@ -340,7 +337,7 @@ function verifyTuiBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
           false,
           verificationCwd()
         );
-        if (!commandIsValid(normalCmd, agentId)) {
+        if (!commandIsValid(normalCmd)) {
           throw new Error(`invalid tui command for autonomy='${autonomy}'`);
         }
 
@@ -352,7 +349,7 @@ function verifyTuiBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
           false,
           verificationCwd()
         );
-        if (!commandIsValid(sandboxedCmd, agentId)) {
+        if (!commandIsValid(sandboxedCmd)) {
           throw new Error(`invalid sandboxed tui command for autonomy='${autonomy}'`);
         }
       }
@@ -371,7 +368,7 @@ function verifyTuiBuilds(agentId: AgentId, issues: string[]): { ok: boolean; war
           false,
           verificationCwd()
         );
-        if (!commandIsValid(modelCmd, agentId)) {
+        if (!commandIsValid(modelCmd)) {
           throw new Error("invalid tui command with model");
         }
       }

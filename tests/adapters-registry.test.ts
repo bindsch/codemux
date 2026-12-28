@@ -6,7 +6,6 @@ import { AgyAdapter } from "../src/adapters/agy.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { DroidAdapter } from "../src/adapters/droid.js";
 import { GooseAdapter } from "../src/adapters/goose.js";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
 import { PiAdapter } from "../src/adapters/pi.js";
 import { QwenAdapter } from "../src/adapters/qwen.js";
@@ -24,7 +23,6 @@ describe("Adapter Registry", () => {
     expect(AGENT_IDS).toContain("codex");
     expect(AGENT_IDS).toContain("droid");
     expect(AGENT_IDS).toContain("goose");
-    expect(AGENT_IDS).toContain("gemini");
     expect(AGENT_IDS).toContain("opencode");
     expect(AGENT_IDS).toContain("pi");
     expect(AGENT_IDS).toContain("qwen");
@@ -32,7 +30,7 @@ describe("Adapter Registry", () => {
     expect(AGENT_IDS).toContain("kimi");
     expect(AGENT_IDS).toContain("openhands");
     expect(AGENT_IDS).toContain("agy");
-    expect(AGENT_IDS.length).toBe(16);
+    expect(AGENT_IDS.length).toBe(15);
   });
 
   test("every agent id resolves to an adapter that reports that id", () => {
@@ -50,7 +48,6 @@ describe("Adapter Registry", () => {
     expect(getAdapter("codex")).toBeInstanceOf(CodexAdapter);
     expect(getAdapter("droid")).toBeInstanceOf(DroidAdapter);
     expect(getAdapter("goose")).toBeInstanceOf(GooseAdapter);
-    expect(getAdapter("gemini")).toBeInstanceOf(GeminiAdapter);
     expect(getAdapter("opencode")).toBeInstanceOf(OpencodeAdapter);
     expect(getAdapter("pi")).toBeInstanceOf(PiAdapter);
     expect(getAdapter("qwen")).toBeInstanceOf(QwenAdapter);
@@ -148,9 +145,9 @@ describe("Adapter Registry", () => {
     expect(() => getAdapter("unknown" as any)).toThrow("Unknown agent: unknown");
   });
 
-  test("getAllAdapters returns all 16 adapters", () => {
+  test("getAllAdapters returns all 15 adapters", () => {
     const adapters = getAllAdapters();
-    expect(adapters.length).toBe(16);
+    expect(adapters.length).toBe(15);
   });
 
   test("getAvailableAdapters filters by executable availability", () => {

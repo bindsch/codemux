@@ -27,6 +27,8 @@ const XDG_BASES = [
 
 // These variables name a store or a configuration file itself, unlike
 // GEMINI_CLI_HOME and FACTORY_HOME_OVERRIDE, which replace HOME's base.
+// The GEMINI_CLI_* names here and below are the Gemini CLI's own: codemux no
+// longer runs it, and an installed one still keeps its login and settings there.
 const STORE_ENV = [
   "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "KIMI_CODE_HOME", "PI_CODING_AGENT_DIR",
   "COPILOT_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "GOOSE_PATH_ROOT",

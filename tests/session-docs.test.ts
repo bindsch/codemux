@@ -13,7 +13,6 @@ import { cursorSessionCapabilities, CURSOR_SESSION_FLOOR } from "../src/session/
 import { droidSessionCapabilities, DROID_SESSION_FLOOR } from "../src/session/droid-session.js";
 import { piSessionCapabilities, PI_SESSION_FLOOR } from "../src/session/pi-session.js";
 import { qwenSessionCapabilities, QWEN_SESSION_FLOOR } from "../src/session/qwen-session.js";
-import { geminiSessionCapabilities, GEMINI_SESSION_FLOOR } from "../src/session/gemini-session.js";
 import { copilotSessionCapabilities, COPILOT_SESSION_FLOOR } from "../src/session/copilot-session.js";
 import { gooseSessionCapabilities, GOOSE_SESSION_FLOOR } from "../src/session/goose-session.js";
 import { SESSION_AGENTS } from "../src/session/cli-agents.js";
@@ -39,7 +38,6 @@ const agents = [
   ["droid", DROID_SESSION_FLOOR, droidSessionCapabilities],
   ["pi", PI_SESSION_FLOOR, piSessionCapabilities],
   ["qwen", QWEN_SESSION_FLOOR, qwenSessionCapabilities],
-  ["gemini", GEMINI_SESSION_FLOOR, geminiSessionCapabilities],
   ["copilot", COPILOT_SESSION_FLOOR, copilotSessionCapabilities],
   ["goose", GOOSE_SESSION_FLOOR, gooseSessionCapabilities],
   ["cline", CLINE_SESSION_FLOOR, clineSessionCapabilities],

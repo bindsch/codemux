@@ -16,7 +16,6 @@ import {
   claudeLoginState,
   codexLoginState,
   copilotLoginState,
-  geminiLoginState,
   gooseLoginState,
   kimiLoginState,
   zaiLoginState,
@@ -150,10 +149,8 @@ test("a store that exists but cannot be inspected is unknown, never a missing lo
   const home = mkdtempSync(join(tmpdir(), "codemux-doctor-unreadable-"));
   try {
     mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
-    writeFileSync(join(home, ".gemini", "oauth_creds.json"), "{}");
     writeFileSync(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), "t");
     chmodSync(join(home, ".gemini"), 0o600);
-    expect(geminiLoginState(home, {}).state).toBe("unknown");
     expect(agyLoginState(home, {}).state).toBe("unknown");
     // The store one level down, blocked on its own directory.
     chmodSync(join(home, ".gemini"), 0o755);
@@ -161,7 +158,6 @@ test("a store that exists but cannot be inspected is unknown, never a missing lo
     expect(agyLoginState(home, {}).state).toBe("unknown");
     chmodSync(join(home, ".gemini", "antigravity-cli"), 0o755);
     // Reachable again: the same store reads as a login.
-    expect(geminiLoginState(home, {}).state).toBe("logged-in");
     expect(agyLoginState(home, {}).state).toBe("logged-in");
 
     mkdirSync(join(home, ".config", "goose"), { recursive: true });

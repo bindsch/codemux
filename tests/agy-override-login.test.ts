@@ -18,10 +18,10 @@ test("an agy caller home keeps the sign-in with keys set, and not under a provid
 });
 
 test("another harness links no native login under an override or with a key it is certain to use", () => {
-  expect(callerHarnessHomeLogin("gemini", {}, false, PLACE)).toBe("required");
-  expect(callerHarnessHomeLogin("gemini", {}, true, PLACE)).toBe("none");
-  expect(callerHarnessHomeLogin("gemini", KEYS, false, PLACE)).toBe("none");
-  expect(callerHarnessHomeLogin("gemini", KEYS, true, PLACE)).toBe("none");
+  expect(callerHarnessHomeLogin("cursor", {}, false, PLACE)).toBe("required");
+  expect(callerHarnessHomeLogin("cursor", {}, true, PLACE)).toBe("none");
+  expect(callerHarnessHomeLogin("cursor", { CURSOR_API_KEY: "synthetic-api-key" }, false, PLACE)).toBe("none");
+  expect(callerHarnessHomeLogin("cursor", { CURSOR_API_KEY: "synthetic-api-key" }, true, PLACE)).toBe("none");
   // A Codex session does not read the key (tests/caller-home-key-login.test.ts).
   expect(callerHarnessHomeLogin("codex", { CODEX_API_KEY: "synthetic-api-key" }, false, PLACE)).toBe("optional");
 });
@@ -50,11 +50,11 @@ test("the sandbox grant does not read the override's key either", () => {
 
 // Review of the 2.3.1 merge, finding 1: openCallerHarnessHome judged the
 // override again by itself and skipped agy's link.
-test("opening a caller home under a provider override links neither agy's nor gemini's sign-in", () => {
+test("opening a caller home under a provider override links neither agy's nor droid's sign-in", () => {
   const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/agy-override-home-")));
   try {
     for (const [agent, login] of [
-      ["agy", ".gemini/antigravity-cli/antigravity-oauth-token"], ["gemini", ".gemini/oauth_creds.json"],
+      ["agy", ".gemini/antigravity-cli/antigravity-oauth-token"], ["droid", ".factory/auth.json"],
     ] as const) {
       const sourceHome = join(root, agent, "operator");
       const cwd = join(root, agent, "work");

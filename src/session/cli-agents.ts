@@ -45,10 +45,6 @@ import {
   QWEN_SESSION_ID_PATTERN,
 } from "./qwen-session.js";
 import {
-  GEMINI_SESSION_FLOOR,
-  GEMINI_SESSION_ID_PATTERN,
-} from "./gemini-session.js";
-import {
   COPILOT_SESSION_FLOOR,
   COPILOT_SESSION_ID_PATTERN,
 } from "./copilot-session.js";
@@ -302,20 +298,6 @@ export const SESSION_AGENTS: Readonly<Partial<Record<AgentId, SessionAgentSuppor
     // (adapters/qwen.ts): no session-keyed state exists to relocate, so
     // the session runs hermetic with no private home — the opencode
     // rule, an honest null private_home.
-    hermetic: true,
-  },
-  gemini: {
-    approvals: "ask", approvalsNote: null,
-    denyNote: "ACP confirmations go to the caller where the approval mode asks (--auto low); a native policy file prevents automatic approvals in hermetic deny sessions",
-    denyRules: "hermetic",
-    floor: GEMINI_SESSION_FLOOR,
-    // Gemini 0.60.0 ACP session/cancel interrupts the active native prompt.
-    interrupt: true,
-    resumePattern: GEMINI_SESSION_ID_PATTERN,
-    resumeLabel: "UUID",
-    tools: true,
-    // The run path's GEMINI_CLI_HOME redirect (src/gemini-hermetic.ts),
-    // held for the session's lifetime.
     hermetic: true,
   },
   copilot: {

@@ -186,7 +186,7 @@ const KEY_ONLY_AGENTS: ReadonlySet<AgentId> = new Set<AgentId>(["aider", "zai"])
  * or a settings file of its private home), or a key or token variable
  * codemux passes through from the operator's environment
  * (ALLOWED_CREDENTIAL_ENV). The rule of this file applies to those
- * launches only. A harness on its own login (Claude, Qwen, Codex, Gemini,
+ * launches only. A harness on its own login (Claude, Qwen, Codex,
  * Antigravity, Copilot, ...) with no such variable set carries no key
  * codemux placed: its project commands load as the harness loads them,
  * on runs and sessions, with whatever its own login files give them. */

@@ -29,7 +29,7 @@ for (const [name, start] of [["aider", aider.startSession], ["opencode", opencod
   });
 }
 
-for (const agent of ["cursor", "droid", "pi", "qwen", "gemini", "copilot", "goose", "openhands", "cline"] as const) {
+for (const agent of ["cursor", "droid", "pi", "qwen", "copilot", "goose", "openhands", "cline"] as const) {
   test(`${agent}: shared turn engine never excuses a kill before process completion`, async () => {
     const child = fakeTurnProcess();
     Object.assign(child, { stopSignals: new SessionStopSignals() });

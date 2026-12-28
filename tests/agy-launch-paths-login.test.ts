@@ -177,8 +177,8 @@ test("the operator's settings do not change the grant either: with and without m
 
 test("a --harness-home agy session links the sign-in whatever keys are set; other agents keep their key rule", () => {
   for (const environment of ENVIRONMENTS) expect(callerHarnessHomeApiKeyAuth("agy", environment.keys)).toBe(false);
-  // The same key is still gemini's own authentication.
-  expect(callerHarnessHomeApiKeyAuth("gemini", { GEMINI_API_KEY: "synthetic-api-key" })).toBe(true);
+  // A key that is another harness's own authentication still counts there.
+  expect(callerHarnessHomeApiKeyAuth("cursor", { CURSOR_API_KEY: "synthetic-api-key" })).toBe(true);
 });
 
 test("only the operator's own flags withhold the sign-in", () => {

@@ -193,25 +193,6 @@ test("Aider: the offer to create a git repository is declined", () => {
   expect(whys[0]).toBe("answer the git repository question dialog");
 });
 
-const GEMINI_TRUST = ` │ Do you trust the files in this folder?                                                                             │
- │                                                                                                                    │
- │ Trusting a folder allows Gemini CLI to load its local configurations, including custom commands, hooks, MCP        │
- │ servers, agent skills, and settings. These configurations could execute code on your behalf or change the behavior │
- │ of the CLI.                                                                                                        │
- │                                                                                                                    │
- │ ● 1. Trust folder (project)                                                                                        │
- │   2. Trust parent folder (work)                                                                                    │
- │   3. Don't trust                                                                                                   │`;
-
-test("Gemini: the folder trust question takes its first entry, this folder only", () => {
-  const { writes, whys } = drive("gemini", [GEMINI_TRUST, " >   Type your message or @path/to/file"]);
-  expect(writes).toEqual(["\r", prompt, "\r"]);
-  expect(whys[0]).toBe("answer the workspace trust dialog");
-  // With the selection elsewhere the probe does not confirm it.
-  const moved = GEMINI_TRUST.replace("● 1. Trust folder", "  1. Trust folder").replace("  3. Don't trust", "● 3. Don't trust");
-  expect(drive("gemini", [moved]).whys).not.toContain("answer the workspace trust dialog");
-});
-
 const CLINE_NOTICE = `Introducing Cline Desktop
   A native app for working with open weights models. Use
   it with ClinePass and our free models, or BYOK.
@@ -235,19 +216,6 @@ const DROID_LOGIN = `│ Welcome to Factory CLI                                 
 If the link does not open automatically, please visit https://auth.factory.ai/device and enter code ABCD-EFGH to
 complete authentication.
 Waiting for authentication to complete...`;
-
-const GEMINI_AUTH = `│ ? Get started                                                                                                        │
-│   How would you like to authenticate for this project?                                                               │
-│   ● 1. Sign in with Google                                                                                           │
-│     2. Use Gemini API Key                                                                                            │
-│     3. Vertex AI                                                                                                     │
-│   (Use Enter to select)                                                                                              │`;
-
-test("Gemini's authentication question stops the probe before it types anything", () => {
-  const gemini = drive("gemini", [GEMINI_AUTH]);
-  expect(gemini.writes).toEqual([]);
-  expect(gemini.verdict).toEqual({ kind: "fail", reason: "the harness asks for a login" });
-});
 
 test("Goose's provider setup and Droid's login stop the probe before it types anything", () => {
   const goose = drive("goose", [GOOSE_SETUP]);
@@ -314,9 +282,9 @@ test("the screen grid keeps what stands on each row after moves, erases, and scr
 });
 
 // Review of 2026-12-11: with --cwd the probe answered the trust question for
-// the caller's directory, and Claude Code and Gemini keep that answer.
+// the caller's directory, and Claude Code keeps that answer.
 test("in a directory the caller named, a trust question stops the probe and nothing is typed", () => {
-  for (const agent of ["claude", "zai", "copilot", "gemini", "agy"] as const) {
+  for (const agent of ["claude", "zai", "copilot", "agy"] as const) {
     const own = tuiProbeScreens(agent, true), named = tuiProbeScreens(agent, false);
     expect(own.dialogs.some((dialog) => dialog.name.startsWith("workspace trust")), agent).toBe(true);
     expect(named.dialogs.some((dialog) => dialog.name.startsWith("workspace trust")), agent).toBe(false);

@@ -1,4 +1,5 @@
 import { withProviderNetTargets } from "./provider-net.js";
+import { unknownAgentMessage } from "./removed-agents.js";
 import {
   handleUnexpectedError,
   isScodeAvailable,
@@ -28,8 +29,6 @@ import { opencodeStrictRuntimeApplies, opencodeStrictRuntimeEnv } from "./openco
 import { runSandboxed } from "./cli-runtime.js";
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
-import type { GeminiAdapter } from "./adapters/gemini.js";
-import { prepareGeminiTuiLaunch } from "./gemini-tui.js";
 import { PiAdapter } from "./adapters/pi.js";
 import { preparePiTuiLaunch } from "./pi-launch.js";
 import type { ClineAdapter } from "./adapters/cline.js";
@@ -102,9 +101,7 @@ export function registerTuiCommand(
         if (!AGENT_IDS.includes(agentId)) {
           // One message, two lines: handleUnexpectedError prints it with the
           // "Error:" prefix, so the output matches the old console.error pair.
-          throw new UsageRefusalError(
-            `Unknown agent '${agentId}'\nAvailable agents: ${AGENT_IDS.join(", ")}`
-          );
+          throw new UsageRefusalError(unknownAgentMessage(agentId));
         }
 
         const parsedAutonomy = parseAutonomyOption(options.auto);
@@ -199,10 +196,7 @@ export function registerTuiCommand(
         // or scode (the version gate, the spawn) stay behind the
         // availability blocks below.
         const workdir = validateWorkingDirectory(options.cwd) ?? process.cwd();
-        const validateTui = adapter.id === "gemini" && enablePlaywrightMcp
-          ? (adapter as GeminiAdapter).validateTuiSettingsRequest.bind(adapter)
-          : adapter.validateTuiRequest.bind(adapter);
-        validateTui(
+        adapter.validateTuiRequest(
           model,
           workdir,
           autonomy,
@@ -279,10 +273,6 @@ export function registerTuiCommand(
           // having been omitted on purpose — so a scode without the flag
           // refuses the launch rather than run it stripped. The same rule
           // the run and session spawns apply (withKeepEnvExemption).
-          const geminiLaunch = adapter.id === "gemini" && enablePlaywrightMcp
-            ? prepareGeminiTuiLaunch(adapter as GeminiAdapter, { model, cwd: workdir, autonomy, effort, passthroughEnv,
-              enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) }, sandboxOptions)
-            : undefined;
           const piLaunch = adapter instanceof PiAdapter && enablePlaywrightMcp
             ? preparePiTuiLaunch(adapter, { model, cwd: workdir, autonomy, effort, passthroughEnv, enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) })
             : undefined;
@@ -293,18 +283,16 @@ export function registerTuiCommand(
             ? prepareKimiTuiLaunch(adapter, { model, cwd: workdir, autonomy, effort, passthroughEnv,
               enablePlaywrightMcp, sandboxed: true, printOnly: Boolean(options.printSandbox) }, sandboxOptions)
             : undefined;
-          // A strict Gemini, Qwen, or Kimi TUI runs from the private home
+          // A strict Qwen or Kimi TUI runs from the private home
           // its strict run uses (src/strict-tui-launch.ts).
-          const strictLaunch = !kimiLaunch && !geminiLaunch && strictTuiHomeApplies(agentId, sandboxOptions)
+          const strictLaunch = !kimiLaunch && strictTuiHomeApplies(agentId, sandboxOptions)
             ? prepareStrictTuiLaunch(adapter, sandboxOptions, { model, cwd: workdir, autonomy, effort, passthroughEnv, printOnly: Boolean(options.printSandbox) })
             : undefined;
           const preparedTui = strictLaunch ? { env: strictLaunch.env, finalize: strictLaunch.cleanup }
             : kimiLaunch ? { env: kimiLaunch.env, finalize: kimiLaunch.cleanup }
             : clineLaunch ? { env: clineLaunch.env, finalize: clineLaunch.cleanup } : piLaunch
             ? { env: piLaunch.env, finalize: piLaunch.cleanup }
-            : geminiLaunch
-              ? { env: geminiLaunch.env, finalize: geminiLaunch.cleanup }
-              : adapter.prepareTuiEnvironment(model, autonomy, effort, true, passthroughEnv, Boolean(options.printSandbox));
+            : adapter.prepareTuiEnvironment(model, autonomy, effort, true, passthroughEnv, Boolean(options.printSandbox));
           // The Claude family's browser socket directory: named for the
           // command and the scode argv, created only for a real launch,
           // removed with the rest of the launch's state.
@@ -328,10 +316,9 @@ export function registerTuiCommand(
           if (kimiLaunch?.playwrightCheck) nestedChecks.push(kimiLaunch.playwrightCheck);
           if (clineLaunch?.playwrightCheck) nestedChecks.push(clineLaunch.playwrightCheck);
           if (piLaunch?.playwrightCheck) nestedChecks.push(piLaunch.playwrightCheck);
-          if (geminiLaunch?.playwrightCheck) nestedChecks.push(geminiLaunch.playwrightCheck);
           const droidCommand = adapter instanceof DroidAdapter
             ? adapter.prepareTuiCommand(model, autonomy, effort, Boolean(options.printSandbox)) : undefined;
-          const command = droidCommand ?? strictLaunch?.command ?? kimiLaunch?.command ?? clineLaunch?.command ?? piLaunch?.command ?? geminiLaunch?.command ?? adapter.buildTuiCommand(
+          const command = droidCommand ?? strictLaunch?.command ?? kimiLaunch?.command ?? clineLaunch?.command ?? piLaunch?.command ?? adapter.buildTuiCommand(
             model,
             autonomy,
             effort,

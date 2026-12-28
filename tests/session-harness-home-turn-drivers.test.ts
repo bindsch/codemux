@@ -8,7 +8,6 @@ import { createTurnAgentDriver, TURN_AGENT_PROFILES, type TurnAgentDriverArmInpu
 import type { TurnAgentDriverOptions, TurnAgentId, TurnCommandInput } from "../src/session/turn-driver-types.js";
 import { buildCopilotRpcLaunch } from "../src/session/copilot-rpc-config.js";
 import { prepareCallerTurnContext } from "../src/session/turn-driver-caller-context.js";
-import { prepareGeminiSessionSettings } from "../src/session/gemini-settings.js";
 import { readRegistry } from "../src/session/registry.js";
 import * as spawn from "../src/session/spawn.js";
 import * as mcp from "../src/mcp.js";
@@ -18,7 +17,7 @@ import { engineSession, fakeTurnProcess, wireProfile } from "./helpers/session-t
 import { createFakeBinaryEnv } from "./helpers/cli.js";
 import { removeDir, tempWorkdir } from "./helpers/session-command.js";
 
-const AGENTS: TurnAgentId[] = ["copilot", "cursor", "droid", "gemini", "goose", "openhands", "pi", "qwen"];
+const AGENTS: TurnAgentId[] = ["copilot", "cursor", "droid", "goose", "openhands", "pi", "qwen"];
 const ID = "11111111-1111-4111-8111-111111111111";
 const override = { agent: "pi" as const, baseUrl: "https://provider.test/v1", apiKey: "synthetic", model: "model" };
 let saved: NodeJS.ProcessEnv;
@@ -124,7 +123,6 @@ describe("caller roots reach every turn driver", () => {
         expect(args).not.toContain("--no-context-files");
         expect(args).not.toContain("--no-custom-instructions");
         if (agent === "pi") expect(args).toContain("rpc");
-        if (agent === "gemini") expect(args).toContain("--acp");
         if (agent === "copilot") expect(args).toContain("--stdio");
         if (agent === "openhands") {
           expect(args).toContain("--override-with-envs");
@@ -171,7 +169,7 @@ describe("caller roots reach every turn driver", () => {
 
 describe("caller preparation preserves native customization", () => {
   test("preparation rejects a symlink ancestor before creating descendants outside the caller root", () => {
-    const caller = home("gemini");
+    const caller = home("droid");
     const outside = join(root, "outside");
     mkdirSync(outside);
     symlinkSync(outside, join(caller.dir, ".pi"));
@@ -207,7 +205,6 @@ describe("caller preparation preserves native customization", () => {
     const context = prepareCallerTurnContext({ agent, adapter: adapter(), request: { agent, prompt: "synthetic", effort: "high" },
       home: caller, override, model: "model", printOnly: true });
     context.piProviderAgentDir?.finalize();
-    context.geminiHermeticHome?.finalize();
     context.droidProviderSettings?.finalize();
     context.qwenEffortSettings?.finalize();
     expect(existsSync(caller.dir)).toBe(false);
@@ -242,20 +239,6 @@ describe("caller preparation preserves native customization", () => {
       home: caller, override: { ...override, model: undefined }, model: undefined })).toThrow("needs a model");
     prepareCallerTurnContext({ agent: "pi", adapter: adapter(), request: { agent: "pi", prompt: "" }, home: caller, override, model: undefined });
     expect(existsSync(join(caller.dir, ".pi", "agent", "models.json"))).toBe(true);
-  });
-
-  test("Gemini ordinary preparation leaves settings byte-identical", () => {
-    const caller = home("gemini");
-    const request = { agent: "gemini" as const, prompt: "" };
-    const prepared = prepareCallerTurnContext({ agent: "gemini", adapter: adapter(), request, home: caller, override: null, model: undefined });
-    const path = join(caller.dir, ".gemini", "settings.json");
-    const content = '{ "tools": { "core": ["caller-tool"] }, "skills": true }\n';
-    writeFileSync(path, content);
-    const result = prepareGeminiSessionSettings({ request, prepared, privateHome: caller.dir, override: null, callerOwned: true });
-    expect(result.geminiHome).toBe(caller.dir);
-    expect(readFileSync(path, "utf8")).toBe(content);
-    prepared.geminiHermeticHome?.finalize();
-    expect(existsSync(caller.dir)).toBe(true);
   });
 
   test("Droid and Qwen explicit settings stay beneath the caller root", () => {

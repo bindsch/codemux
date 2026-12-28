@@ -146,7 +146,6 @@ describe("CLI - List", () => {
     expect(stdout).toContain("cursor");
     expect(stdout).toContain("droid");
     expect(stdout).toContain("goose");
-    expect(stdout).toContain("gemini");
     expect(stdout).toContain("opencode");
     expect(stdout).toContain("pi");
     expect(stdout).toContain("qwen");
@@ -184,7 +183,6 @@ describe("CLI - Autonomy", () => {
     expect(stdout).toContain("| Agent | read-only | low | medium | high | Notes |");
     expect(stdout).toContain("| codex |");
     expect(stdout).toContain("| goose |");
-    expect(stdout).toContain("| gemini |");
     expect(stdout).toContain("| qwen |");
     expect(stdout).toContain("| pi |");
   });
@@ -207,7 +205,6 @@ describe("CLI - Verify", () => {
     expect(stdout).toContain("| cursor |");
     expect(stdout).toContain("| droid |");
     expect(stdout).toContain("| goose |");
-    expect(stdout).toContain("| gemini |");
     expect(stdout).toContain("| opencode |");
     expect(stdout).toContain("| pi |");
     expect(stdout).toContain("| qwen |");
@@ -305,7 +302,7 @@ describe("CLI - Doctor", () => {
     );
     expect(stdout).toContain("| claude | no |");
     expect(stdout).toContain("| NOT-INSTALLED |");
-    expect(stdout).toContain("Summary: 0 ok, 0 warn, 0 broken, 16 not installed");
+    expect(stdout).toContain("Summary: 0 ok, 0 warn, 0 broken, 15 not installed");
   });
 
   test("doctor reports the optional usage integration without requiring it", async () => {
@@ -365,7 +362,7 @@ describe("CLI - Doctor", () => {
     const fake = createFakeBinaryEnv({
       claude: `if [ "$1" = "--version" ]; then printf '2.1.300 (Claude Code)\\n'; fi`,
       codex: `if [ "$1" = "--version" ]; then printf 'codex-cli 0.165.0\\n'; fi`,
-      gemini: `if [ "$1" = "--version" ]; then printf 'gemini version 1.2.3\\n'; fi`,
+      qwen: `if [ "$1" = "--version" ]; then printf '0.24.0\\n'; fi`,
       goose: `if [ "$1" = "--version" ]; then printf 'goose version 1.0.0\\n'; fi`,
     });
     try {

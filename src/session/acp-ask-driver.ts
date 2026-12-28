@@ -29,7 +29,7 @@ import { emptyUsage } from "../result-envelope.js";
 import type { ResultUsageBlock } from "../types.js";
 import { ACP_END_REASONS, AcpAskTurn, acpChunkText, acpPromptDeliverable } from "./acp-ask.js";
 import { CallerPermissions, DEFAULT_PERMISSION_TIMEOUT_MS } from "./caller-permissions.js";
-import type { GeminiAcpPermission } from "./gemini-acp.js";
+import type { AcpPermission } from "./acp-transport.js";
 import type { MeterTally } from "./meter-tally.js";
 import type { SessionChildOutcome, SessionProcess } from "./process.js";
 import { buildEvent, buildInputAck, MAX_ID_CHARS, parseInputLine } from "./protocol.js";
@@ -55,10 +55,10 @@ export interface AcpAskAgent {
   /** Settings the server takes per ACP session. */
   configure?(call: (method: string, params: JsonObject) => Promise<JsonObject>, options: TurnAgentDriverOptions): Promise<void>;
   /** The `tool` and `input` of a `permission_request`. `calls` holds the turn's tool calls not yet finished, oldest first. */
-  subject(request: GeminiAcpPermission, calls: readonly AcpOpenCall[]): { tool: string; input: JsonObject };
+  subject(request: AcpPermission, calls: readonly AcpOpenCall[]): { tool: string; input: JsonObject };
   /** A request codemux answers itself with an allow, without asking the caller: a read inside the working directory
    * on a harness that asks about every call (asking-rule.ts). */
-  unasked?(request: GeminiAcpPermission, calls: readonly AcpOpenCall[], cwd: string): boolean;
+  unasked?(request: AcpPermission, calls: readonly AcpOpenCall[], cwd: string): boolean;
   /** The harness's own record of the usage so far, read before the turn's process starts and after it exits; null when it names none. */
   readUsage?(sessionId: string | null, options: TurnAgentDriverOptions): ResultUsageBlock | null;
   /** The turn's usage from two readings. */

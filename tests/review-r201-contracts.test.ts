@@ -32,7 +32,7 @@ test("session check help discloses all five canary sessions", () => {
 test("session sandbox preview references include the newer per-turn drivers", () => {
   const paragraph = read("docs/cli.md").split("On `session`,")[1]!.split("On `check`")[0]!;
   expect(paragraph).toContain("Cline"); expect(paragraph).toContain("OpenHands");
-  expect(read("src/session/cli-options.ts")).toContain("representative per-turn command for Aider, Cline, Copilot, Cursor, Droid, Gemini, Goose, Kimi, OpenCode, OpenHands, Pi, or Qwen");
+  expect(read("src/session/cli-options.ts")).toContain("representative per-turn command for Aider, Cline, Copilot, Cursor, Droid, Goose, Kimi, OpenCode, OpenHands, Pi, or Qwen");
 });
 
 test("budget capability reference includes Pi", () => {
@@ -73,7 +73,7 @@ test("preview release notes do not promise a quota check", () => {
 });
 
 test("RPC acknowledgment tests assert real event types with explicit counts", () => {
-  for (const path of ["tests/pi-rpc-driver.test.ts", "tests/gemini-acp-driver.test.ts"]) {
+  for (const path of ["tests/pi-rpc-driver.test.ts"]) {
     expect(read(path)).not.toContain('=== "input_ack"');
     expect(read(path)).toContain('"input_accepted", "input_rejected", "input_rejected", "input_rejected"');
   }

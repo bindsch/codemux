@@ -20,7 +20,6 @@ import { copilotSessionAutonomyFlags } from "../src/session/copilot-session.js";
 import { parseAiderPrompt } from "../src/session/aider-ask.js";
 import { DROID_ASK_AUTONOMY, droidAskPlan, droidOpenRequest } from "../src/session/droid-ask.js";
 import { buildDroidSessionCommand } from "../src/session/droid-session.js";
-import { geminiSessionAutonomyFlags } from "../src/session/gemini-session.js";
 import { GOOSE_ACP } from "../src/session/goose-acp.js";
 import { openCodeAcpPlan } from "../src/session/opencode-ask-driver.js";
 import { OPENHANDS_ACP } from "../src/session/openhands-acp.js";
@@ -68,7 +67,6 @@ const CHECKS: Record<AskingAgent, () => Verdicts | Promise<Verdicts>> = {
     expect(codexSessionPolicy("low", true, CWD)).toEqual({ sandbox: "read-only", approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly", networkAccess: false } });
     return BY_SETTING;
   },
-  gemini: () => { expect(geminiSessionAutonomyFlags("low")).toEqual(["--approval-mode", "default"]); return BY_SETTING; },
   qwen: () => { expect(qwenSessionAutonomyFlags("low")).toEqual(["--approval-mode", "default"]); return BY_SETTING; },
   copilot: () => { expect(copilotSessionAutonomyFlags("low")).toEqual(["--allow-tool", "read"]); return BY_SETTING; },
   cline: () => {

@@ -1,4 +1,5 @@
 import { isAbsolute, join } from "path";
+import { USAGE_CLIENTS, isRemovedAgent, removedAgentMessage } from "./removed-agents.js";
 import { homedir } from "os";
 import yaml from "js-yaml";
 import { AGENT_IDS } from "./types.js";
@@ -67,7 +68,6 @@ const DEFAULT_CONFIG: CodemuxConfig = {
     },
     "gemini-pro": {
       droid: "gemini-3.1-pro-preview",
-      gemini: "gemini-3.1-pro-preview",
       copilot: "gemini-3.1-pro-preview",
       cursor: "gemini-3.1-pro",
     },
@@ -76,7 +76,6 @@ const DEFAULT_CONFIG: CodemuxConfig = {
       // catalog serves gemini-3.6-flash; it pinned 3.5 through 0.11
       // while the rest of the table had moved on).
       droid: "gemini-3.6-flash",
-      gemini: "gemini-3.6-flash",
       copilot: "gemini-3.6-flash",
       cursor: "gemini-3.6-flash-high",
     },
@@ -89,6 +88,29 @@ const MAX_CONFIG_BYTES = 1024 * 1024;
 export const MAX_RUN_SLOTS = 256;
 const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/** Per removed agent, the configuration entries that still name it. */
+type IgnoredKeys = Map<string, string[]>;
+
+/** Whether an entry names a removed agent (removed-agents.ts). Such an entry
+ * is left out and noted: it must not keep the other agents from running. */
+function ignoreRemoved(ignored: IgnoredKeys, id: string, entry: string): boolean {
+  if (!isRemovedAgent(id)) return false;
+  ignored.set(id, [...(ignored.get(id) ?? []), entry]);
+  return true;
+}
+
+const warned = new Set<string>();
+
+/** One stderr warning per removed agent; the configuration can be loaded
+ * more than once in a process, and the warning is printed once. */
+function warnIgnored(configPath: string, ignored: IgnoredKeys): void {
+  for (const [id, entries] of ignored) {
+    const text = `Warning: ${configPath}: ignored ${entries.join(", ")}: ${removedAgentMessage(id)}`;
+    if (!warned.has(text)) console.error(text);
+    warned.add(text);
+  }
+}
+
 /** Parses the `quota` key: `false` disables the gate globally; a mapping
  * overrides the defaults per field; anything else is a configuration
  * error. The two percentages are finite numbers from 0 to 100; the timeout
@@ -96,7 +118,7 @@ const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
  * per-agent map ({default: 60, claude: 90}) — the gate passes it to the
  * process runner as milliseconds, and 0 or a fraction would make that
  * runner's own validation fire inside the gate's fail-open catch. */
-function parseQuotaConfig(value: unknown): QuotaPolicy | false {
+function parseQuotaConfig(value: unknown, ignored: IgnoredKeys): QuotaPolicy | false {
   if (value === undefined) return { ...DEFAULT_QUOTA_POLICY };
   if (value === false) return false;
   if (!isRecord(value)) {
@@ -130,9 +152,9 @@ function parseQuotaConfig(value: unknown): QuotaPolicy | false {
     }
     policy[key] = setting;
   }
-  const timeoutSeconds = parseQuotaTimeoutSeconds(value.timeoutSeconds);
+  const timeoutSeconds = parseQuotaTimeoutSeconds(value.timeoutSeconds, ignored);
   if (timeoutSeconds !== undefined) policy.timeoutSeconds = timeoutSeconds;
-  const spendsFrom = parseQuotaSpendsFrom(value.spendsFrom);
+  const spendsFrom = parseQuotaSpendsFrom(value.spendsFrom, ignored);
   if (spendsFrom !== undefined) policy.spendsFrom = spendsFrom;
   return policy;
 }
@@ -141,7 +163,7 @@ function parseQuotaConfig(value: unknown): QuotaPolicy | false {
  * agents the map does not name. An empty map and a map without a default
  * (when some agent is unnamed) are refused: both would silently fall back
  * mid-gate. */
-function parseQuotaTimeoutSeconds(value: unknown): QuotaPolicy["timeoutSeconds"] | undefined {
+function parseQuotaTimeoutSeconds(value: unknown, ignored: IgnoredKeys): QuotaPolicy["timeoutSeconds"] | undefined {
   if (value === undefined) return undefined;
   const bounds = `an integer from 1 to ${MAX_USAGE_TIMEOUT_SECONDS}`;
   const checkEntry = (key: string, seconds: unknown): number => {
@@ -171,6 +193,7 @@ function parseQuotaTimeoutSeconds(value: unknown): QuotaPolicy["timeoutSeconds"]
   }
   const map: QuotaTimeoutMap = {};
   for (const [key, seconds] of entries) {
+    if (ignoreRemoved(ignored, key, `quota.timeoutSeconds.${key}`)) continue;
     if (key !== "default" && !(AGENT_IDS as readonly string[]).includes(key)) {
       throw new ConfigError(`unknown quota timeoutSeconds agent '${key}'`);
     }
@@ -183,7 +206,8 @@ function parseQuotaTimeoutSeconds(value: unknown): QuotaPolicy["timeoutSeconds"]
  * the gate measures the account the run spends from when the harness's
  * own client cannot. */
 function parseQuotaSpendsFrom(
-  value: unknown
+  value: unknown,
+  ignored: IgnoredKeys
 ): Partial<Record<AgentId, string>> | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) {
@@ -193,14 +217,15 @@ function parseQuotaSpendsFrom(
   }
   const mapped: Partial<Record<AgentId, string>> = {};
   for (const [agentId, client] of Object.entries(value)) {
+    if (ignoreRemoved(ignored, agentId, `quota.spendsFrom.${agentId}`)) continue;
     if (!(AGENT_IDS as readonly string[]).includes(agentId)) {
       throw new ConfigError(`unknown quota spendsFrom agent '${agentId}'`);
     }
-    // usagemux client names are agent ids; an unknown name would reach
-    // usagemux, come back unreadable, and let the gate proceed (review 41).
-    if (typeof client !== "string" || !(AGENT_IDS as readonly string[]).includes(client)) {
+    // An unknown name would reach usagemux, come back unreadable, and let
+    // the gate proceed (review 41).
+    if (typeof client !== "string" || !USAGE_CLIENTS.includes(client)) {
       throw new ConfigError(
-        `quota spendsFrom for ${agentId} must name a usagemux client (one of ${AGENT_IDS.join(", ")})`
+        `quota spendsFrom for ${agentId} must name a usagemux client (one of ${USAGE_CLIENTS.join(", ")})`
       );
     }
     mapped[agentId as AgentId] = client;
@@ -253,7 +278,8 @@ function cloneConfig(config: CodemuxConfig): CodemuxConfig {
 
 function mergeModelMappings(
   defaults: CodemuxConfig["models"],
-  userModels: unknown
+  userModels: unknown,
+  ignored: IgnoredKeys
 ): CodemuxConfig["models"] {
   const merged = cloneModels(defaults);
   if (userModels === undefined) {
@@ -275,6 +301,7 @@ function mergeModelMappings(
       ...(defaults[alias] ?? {}),
     };
     for (const [agentId, modelName] of Object.entries(mapping)) {
+      if (ignoreRemoved(ignored, agentId, `models.${alias}.${agentId}`)) continue;
       if (!(AGENT_IDS as readonly string[]).includes(agentId)) {
         throw new ConfigError(`model alias '${alias}' references unknown agent '${agentId}'`);
       }
@@ -330,6 +357,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
 
     const configuredDefaultAgent = userConfig.defaultAgent;
     let defaultAgent = DEFAULT_CONFIG.defaultAgent;
+    const ignored: IgnoredKeys = new Map();
     if (configuredDefaultAgent !== undefined) {
       if (
         typeof configuredDefaultAgent === "string" &&
@@ -337,14 +365,15 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
       ) {
         defaultAgent = configuredDefaultAgent as AgentId;
       } else {
+        const removed = typeof configuredDefaultAgent === "string" ? removedAgentMessage(configuredDefaultAgent) : null;
         throw new ConfigError(
-          `invalid defaultAgent '${String(configuredDefaultAgent)}'`
+          removed === null ? `invalid defaultAgent '${String(configuredDefaultAgent)}'` : `defaultAgent: ${removed}`
         );
       }
     }
 
-    const models = mergeModelMappings(DEFAULT_CONFIG.models, userConfig.models);
-    const quota = parseQuotaConfig(userConfig.quota);
+    const models = mergeModelMappings(DEFAULT_CONFIG.models, userConfig.models, ignored);
+    const quota = parseQuotaConfig(userConfig.quota, ignored);
     const runSlots = userConfig.runSlots;
     if (
       runSlots !== undefined &&
@@ -371,6 +400,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
       throw new ConfigError("claudeSharedLoginConcurrency must be a whole number from 0 to 1024 (0 means no limit)");
     }
 
+    warnIgnored(configPath, ignored);
     return {
       defaultAgent,
       models,
