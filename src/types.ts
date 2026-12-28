@@ -260,6 +260,10 @@ export interface CodemuxResultBlock {
   budget?: { limit_usd: number; spent_usd: number; cost_source: "provider-meter" | "price-table" | "stated-price"; requests: number };
   /** Present only on a run with `--events-out`: the two files and what the normalized one holds (src/events-out.ts). */
   events?: import("./events-out.js").EventsReport;
+  /** Set only on codemux's own envelope for a run that timed out waiting
+   * for a run slot or in the checks after it (failure_code
+   * run_slot_timeout or preflight_timeout): the timeout, in seconds. */
+  timeout_seconds?: number | null;
 }
 
 export interface AdapterCapabilities {
@@ -351,4 +355,7 @@ export interface CodemuxConfig {
     [alias: string]: ModelMapping;
   };
   quota: QuotaPolicy | false;
+  /** Per-user cap on concurrent `run` launches on this machine
+   * (src/run-slots.ts); absent means no cap. */
+  runSlots?: number;
 }

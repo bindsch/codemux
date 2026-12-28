@@ -128,13 +128,16 @@ test("launcher: the console script's interpreter runs the helper, isolated, with
   setLitellmResolverForTests(runLitellmHelper);
   const { bin, record } = installed("aider", "{\"codemux_own_route\": {\"entries\": [{\"model\": \"gpt-4o\", \"provider\": \"openai\", \"upstream\": \"https://api.openai.com/v1\"}]}}");
   const cwd = mkdtempSync(join(root, "cwd-"));
-  const answer = resolveLitellm({ script: "aider", environment: { PATH: bin, HOME: "/home/someone", OPENAI_API_KEY: "k" }, cwd,
+  // A HOME that exists: on macOS the guarded spawn links the account keychain into the child's
+  // HOME before it starts the helper, and refuses a HOME it cannot create (/home is not writable there).
+  const home = mkdtempSync(join(root, "home-"));
+  const answer = resolveLitellm({ script: "aider", environment: { PATH: bin, HOME: home, OPENAI_API_KEY: "k" }, cwd,
     aider: { model: "gpt-4o", settings_file: "/s.yml", isolated: false } });
   expect(answer).toEqual({ entries: [{ model: "gpt-4o", provider: "openai", upstream: "https://api.openai.com/v1" }] });
   const seen = readFileSync(record, "utf8");
   expect(seen.split("\n").slice(0, 2)).toEqual(["-I", LITELLM_HELPER_PATH]);
   expect(seen).toContain("{\"aider\":{\"model\":\"gpt-4o\",\"settings_file\":\"/s.yml\",\"isolated\":false}}");
-  expect(seen).toContain("---HOME=/home/someone KEY=k OTHER=");
+  expect(seen).toContain(`---HOME=${home} KEY=k OTHER=`);
 });
 
 test("launcher: no installed harness is null; a helper that fails or prints no answer is a reason", () => {

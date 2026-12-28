@@ -111,6 +111,7 @@ export function malformedToolPage(result: Json): string | null {
 export class McpStdioClient {
   private proc: ReturnType<typeof Bun.spawn> | null = null;
   private target: TerminationTarget | null = null;
+  private readonly readers: { cancel(): Promise<void> }[] = [];
   private nextId = 0;
   private closed = false;
   /** Why the server can answer nothing more: it exited, or its pipes failed. */
@@ -227,7 +228,7 @@ export class McpStdioClient {
 
   private async drain(stream: ReadableStream<Uint8Array>): Promise<void> {
     const decoder = new TextDecoder();
-    try { for await (const chunk of stream) this.stderrTail = (this.stderrTail + decoder.decode(chunk, { stream: true })).slice(-2000); }
+    try { for await (const chunk of this.chunks(stream)) this.stderrTail = (this.stderrTail + decoder.decode(chunk, { stream: true })).slice(-2000); }
     catch { /* the server closed its stderr */ }
   }
 
@@ -260,7 +261,7 @@ export class McpStdioClient {
       else entry.resolve(message.result as Json);
     };
     try {
-      for await (const chunk of stream) for (const line of split(chunk)) take(line);
+      for await (const chunk of this.chunks(stream)) for (const line of split(chunk)) take(line);
       // A last message without a newline is read like the others (review 29).
       let last: string | null;
       try { last = frames.end(); } catch { throw new Error("the tool server sent a message that is not valid UTF-8"); }
@@ -273,12 +274,27 @@ export class McpStdioClient {
     this.fatal(this.exit ?? new Error("the tool server closed its output"));
   }
 
-  /** Stops the server and every process it started. */
+  /** The chunks of an output stream, until its end or closeSync. */
+  private async *chunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+    const reader = stream.getReader();
+    this.readers.push(reader);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  }
+
+  /** Stops the server and every process it started. A server the SIGKILL
+   * does not end, or a process that left its group and holds a pipe, does
+   * not keep codemux from exiting. */
   closeSync(): void {
     if (this.closed) return;
     this.closed = true;
     process.off("exit", this.onExit);
     if (this.target !== null) signalProcess(this.target, "SIGKILL", "tree");
+    this.proc?.unref();
+    for (const reader of this.readers) reader.cancel().catch(() => {});
     this.failAll(new Error("the tool server is closed"));
   }
 

@@ -57,7 +57,6 @@ test("missing security preferences get no grant and no file creation", () => {
 test.each([
   ["claude", { ANTHROPIC_API_KEY: "synthetic" }], ["claude", { ANTHROPIC_BASE_URL: "http://127.0.0.1" }],
   ["claude", { ANTHROPIC_AUTH_TOKEN: "synthetic" }], ["claude", { CLAUDE_CODE_OAUTH_TOKEN: "synthetic" }],
-  ["agy", { GEMINI_API_KEY: "synthetic" }], ["agy", { GOOGLE_API_KEY: "synthetic" }],
   ["zai", {}], ["codex", {}],
 ] as const)("%s alternative authentication never receives native grants", (agentId, env) => {
   const argv = build({ agentId, loginStore: true }, env);
@@ -81,9 +80,21 @@ test.each([
   expect(sandboxLoginUnavailable({ agentId, loginStore: true }, env, "darwin")).toBe(false);
 });
 
-test.each(["claude", "agy"] as const)(
+test.each([{ GEMINI_API_KEY: "synthetic" }, { GOOGLE_API_KEY: "synthetic" }])(
+  "agy with %o is on the operator login like agy without a key (2.3.0)", (env) => {
+    // The key is never agy's route: the opt-in grants, and without it the
+    // notice explains the sandbox, kept through a scrub or not.
+    for (const extra of [{}, { scrubEnv: true as const }, { scrubEnv: true as const, keepEnv: Object.keys(env) }]) {
+      expect(build({ agentId: "agy", loginStore: true, ...extra }, env)).toContain("--login-store");
+      expect(build({ agentId: "agy", ...extra }, env)).toContain("--no-login-store");
+      expect(sandboxLoginUnavailable({ agentId: "agy", ...extra }, env, "darwin")).toBe(true);
+      expect(sandboxLoginUnavailable({ agentId: "agy", loginStore: true, ...extra }, env, "darwin")).toBe(false);
+    }
+  });
+
+test.each(["claude"] as const)(
   "%s decides on the post-scrub environment: a scrubbed ambient key is not authentication", (agentId) => {
-    const key = agentId === "agy" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY";
+    const key = "ANTHROPIC_API_KEY";
     const env = { [key]: "synthetic" };
     const scrub = { agentId, scrubEnv: true as const };
     // The scrub removes the ambient key, so the run is operator-login:

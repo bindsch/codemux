@@ -6,7 +6,8 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ReadableStreamDefaultReader } from "node:stream/web";
-import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, signalProcess } from "../../src/process-runner.js";
+import { signalProcess } from "../../src/process-runner.js";
+import { terminationBounds } from "../../src/process-runner-exit.js";
 import { createTerminationTarget, waitForDescendantsGrace, type TerminationTarget } from "../../src/process-tree.js";
 import { isQuotaRefusalTrailer, providerQuotaRefusal } from "./quota.js";
 import { spawnGuarded } from "../../src/guarded-spawn.js";
@@ -133,6 +134,9 @@ export class ProbeRunner {
   private readonly active = new Map<TerminationTarget, (reason: string) => void>();
   interrupted: NodeJS.Signals | undefined;
 
+  /** `environment` is what every probe child gets, under the probe's own variables. */
+  constructor(private readonly environment: Record<string, string | undefined> = process.env) {}
+
   interrupt(signal: NodeJS.Signals): void {
     const repeated = this.interrupted !== undefined;
     this.interrupted ??= signal;
@@ -174,10 +178,9 @@ export class ProbeRunner {
     try {
       proc = spawnGuarded(command, {
         cwd: ROOT, stdin: stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe", detached: true,
-        // No `env` key inherits this process's environment; a probe with
-        // its own variables gets them merged over that, never a stripped
-        // environment (the probes are codemux runs, which need PATH).
-        ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+        // Always stated: without an `env` key Bun hands the child the
+        // environment this process started with.
+        env: { ...this.environment, ...env },
       });
     } catch {
       return failed("could not start the probe command");
@@ -200,13 +203,15 @@ export class ProbeRunner {
     const stop = (message: string): void => {
       if (reason) return;
       reason = message;
-      deadline = performance.now() + FORCE_KILL_DELAY_MS;
-      killTimer = setTimeout(() => signalProcess(target, "SIGKILL", "tree"), FORCE_KILL_DELAY_MS);
+      const { forceKillMs, giveUpMs } = terminationBounds(); // one read: the three waits agree
+      deadline = performance.now() + forceKillMs;
+      killTimer = setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillMs);
       giveUpTimer = setTimeout(() => {
         void stdoutReader.cancel().catch(ignoreRejection);
         void stderrReader.cancel().catch(ignoreRejection);
         giveUpExit();
-      }, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
+        proc.unref(); // a child still there must not keep the gate running
+      }, giveUpMs);
       signalProcess(target, "SIGTERM", "tree");
     };
     this.active.set(target, stop);
@@ -304,6 +309,8 @@ export class ProbeRunner {
     }, stdoutPath);
     let stderr = "";
     let pendingLine = "";
+    const agent = command[command.indexOf("-a") + 1]; // the probed harness, in every gate command
+    let previousLine = "";
     const finishLine = (): void => {
       const line = pendingLine;
       pendingLine = "";
@@ -316,8 +323,9 @@ export class ProbeRunner {
       if (!/^Warning:/i.test(trimmed)) {
         const refusal = providerQuotaRefusal(trimmed);
         if (refusal !== null) quotaRefusal = refusal;
-        else if (quotaRefusal !== null && !isQuotaRefusalTrailer(trimmed)) quotaRefusal = null;
+        else if (quotaRefusal !== null && !isQuotaRefusalTrailer(trimmed, { agent, previousLine })) quotaRefusal = null;
       }
+      previousLine = trimmed;
       if (/^Warning:/.test(trimmed)) {
         if (warnings.length < STDERR_WARNING_CAP) warnings.push(escapeControls(trimmed).slice(0, STDERR_LIMIT));
       } else if (!stderr) {

@@ -16,7 +16,11 @@ import type { AgentId } from "./types.js";
 
 /** Per harness, the credential variables a caller-owned home may authenticate with. */
 export const HARNESS_AUTH_ENV_NAMES: Readonly<Record<AgentId, readonly string[]>> = {
-  agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  // agy: none. A key is never agy's authentication (sandbox-login-policy.ts),
+  // so it is not a name codemux injects for a caller-owned home: it reaches
+  // the child, or is scrubbed, under the ordinary environment rules. The two
+  // Google key names stay credential names through the gemini entry.
+  agy: [],
   aider: ["ANTHROPIC_API_KEY", "AZURE_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
     "GROQ_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"],
   claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], cline: [],

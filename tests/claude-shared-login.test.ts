@@ -206,11 +206,12 @@ test("an interactive wait takes the same stop interval", async () => {
 
 test("both headless spawn sites and both interactive ones go through the shared-login policy", async () => {
   const source = (path: string) => Bun.file(join(import.meta.dir, "..", path)).text();
+  // Both sites start the harness through runWithStderrStopRetry, which passes these options to runCapturedCommand.
   expect(await source("src/launch/direct.ts")).toMatch(
-    /withSharedClaudeLogin\(\{ agentId: adapter\.id, sandboxed: false, env \}, request\.timeoutMs,\s*\(\{ guardEnv, \.\.\.budget \}\) => withKimiPrivateState\([^]*?runCapturedCommand\(command, \{\s*cwd,\s*env: guardEnv === undefined \? env : \{ \.\.\.env, \.\.\.guardEnv \},[^]*?\.\.\.budget,/);
+    /withSharedClaudeLogin\(\{ agentId: adapter\.id, sandboxed: false, env \}, request\.timeoutMs,\s*\(\{ guardEnv, \.\.\.budget \}\) => withKimiPrivateState\([^]*?runWithStderrStopRetry\(command, \{\s*cwd,\s*env: guardEnv === undefined \? env : \{ \.\.\.env, \.\.\.guardEnv \},[^]*?\.\.\.budget,/);
   const runtime = await source("src/cli-runtime.ts");
   expect(runtime).toMatch(
-    /withSharedClaudeLogin\(\{ agentId: effectiveSandboxOptions\?\.agentId, sandboxed: true,\s*sandboxOptions: effectiveSandboxOptions, env: extraEnv \?\? process\.env \}, timeoutMs,\s*\(\{ guardEnv, \.\.\.budget \}\) => withKimiPrivateState\([^]*?runCapturedCommand\(scodeCmd, \{[^]*?env: guardEnv === undefined \? env : \{ \.\.\.env, \.\.\.guardEnv \},[^]*?\.\.\.budget,/);
+    /withSharedClaudeLogin\(\{ agentId: effectiveSandboxOptions\?\.agentId, sandboxed: true,\s*sandboxOptions: effectiveSandboxOptions, env: extraEnv \?\? process\.env \}, timeoutMs,\s*\(\{ guardEnv, \.\.\.budget \}\) => withKimiPrivateState\([^]*?runWithStderrStopRetry\(scodeCmd, \{[^]*?env: guardEnv === undefined \? env : \{ \.\.\.env, \.\.\.guardEnv \},[^]*?\.\.\.budget,/);
   expect(runtime).toMatch(/guardedWait\(spawnSandboxChild, undefined, sharedLoginGraceMs\(/);
   expect(await source("src/adapters/interactive.ts")).toMatch(/sharedLoginGraceMs\(\{ agentId: this\.id, sandboxed: false, env \}\)/);
   // Both halves of a session spawn lay the refresh guard's variables over the child's environment.

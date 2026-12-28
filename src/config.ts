@@ -85,6 +85,8 @@ const DEFAULT_CONFIG: CodemuxConfig = {
 };
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
+/** The largest `runSlots` value (src/run-slots.ts). */
+export const MAX_RUN_SLOTS = 256;
 const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** Parses the `quota` key: `false` disables the gate globally; a mapping
@@ -245,6 +247,7 @@ function cloneConfig(config: CodemuxConfig): CodemuxConfig {
     ...(config.claudeSharedLoginConcurrency === undefined ? {} : { claudeSharedLoginConcurrency: config.claudeSharedLoginConcurrency }),
     models: cloneModels(config.models),
     quota: config.quota === false ? false : { ...config.quota },
+    ...(config.runSlots === undefined ? {} : { runSlots: config.runSlots }),
   };
 }
 
@@ -317,7 +320,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
     }
     const userConfig = parsed ?? {};
     const unknownKeys = Object.keys(userConfig).filter(
-      (key) => key !== "defaultAgent" && key !== "models" && key !== "quota" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore" && key !== "sandboxAllowRo" && key !== "claudeSharedLoginConcurrency"
+      (key) => key !== "defaultAgent" && key !== "models" && key !== "quota" && key !== "runSlots" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore" && key !== "sandboxAllowRo" && key !== "claudeSharedLoginConcurrency"
     );
     if (unknownKeys.length > 0) {
       throw new ConfigError(
@@ -342,6 +345,13 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
 
     const models = mergeModelMappings(DEFAULT_CONFIG.models, userConfig.models);
     const quota = parseQuotaConfig(userConfig.quota);
+    const runSlots = userConfig.runSlots;
+    if (
+      runSlots !== undefined &&
+      (typeof runSlots !== "number" || !Number.isInteger(runSlots) || runSlots < 1 || runSlots > MAX_RUN_SLOTS)
+    ) {
+      throw new ConfigError(`runSlots must be an integer from 1 to ${MAX_RUN_SLOTS}`);
+    }
     if (userConfig.sandboxLoginStore !== undefined && typeof userConfig.sandboxLoginStore !== "boolean") {
       throw new ConfigError("sandboxLoginStore must be a boolean");
     }
@@ -365,6 +375,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
       defaultAgent,
       models,
       quota,
+      ...(runSlots === undefined ? {} : { runSlots: runSlots as number }),
       ...(sharedLogin === undefined ? {} : { claudeSharedLoginConcurrency: sharedLogin as number }),
       ...(allowRo === undefined ? {} : { sandboxAllowRo: [...(allowRo as string[])] }),
       ...(userConfig.sandboxLoginStore === undefined ? {} : { sandboxLoginStore: userConfig.sandboxLoginStore as boolean }),

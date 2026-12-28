@@ -2,7 +2,7 @@
 // every agy sandbox on the operator login is granted that one file by exact
 // path, on every platform, without --sandbox-login-store (review round 3).
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGY_FILE_TOKEN } from "../src/agy-auth.js";
 import { applyAgyIsolationSandboxBlocks } from "../src/launch/agy-isolation-sandbox.js";
@@ -44,15 +44,20 @@ test.each(["darwin", "linux"] as const)(
   });
 
 test.each(["darwin", "linux"] as const)(
-  "%s: untrusted trust, --sandbox-no-login-store and an API key withhold the file token", (platform) => {
+  "%s: only untrusted trust and --sandbox-no-login-store withhold the file token; an API key does not (2.3.0)", (platform) => {
     for (const [options, env] of [
       [isolated({ trust: "untrusted" }), {}],
       [isolated({ noLoginStore: true }), {}],
       [isolated({ loginStore: true, noLoginStore: true }), {}],
-      [isolated(), { GEMINI_API_KEY: "synthetic" }],
-      [isolated(), { GOOGLE_API_KEY: "synthetic" }],
+      [isolated({ noLoginStore: true }), { GEMINI_API_KEY: "synthetic" }],
     ] as const) {
       expect(build(options, platform, env)).not.toContain(token);
+    }
+    // A key in the environment is never agy's route: the grant is the one
+    // a launch without the key gets, argument for argument.
+    for (const env of [{ GEMINI_API_KEY: "synthetic" }, { GOOGLE_API_KEY: "synthetic" }]) {
+      expect(build(isolated(), platform, env)).toEqual(build(isolated(), platform));
+      expect(values(build(isolated(), platform, env), "--allow")).toEqual([privateHome, token]);
     }
   });
 
@@ -69,7 +74,7 @@ test.each(["darwin", "linux"] as const)(
       [{ agentId: "agy", noLoginStore: true }, {}],
       [{ agentId: "agy", loginStore: true, noLoginStore: true }, {}],
       [{ agentId: "agy", trust: "untrusted" }, {}],
-      [{ agentId: "agy" }, { GEMINI_API_KEY: "synthetic" }],
+      [{ agentId: "agy", noLoginStore: true }, { GEMINI_API_KEY: "synthetic" }],
     ] as const) {
       const argv = build(options, platform, env);
       expect(values(argv, "--block")).toEqual([token]);
@@ -101,10 +106,72 @@ test("a caller's own block over the token wins over the default grant and is ref
   expect(() => build({ agentId: "agy", loginStore: true, blockPaths: [token] }, "linux")).toThrow("--sandbox-block");
 });
 
-test("the token decision is made on the delivered environment", () => {
+test("the token decision does not depend on the environment: a key, kept or scrubbed, changes nothing (2.3.0)", () => {
   expect(grantsAgyFileToken({ agentId: "agy" }, {})).toBe(true);
+  expect(grantsAgyFileToken({ agentId: "agy" }, { GEMINI_API_KEY: "synthetic" })).toBe(true);
   expect(grantsAgyFileToken({ agentId: "agy", scrubEnv: true }, { GEMINI_API_KEY: "synthetic" })).toBe(true);
   expect(grantsAgyFileToken({ agentId: "agy", scrubEnv: true, keepEnv: ["GEMINI_API_KEY"] },
-    { GEMINI_API_KEY: "synthetic" })).toBe(false);
+    { GEMINI_API_KEY: "synthetic" })).toBe(true);
   expect(grantsAgyFileToken({ agentId: "claude" }, {})).toBe(false);
+});
+
+test.each(["darwin", "linux"] as const)("%s: only a regular token file is granted; a directory or a link to one refuses (review agy6)", (platform) => {
+  // The allow is recursive: a directory at the token path would hand the sandbox the tree.
+  const other = join(root, "not-a-file");
+  const otherToken = join(other, AGY_FILE_TOKEN);
+  const elsewhere = join(root, "elsewhere");
+  mkdirSync(join(other, ".gemini/antigravity-cli"), { recursive: true });
+  mkdirSync(elsewhere, { recursive: true });
+  const env = { HOME: other, GEMINI_API_KEY: "synthetic" };
+  for (const plant of [() => mkdirSync(otherToken), () => symlinkSync(elsewhere, otherToken)]) {
+    plant();
+    expect(() => build({ agentId: "agy" }, platform, env)).toThrow("is not a regular file");
+    expect(() => build({ agentId: "agy", loginStore: true }, platform, env)).toThrow("is not a regular file");
+    // Where no grant is made there is nothing to refuse: the path is blocked instead.
+    const withheld = build({ agentId: "agy", noLoginStore: true }, platform, env);
+    expect(values(withheld, "--allow")).not.toContain(otherToken);
+    expect(values(withheld, "--block")).toEqual([otherToken]);
+    rmSync(otherToken, { recursive: true });
+  }
+  // A link to a regular file is followed only to an agy token file (a nested
+  // home links its token to the operator's); a link to any other file is
+  // refused, inside ~/.gemini or not (the grant is read-write); a dangling link
+  // grants nothing; a link that loops or a parent that is a file is a
+  // refusal with the path, not a raw Node error (final agy review).
+  // The check canary's layout: a scratch home whose token links to another home's token.
+  mkdirSync(join(elsewhere, ".gemini/antigravity-cli"), { recursive: true });
+  writeFileSync(join(elsewhere, AGY_FILE_TOKEN), "synthetic token");
+  symlinkSync(join(elsewhere, AGY_FILE_TOKEN), otherToken);
+  expect(values(build({ agentId: "agy" }, platform, env), "--allow")).toEqual([otherToken]);
+  rmSync(otherToken);
+  // A `.gemini` that is a link to a directory of another name still holds the token (final review).
+  const dotfiles = join(root, "dotfiles-gemini");
+  rmSync(join(other, ".gemini"), { recursive: true });
+  mkdirSync(join(dotfiles, "antigravity-cli"), { recursive: true });
+  writeFileSync(join(dotfiles, "antigravity-cli/antigravity-oauth-token"), "synthetic token");
+  symlinkSync(dotfiles, join(other, ".gemini"));
+  expect(values(build({ agentId: "agy" }, platform, env), "--allow")).toEqual([otherToken]);
+  rmSync(join(other, ".gemini"));
+  rmSync(dotfiles, { recursive: true });
+  mkdirSync(join(other, ".gemini/antigravity-cli"), { recursive: true });
+  for (const target of [join(elsewhere, "real-token"), join(other, ".gemini/settings.json")]) {
+    writeFileSync(target, "synthetic other file");
+    symlinkSync(target, otherToken);
+    expect(() => build({ agentId: "agy" }, platform, env)).toThrow("which is not an agy token file");
+    rmSync(otherToken);
+  }
+  symlinkSync(otherToken, otherToken);
+  expect(() => build({ agentId: "agy" }, platform, env)).toThrow(/ELOOP/);
+  expect(() => build({ agentId: "agy", loginStore: true }, platform, env)).toThrow(/ELOOP/);
+  rmSync(otherToken);
+  rmSync(join(other, ".gemini/antigravity-cli"), { recursive: true });
+  writeFileSync(join(other, ".gemini/antigravity-cli"), "a file where the directory belongs");
+  expect(() => build({ agentId: "agy" }, platform, env)).toThrow(/ENOTDIR/);
+  expect(() => build({ agentId: "agy", loginStore: true }, platform, env)).toThrow(/ENOTDIR/);
+  rmSync(join(other, ".gemini/antigravity-cli"));
+  mkdirSync(join(other, ".gemini/antigravity-cli"));
+  symlinkSync(join(elsewhere, "missing"), otherToken);
+  expect(values(build({ agentId: "agy" }, platform, env), "--allow")).toEqual([]);
+  rmSync(other, { recursive: true });
+  rmSync(elsewhere, { recursive: true });
 });

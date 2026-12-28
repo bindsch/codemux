@@ -8,6 +8,7 @@
 import { PARITY_FEATURES, type ParityFeature } from "../../src/parity/features.js";
 import type { CandidateLimitations } from "./facts.js";
 import { runCapturedCommand } from "../../src/process-runner.js";
+import { internalBoundMs } from "../../src/throttle.js";
 import { AGENT_IDS, type AgentId } from "../../src/types.js";
 import { harnessFacts, type HarnessFacts } from "./probes.js";
 import type { ContractHarness } from "./contracts.js";
@@ -202,7 +203,7 @@ export async function discoverCandidate(
     runCapturedCommand(command, {
       cwd: process.cwd(),
       env: process.env as Record<string, string>,
-      timeoutMs: 60_000,
+      timeoutMs: internalBoundMs(60_000),
     })
 ): Promise<CandidateDiscovery> {
   assertCandidateVersion(stamp, expectedVersion, codemux, allowMismatch);

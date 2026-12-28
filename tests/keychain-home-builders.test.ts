@@ -145,7 +145,7 @@ describe.skipIf(!accountHasLoginKeychain())("every private-home builder links th
     for (const environment of [{ GEMINI_API_KEY: "synthetic" }, {}]) {
       const base = root();
       const home = dir(base, "private");
-      populateAgySessionPrivateHome(home, { environment: { HOME: dir(base, "operator"), ...environment }, scrubbing: false });
+      populateAgySessionPrivateHome(home, { environment: { HOME: dir(base, "operator"), ...environment } });
       expectResolves(home);
     }
   });

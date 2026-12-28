@@ -4,6 +4,7 @@ import { ExperimentFailure, ExperimentFailureCode as Code, toolResultDeliveredRe
   type ExperimentRecord, type ExperimentUsage } from "./experiment-records.js";
 import type { JsonObject } from "./experiment-server.js";
 import { experimentToolTimeoutSeconds } from "./experiment-mcp.js";
+import { loopOnlyCall } from "./experiment-kimi-loop-only.js";
 
 export interface KimiNativeCall {
   callId: string; name: string; input: unknown; qualified: string; item: JsonObject;
@@ -27,6 +28,17 @@ interface Step {
   lateContent?: boolean;
 }
 
+/** Kimi 2.6.0 and newer, seen up to 2.11.0, write both versions as
+ * `<major>.<minor>`, from 1.5 on. A value of another form, a protocol below
+ * 1.5, or a minimum above the protocol is no metadata line of theirs. */
+function metadataOfMessageFreeLog(line: JsonObject): boolean {
+  const [protocol, minimum] = [line.protocol_version, line.min_protocol_version].map((value) => {
+    const parts = typeof value === "string" ? /^(\d{1,4})\.(\d{1,4})$/.exec(value) : null;
+    return parts === null ? null : Number(parts[1]) * 10_000 + Number(parts[2]);
+  });
+  return protocol != null && minimum != null && protocol >= 10_005 && minimum <= protocol;
+}
+
 export class KimiWireParser {
   readonly calls: KimiNativeCall[] = [];
   private byId = new Map<string, KimiNativeCall>();
@@ -35,10 +47,15 @@ export class KimiWireParser {
   private verified?: Step[];
   private assistants: JsonObject[] = [];
   private inventorySeen = false;
-  /** The wire log's own protocol version, from its metadata record. */
-  private protocol?: string;
-  /** Whether the log holds any `agent.message.appended` record. */
-  private messagesSeen = false;
+  /** `agent.message.appended` records seen, of any role. Kimi 2.6.0 stopped
+   * writing them; such a log is verified from its loop events alone (the
+   * `messageRecords === 0` branch of `finish`, with `loopOnlyCall`). */
+  private messageRecords = 0;
+  /** Whether the log's metadata line is one Kimi 2.6.0 or newer writes: it
+   * carries `min_protocol_version`, which 2.5.2 and older never wrote. The
+   * `protocol_version` alone does not tell them apart: both write "1.5".
+   * See metadataOfMessageFreeLog. */
+  private writtenWithoutMessages = false;
 
   constructor(private readonly server: string, private readonly toolNames: () => ReadonlySet<string>,
     private readonly record: ExperimentRecord, private readonly toolDefinitions: () => readonly JsonObject[] | undefined,
@@ -71,8 +88,9 @@ export class KimiWireParser {
 
   accept(line: JsonObject): void {
     if (line.agentId !== undefined && line.agentId !== "main") throw new ExperimentFailure(Code.Protocol, "Unexpected Kimi subagent wire evidence");
-    if (line.type === "metadata" && typeof line.protocol_version === "string") this.protocol ??= line.protocol_version;
-    if (line.type === "llm.tools_snapshot") {
+    if (line.type === "metadata") {
+      this.writtenWithoutMessages = metadataOfMessageFreeLog(line);
+    } else if (line.type === "llm.tools_snapshot") {
       const expected = this.names();
       const actual = Array.isArray(line.tools) ? line.tools.map((tool: unknown) => kimiObject(tool)?.name) : [];
       if (!expected.size || actual.length !== expected.size || new Set(actual).size !== actual.length || actual.some((name: unknown) => typeof name !== "string" || !expected.has(name))) {
@@ -147,7 +165,7 @@ export class KimiWireParser {
         this.record("tool_result_delivered", toolResultDeliveredRecord(call.callId, timestamp(line.time)));
       }
     } else if (line.type === "agent.message.appended") {
-      this.messagesSeen = true;
+      this.messageRecords++;
       const entry = kimiObject(line.message), message = kimiObject(entry?.message);
       if (!entry || !message) throw new ExperimentFailure(Code.Protocol, "Invalid Kimi agent.message.appended");
       if (message.role === "assistant") this.assistants.push(entry);
@@ -182,6 +200,9 @@ export class KimiWireParser {
     if (typeof event.toolCallId !== "string" || !event.toolCallId.trim() || this.byId.has(event.toolCallId) ||
         typeof event.name !== "string" || !event.name.trim() || typeof event.uuid !== "string" || !event.uuid.trim() || !kimiObject(event.args)) {
       throw new ExperimentFailure(Code.Protocol, "Duplicate or malformed Kimi tool.call");
+    }
+    if (event.argsRaw !== undefined && typeof event.argsRaw !== "string") {
+      throw new ExperimentFailure(Code.Protocol, "Kimi tool.call argsRaw must be a string");
     }
     const step = this.step(event.stepUuid);
     if (step.end) throw new ExperimentFailure(Code.Protocol, "Kimi tool.call follows step.end");
@@ -265,7 +286,17 @@ export class KimiWireParser {
         (step.usageRecords !== 1 && !(isTimedOutFinal(step) && step.usage === undefined))))) {
       throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi wire log requires a completed step and exactly one usage record per turn");
     }
-    if (this.loopOnly()) { this.finishLoopOnly(); this.verified = completed; return; }
+    // Only a log whose metadata line is one of Kimi 2.6.0 or newer may hold no
+    // message record. An older log without them was cut off, and a log without
+    // that line states nothing: neither is evidence.
+    if (this.messageRecords === 0) {
+      if (!this.writtenWithoutMessages) {
+        throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi wire log holds no message record, and its metadata line is not one of Kimi 2.6.0 or newer, which writes none");
+      }
+      for (const step of completed) for (const call of step.calls) loopOnlyCall(call, this.record);
+      this.verified = completed;
+      return;
+    }
     if (completed.length !== this.assistants.length) throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi assistant message count does not match completed steps");
     for (const [index, step] of completed.entries()) {
       const entry = this.assistants[index]!, message = entry.message, meta = kimiObject(entry.meta);
@@ -316,42 +347,6 @@ export class KimiWireParser {
       }
     }
     this.verified = completed;
-  }
-
-  /**
-   * Kimi's wire protocol 1.5 (Kimi Code 2.10.0, read live on 2026-12-13)
-   * writes no `agent.message.appended` record: the assistant message and
-   * the tool message exist only as loop events (`content.part`,
-   * `tool.call` with `argsRaw`, `tool.result`). Such a log is read from
-   * the loop events alone. A log of an earlier protocol, or one that holds
-   * any message record, keeps the message checks.
-   */
-  private loopOnly(): boolean {
-    const [major, minor] = (this.protocol ?? "").split(".").map(Number);
-    return !this.messagesSeen && Number.isInteger(major) && Number.isInteger(minor) && (major! > 1 || (major === 1 && minor! >= 5));
-  }
-
-  /** The tool message of each call, as Kimi builds it from the loop
-   * result: the raw output parts, which the earlier protocol's tool
-   * message had to equal, and the projection the provider receives. */
-  private finishLoopOnly(): void {
-    for (const call of this.calls) {
-      if (!call.result) continue;
-      const parts = kimiOutputParts(call.result.output) as unknown[];
-      if (parts.some((part) => !kimiObject(part) || (kimiObject(part)?.type === "text" && typeof kimiObject(part)?.text !== "string"))) {
-        throw new ExperimentFailure(Code.Protocol, "Malformed Kimi tool.result output");
-      }
-      call.wireContent = parts as JsonObject[];
-      const projected = kimiProjectedResult(call.wireContent, call.result);
-      call.content = projected.content;
-      call.header = projected.header;
-      this.record("model_tool_result", { call_id: call.callId, content: call.content, output: call.content,
-        wire_content: call.wireContent, item: { type: "codemux.loop_projection", protocol_version: this.protocol } });
-      if (call.harnessRejectedArgs) {
-        if (typeof call.item.argsRaw !== "string") throw new ExperimentFailure(Code.Protocol, "Kimi rejected tool.call carries no raw arguments");
-        call.nativeArguments = call.item.argsRaw;
-      }
-    }
   }
 }
 

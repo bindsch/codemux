@@ -265,7 +265,10 @@ test("main() runs in process: report written, exit code set, handlers removed", 
   process.argv = ["bun", "live-gate"];
   process.env.PATH = GATE_ENV.PATH;
   try {
+    const slots = process.env.CODEMUX_RUN_SLOTS;
     await main();
+    // The gate's own settings reach its probes, never this process.
+    expect(process.env.CODEMUX_RUN_SLOTS).toBe(slots);
     // Nothing was probed (no adapters available), so the gate fails.
     expect(process.exitCode).toBe(1);
     expect(printed.join("\n")).toContain("live-gate: nothing was probed");

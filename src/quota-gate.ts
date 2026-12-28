@@ -21,13 +21,17 @@
  * docs/quota.md#quota-gate for the decision table.
  */
 
+import { withOneThrottleReading } from "./throttle.js";
+import { DEFAULT_QUOTA_POLICY } from "./config.js";
 import { readProviderOverride } from "./provider-override.js";
 import type { AgentId, QuotaPolicy } from "./types.js";
 import { escapeForTerminal, formatResetTime } from "./usage-protocol.js";
-import type { UsageSnapshot, UsageWindow } from "./usage-protocol.js";
-import { fetchUsageSnapshot, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
+import type { UsageSnapshot } from "./usage-protocol.js";
+import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxRecheckReserve, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
 import { UsageRefusalError } from "./validation.js";
 import { timestampMs } from "./calendar.js";
+import { NON_BINDING_WINDOW_KIND, isWeekly, weeklyBySpan } from "./quota-windows.js";
+export { isWeekly } from "./quota-windows.js";
 
 /** A fetched snapshot is reused inside this window, so a batch or a
  * resumed session does not pay the usagemux query per call. */
@@ -40,19 +44,6 @@ const STALE_SNAPSHOT_MS = 10 * 60_000;
  * date means a skewed or lying clock, and a negative age must not pass
  * the staleness check as fresh (review round 15, edges 5). */
 const FUTURE_SNAPSHOT_TOLERANCE_MS = 60_000;
-// Windows whose kind matches this do not bound model calls (per-window
-// MCP budgets); they never gate or warn. Whole words only: "unscoped" is
-// a binding kind and must not match (review round 7, edges). `scoped`
-// windows are pools like any other (Claude's Fable allowance,
-// `claude-weekly-scoped-fable`, is a real budget): they warn below the
-// ceiling (audit round 2, B7).
-const NON_BINDING_WINDOW_KIND = /\bmcp\b/i;
-const WEEKLY_WINDOW_MINUTES = 10_080;
-// A provider reporting a week may round or drift (a 10_079-minute window
-// is still a week), so the weekly floor carries an hour of tolerance
-// (review round 14, edges 8).
-const WEEKLY_WINDOW_TOLERANCE_MINUTES = 60;
-
 interface CacheEntry {
   snapshot: UsageSnapshot;
   fetchedAt: number;
@@ -101,29 +92,6 @@ const testNoQuotaGate = (environment: Record<string, string>): boolean => {
   return typeof nonce === "string" && environment.CODEMUX_TEST_NO_QUOTA_GATE === nonce;
 };
 
-// Weekly means a span of one week within an hour of provider rounding, or
-// a kind that names a week. A longer span (a monthly cap) is not weekly:
-// the weekly warning is about the weekly budget only (review round 14,
-// contracts 5). The kind test is word-bounded: "biweekly" and "weekday"
-// name other cadences (round 20, minor 12). Exported for the doctor row's
-// usage summary, which renders its "week N% used" line with this same
-// predicate (round 381: a weekly-by-span pool such as cursor-grok-bot
-// never matched the name test alone).
-export const isWeekly = (window: UsageWindow): boolean =>
-  (window.windowMinutes === null || window.windowMinutes <= WEEKLY_WINDOW_MINUTES + WEEKLY_WINDOW_TOLERANCE_MINUTES) &&
-  ((window.windowMinutes !== null &&
-    Math.abs(window.windowMinutes - WEEKLY_WINDOW_MINUTES) <= WEEKLY_WINDOW_TOLERANCE_MINUTES) ||
-  /\bweek(ly)?\b/i.test(window.kind));
-
-// Weekly by span alone, without reading the name: the refusal rule trusts
-// the measurement, not the provider's wording. agy's weekly pool is
-// kind-named (`antigravity-quota-summary-3p-weekly`) and cursor's Grok
-// pool is `cursor-grok-bot`; neither is `secondary`, so neither refuses a
-// launch on its own (audit round 2, B1).
-const weeklyBySpan = (window: UsageWindow): boolean =>
-  window.windowMinutes !== null &&
-  Math.abs(window.windowMinutes - WEEKLY_WINDOW_MINUTES) <= WEEKLY_WINDOW_TOLERANCE_MINUTES;
-
 /** The usagemux timeout for one agent: the policy's number, or the
  * agent's map entry with `default` filling the unnamed agents (config
  * validation requires `default`, so the fallback always resolves). */
@@ -134,6 +102,12 @@ export const quotaTimeoutSecondsFor = (
   if (typeof policy.timeoutSeconds === "number") return policy.timeoutSeconds;
   return policy.timeoutSeconds[agent] ?? policy.timeoutSeconds.default!;
 };
+
+/** The usage query a session-check child can make. The child reads the
+ * configuration under a HOME that can be a scratch one, so either the
+ * operator's timeout or the default applies: the longer one counts. */
+export const canaryQuotaSeconds = (quota: QuotaPolicy | false | undefined, agent: AgentId): number =>
+  Math.max(quotaTimeoutSecondsFor(DEFAULT_QUOTA_POLICY, agent), quota ? quotaTimeoutSecondsFor(quota, agent) : 0);
 
 /** `--quota-ceiling <percent>`: a number from 0 to 100, else a usage
  * refusal (exit 64) like every other option validator. The empty string
@@ -359,13 +333,32 @@ export const snapshotFreshnessIssue = (snapshot: { generatedAt: string }): strin
   return null;
 };
 
+/** A check after a run-slot wait: it bypasses both caches (this process's
+ * and usagemux's shared one), since another run may have spent the
+ * headroom during the wait, and its query fits in the run's time left. */
+export interface QuotaRecheck {
+  timeoutMs?: number;
+}
+
+/** The shortest recheck query worth starting. */
+const MIN_RECHECK_QUERY_MS = 1_000;
+
 /** The gate every launch command calls. Never rejects with anything but a
  * UsageRefusalError (exit 64); every unreadable-snapshot path warns on
  * stderr and returns so the launch proceeds. */
-export const assertQuotaHeadroom = async (
+export const assertQuotaHeadroom = (
   agent: AgentId,
   policy: QuotaPolicy,
-  environment: Record<string, string> = process.env as Record<string, string>
+  environment: Record<string, string> = process.env as Record<string, string>,
+  recheck?: QuotaRecheck
+): Promise<void> =>
+  // One throttle reading for the whole gate: a recheck sets aside a reserve
+  // for the query's grace and teardown, which usage.ts and the runner read
+  // for themselves while the query runs.
+  withOneThrottleReading(() => judgeQuotaHeadroom(agent, policy, environment, recheck));
+
+const judgeQuotaHeadroom = async (
+  agent: AgentId, policy: QuotaPolicy, environment: Record<string, string>, recheck: QuotaRecheck | undefined
 ): Promise<void> => {
   // The in-process TEST hermeticity seam. The name says TEST: nothing in
   // the operator environment or the docs disables the gate — the flag
@@ -394,10 +387,26 @@ export const assertQuotaHeadroom = async (
   // client measures a different spend, or nothing (audit round 2, B4).
   // Messages still name the harness; the numbers come from the mapped
   // client.
+  // A recheck's query, teardown included, must end within the run's time
+  // left; with too little left for that, the pre-wait decision stands.
+  // usagemux's provider timeout leaves its usual shutdown grace inside
+  // the process cap, since its own setup and cleanup run outside that
+  // timeout.
+  let recheckBudget: number | undefined;
+  let recheckQueryMs = 0; // the check and the query below use one value
+  if (recheck?.timeoutMs !== undefined) {
+    const { teardownMs, graceMs } = usagemuxRecheckReserve();
+    recheckBudget = Math.floor(recheck.timeoutMs) - teardownMs;
+    recheckQueryMs = recheckBudget - graceMs;
+    if (recheckQueryMs < MIN_RECHECK_QUERY_MS) {
+      warn("quota gate: too little time left to check usage again after the run-slot wait; launching on the earlier check");
+      return;
+    }
+  }
   let snapshot: UsageSnapshot;
   const cacheKey = snapshotCacheKey(client, environment);
   const cached = snapshotCache.get(cacheKey);
-  if (cached !== undefined && Date.now() - cached.fetchedAt < QUOTA_GATE_CACHE_TTL_MS) {
+  if (recheck === undefined && cached !== undefined && Date.now() - cached.fetchedAt < QUOTA_GATE_CACHE_TTL_MS) {
     snapshot = cached.snapshot;
   } else {
     try {
@@ -405,9 +414,16 @@ export const assertQuotaHeadroom = async (
       // the cast documents that the map ranges over the same vocabulary.
       snapshot = await fetchUsageSnapshot(
         [client as AgentId],
-        quotaTimeoutSecondsFor(policy, agent) * 1_000,
+        // Only a recheck is bounded (by recheckBudget: its time left less
+        // the runner's teardown, less usagemux's shutdown grace); the
+        // policy's own timeout reaches validation unchanged, so a
+        // misconfigured gate still refuses instead of failing open.
+        recheckBudget === undefined
+          ? scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000)
+          : Math.min(scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000), recheckQueryMs),
         workdir,
-        environment
+        environment,
+        { noCache: recheck !== undefined, processCapMs: recheckBudget }
       );
     } catch (error) {
       // Only the usagemux-side failures (UsageQueryError: absent or
@@ -455,7 +471,8 @@ export const assertQuotaHeadroom = async (
 export const assertQuotaHeadroomForLaunch = async (
   adapter: { id: AgentId; capabilities(): { supportsProviderOverride?: boolean } },
   policy: QuotaPolicy,
-  environment: Record<string, string> = process.env as Record<string, string>
+  environment: Record<string, string> = process.env as Record<string, string>,
+  recheck?: QuotaRecheck
 ): Promise<void> => {
   // The same TEST-only seam as assertQuotaHeadroom (see its comment).
   if (testNoQuotaGate(environment)) return;
@@ -465,12 +482,14 @@ export const assertQuotaHeadroomForLaunch = async (
     override.baseUrl !== undefined &&
     adapter.capabilities().supportsProviderOverride
   ) {
-    // readProviderOverride validated an absolute http(s) URL, so the host
-    // parse cannot throw here.
+    // A recheck after a slot wait stays quiet: the gate before the wait
+    // already printed this line once. readProviderOverride validated an
+    // absolute http(s) URL, so the host parse cannot throw here.
+    if (recheck !== undefined) return;
     console.error(
       `quota gate: skipped, ${adapter.id} runs through the provider override at ${new URL(override.baseUrl).host}`
     );
     return;
   }
-  await assertQuotaHeadroom(adapter.id, policy, environment);
+  await assertQuotaHeadroom(adapter.id, policy, environment, recheck);
 };

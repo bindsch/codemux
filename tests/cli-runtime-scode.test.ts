@@ -246,7 +246,9 @@ describe("CLI runtime scode resolution and gating", () => {
     const doctor = readFileSync(join(import.meta.dir, "..", "src", "doctor-environment.ts"), "utf8");
     // Doctor has no probe of its own: it calls the launch gate's, with the gate's default waits.
     expect(doctor.split("\n").filter((line) => line.includes("scodeProbe: true"))).toHaveLength(0);
-    expect(doctor).toMatch(/runScodeVersionProbe\(trusted, workdir, process\.env as unknown as Record<string, string>,\n\s+\(text\) => extractScodeVersion\(text\) !== null\);/);
+    expect(doctor).toMatch(/runScodeVersionProbe\(trusted, workdir, process\.env as unknown as Record<string, string>,\n\s+\(text\) => extractScodeVersion\(text\) !== null, timeoutsMs\);/);
+    // The waits are the gate's, scaled for a throttled process by one reading.
+    expect(doctor).toContain("const timeoutsMs = internalBoundsMs(...SCODE_VERSION_TIMEOUTS_MS);");
     expect(SCODE_VERSION_TIMEOUT_MS).toBe(30_000);
     expect(SCODE_VERSION_TIMEOUTS_MS).toEqual([30_000, 90_000]);
   });

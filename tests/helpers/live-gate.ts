@@ -113,3 +113,7 @@ export function loggedOutEnv(): { env: Record<string, string | undefined> } {
   homes.push(home);
   return { env: { HOME: home } };
 }
+
+/** The usage query of one launch on the default quota policy, in seconds:
+ * 60 s, 5 s of grace, 3 s to stop it, and on macOS 18 s of process-table reads. */
+export const USAGE_QUERY_SECONDS = 60 + 5 + 3 + (process.platform === "darwin" ? 18 : 0);

@@ -177,7 +177,7 @@ export function registerTuiCommand(
             ? undefined
             : resolvedEffort;
         const sandboxOptions = options.sandbox
-          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, { ...sandboxPolicyOverrides, playwrightMcp: enablePlaywrightMcp }), adapter.providerOverride()?.baseUrl ?? (options.sandboxProviderNet ? adapter.ownEndpoint({ agent: agentId, prompt: "", model, passthroughEnv, cwd: options.cwd }) ?? undefined : undefined))
+          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, { ...sandboxPolicyOverrides, playwrightMcp: enablePlaywrightMcp }, adapter.providerOverride() !== null), adapter.providerOverride()?.baseUrl ?? (options.sandboxProviderNet ? adapter.ownEndpoint({ agent: agentId, prompt: "", model, passthroughEnv, cwd: options.cwd }) ?? undefined : undefined))
           : undefined;
 
         // Before validation: the adapter then validates and builds the

@@ -23,6 +23,8 @@ import { fileURLToPath } from "node:url";
 import { consoleScriptInterpreter } from "./aider-launcher.js";
 import { pathEntersRoot, resolveTrustedExecutable } from "./executable-security.js";
 import { spawnSyncGuarded } from "./guarded-spawn.js";
+import { internalBoundMs } from "./throttle.js";
+import type { AgentId } from "./types.js";
 import { litellmCacheKey, readLitellmCache, writeLitellmCache } from "./own-route-litellm-cache.js";
 
 export const LITELLM_HELPER_PATH = fileURLToPath(new URL("../resources/own-route-litellm.py", import.meta.url));
@@ -50,7 +52,9 @@ export interface LitellmAnswer { entries: LitellmEntry[]; shared_extra_params?: 
 /** The answer, a reason there is none, or null when the harness is not installed. */
 export type LitellmResolver = (query: LitellmQuery) => LitellmAnswer | { failed: string } | null;
 
-const TIMEOUT_MS = 60_000;
+export const LITELLM_HELPER_TIMEOUT_MS = 60_000;
+/** The harnesses whose launch can start the helper (src/own-route.ts). */
+export const LITELLM_HELPER_AGENTS: readonly AgentId[] = ["aider", "openhands"];
 
 function scriptOnPath(name: string, pathEnv: string | undefined): string | null {
   for (const directory of (pathEnv ?? "").split(delimiter)) {
@@ -110,7 +114,7 @@ export const runLitellmHelper: LitellmResolver = (query) => {
   let child: ReturnType<typeof spawnSyncGuarded>;
   try {
     child = spawnSyncGuarded([interpreter, "-I", LITELLM_HELPER_PATH], {
-      stdin: Buffer.from(input), env: query.environment, ...(query.cwd === undefined ? {} : { cwd: query.cwd }), timeout: TIMEOUT_MS,
+      stdin: Buffer.from(input), env: query.environment, ...(query.cwd === undefined ? {} : { cwd: query.cwd }), timeout: internalBoundMs(LITELLM_HELPER_TIMEOUT_MS),
       maxBuffer: 4 * 1024 * 1024, stdout: "pipe", stderr: "ignore",
     });
   } catch {

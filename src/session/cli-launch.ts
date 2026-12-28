@@ -12,6 +12,7 @@ import {
 } from "../claude-project-config.js";
 import { assertHarnessSupported } from "../cli-runtime.js";
 import { assertClineToolVersion } from "../cline-experiment-policy.js";
+import { launchNeedsVersion } from "../launch/version-required.js";
 import {
   createCodexSessionProviderHome,
   openCodexSessionProviderHome,
@@ -27,7 +28,7 @@ import { kimiStrictPlan, openKimiStrictSessionHome, populateKimiPolicySessionHom
 import { applyAgyIsolationSandboxBlocks } from "../launch/agy-isolation-sandbox.js";
 import { attachPlaywrightSocketDir, usesPlaywrightSandboxDirs } from "../playwright-sandbox.js";
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "../quota-gate.js";
-import { assertNoCallerBlockOverStateDirs, withKeepEnvExemption, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
+import { assertNoCallerBlockOverStateDirs, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
 import { shadowHermeticInstructions } from "../hermetic-shadow.js";
 import type { AgentId, AutonomyLevel, CodemuxConfig, ReasoningEffort, RunRequest } from "../types.js";
 import type { BaseAdapter } from "../adapters/base.js";
@@ -38,10 +39,11 @@ import { homedir } from "node:os";
 import { buildClaudeSessionCommand } from "./claude-session.js";
 import type { SessionAgentSupport } from "./cli-agents.js";
 import { agyHarnessHome, kimiHarnessHome } from "./cli-homes.js";
+import { grantKimiSessionLogin } from "./kimi-account-home-grants.js";
 import type { SessionCommandOptions } from "./cli-request.js";
 import { AGY_CONVERSATION_ID_PATTERN } from "./agy-session.js";
 import { migrateIdleLegacyAgyHomes } from "./agy-legacy-home.js";
-import { noticeAgyKeychainReachable, populateAgySessionPrivateHome, verifyAgySessionPrivateHome } from "./agy-private-home.js";
+import { populateAgySessionPrivateHome, verifyAgySessionPrivateHome } from "./agy-private-home.js";
 import { CODEX_THREAD_ID_PATTERN } from "./codex-parse-facts.js";
 import { KIMI_SESSION_ID_PATTERN } from "./kimi-session.js";
 import { openSessionPrivateHome } from "./private-home.js";
@@ -50,7 +52,7 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 import { prepareSessionEnvironment } from "./cli-environment.js";
 import { openOpenCodeSessionHome } from "./opencode-home.js";
 import { opencodeRealDataDir, opencodeRealStateDir } from "../adapters/opencode-home.js";
-import { callerHarnessHomeApiKeyAuth, callerHarnessHomeEnvAssignments, callerHarnessHomeSharedLogins, openCallerHarnessHome, type CallerHarnessHome } from "./harness-home.js";
+import { callerHarnessHomeWithoutLogin, callerHarnessHomeEnvAssignments, callerHarnessHomeSharedLogins, openCallerHarnessHome, type CallerHarnessHome } from "./harness-home.js";
 import { applyHarnessHomeSandboxBlocks, harnessHomeBlockedPaths } from "../launch/harness-home-sandbox.js";
 
 export type { SessionEnvironmentBuilder } from "./cli-environment.js";
@@ -200,7 +202,7 @@ export async function prepareSessionLaunch({
     autonomy,
     Boolean(options.sandbox),
     passthroughEnv,
-    sessionSupport.floor
+    sessionSupport.floor, undefined, launchNeedsVersion(runLike)
   );
   if (codexCatalogBinary !== null) assertCodexNoToolsCatalogVersion(harnessVersion);
   if (agentId === "cline" && runLike.tools === "none") assertClineToolVersion(harnessVersion);
@@ -348,14 +350,13 @@ export async function prepareSessionLaunch({
     const sourceHome = agentId === "codex" ? codexHome()
       : agentId === "claude" || agentId === "zai" ? claudeLoginDirectory(process.env)
       : process.env.HOME || homedir();
-    const apiKeyAuth = override !== null || callerHarnessHomeApiKeyAuth(agentId, process.env);
+    const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, process.env, override !== null);
     if (sandboxOptions !== undefined) applyHarnessHomeSandboxBlocks(sandboxOptions, options.harnessHome, blockedPaths,
       callerHarnessHomeSharedLogins(agentId, sourceHome, process.env, workdir, apiKeyAuth));
     callerHome = openCallerHarnessHome({
       agent: agentId, dir: options.harnessHome, cwd: workdir, blockedPaths, sourceHome, apiKeyAuth, providerOverride: override !== null,
       resumed: resumeId !== undefined, printOnly: options.printSandbox === true,
     });
-    if (agentId === "agy" && apiKeyAuth) noticeAgyKeychainReachable(callerHome.dir, sandboxOptions !== undefined);
     if (agentId === "claude" || agentId === "zai") {
       sessionProjectDir = callerHome;
       claudeBuilt!.argv.unshift("env", ...callerHarnessHomeEnvAssignments(callerHome));
@@ -363,6 +364,9 @@ export async function prepareSessionLaunch({
     else sessionPrivateHome = callerHome;
   }
   const kimiStrict = agentId === "kimi" && options.harnessHome === undefined ? kimiStrictPlan(sandboxOptions, sandboxTrust, override !== null) : undefined; // src/kimi-run-policy.ts
+  // Before any home is created, so a refusal leaves nothing behind
+  // (kimi-account-home-grants.ts: a login linked into a blocked account home).
+  if (agentId === "kimi" && options.harnessHome === undefined) grantKimiSessionLogin(sandboxOptions, process.env, kimiHarnessHome(passthroughEnv));
   if ((hermetic && (agentId === "codex" || agentId === "kimi" || agentId === "agy")) || (agentId === "kimi" && enablePlaywrightMcp && options.harnessHome === undefined) || kimiStrict !== undefined) {
     // Print-only launches need the home's path and none of the operator's state.
     const printOnly = options.printSandbox === true;
@@ -414,18 +418,10 @@ export async function prepareSessionLaunch({
       if (kimiStrict !== undefined) openKimiStrictSessionHome(kimiStrict, kimiSourceBrandHome, sessionPrivateHome.dir, printOnly);
       if (resumeId !== undefined && !printOnly) relinkKimiSessionHome(sessionPrivateHome.dir, kimiSourceBrandHome);
     } else {
-      // The agy policy question the run path answers with
-      // withKeepEnvExemption (adapters/agy.ts): agy's getRunEnv carries
-      // no injected names ({} always), so getEnv() is the whole story.
-      const policy = sandboxOptions === undefined
-        ? null
-        : withKeepEnvExemption(sandboxOptions, adapter.getEnv(), override !== null);
       const agyHomeOptions = {
         environment: process.env,
         cwd: workdir,
-        scrubbing: policy !== null &&
-          (policy.scrubEnv === true || policy.trust === "untrusted"),
-        keepEnv: policy?.keepEnv, sandboxed: sandboxOptions !== undefined,
+        providerOverride: override !== null,
       };
       // The real state tree the child must not reach: the ~/.gemini with
       // the operator's antigravity-cli state, GEMINI.md, and every other

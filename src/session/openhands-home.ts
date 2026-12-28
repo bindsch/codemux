@@ -35,7 +35,8 @@
  */
 
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { makePrivateDirectory } from "../own-directory.js";
 import { join } from "node:path";
 import { PARENT_DIR_NAME } from "../hermetic-home.js";
 import { readProviderOverride } from "../provider-override.js";
@@ -89,8 +90,7 @@ function ensureBrandDir(home: string): string {
   const dir = brandDir(home);
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (stat === undefined) {
-    mkdirSync(dir, { mode: 0o700 });
-    chmodSync(dir, 0o700);
+    makePrivateDirectory(dir);
     return dir;
   }
   if (!stat.isDirectory()) {

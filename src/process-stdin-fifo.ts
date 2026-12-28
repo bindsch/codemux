@@ -7,7 +7,7 @@
 // the same thing: on macOS an anonymous pipe (process-stdin-pipe.ts says
 // why), elsewhere a named FIFO, opened at both ends and unlinked before
 // the child starts.
-import { closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveTrustedExecutable } from "./executable-security.js";
@@ -64,7 +64,7 @@ export const READER_EXIT_GRACE_MS = 250;
 export function openFifoStdin(directory: string = tmpdir(), mkfifo?: string,
   ends: PipeEnds | null = openAnonymousPipe(), platform: NodeJS.Platform = process.platform): FifoStdin {
   if (ends === null && platform === "darwin") {
-    throw new Error("could not create the stdin pipe: the C library's pipe call is not available on this macOS");
+    throw new Error("could not create the stdin pipe: the C library's pipe call is not available or failed on this macOS");
   }
   const { readFd, writeFd } = ends ?? openNamedFifo(directory, mkfifo ?? resolveMkfifo());
   if (!fstatSync(readFd).isFIFO()) {
@@ -82,6 +82,7 @@ function openNamedFifo(directory: string, mkfifo: string): PipeEnds {
   let readFd: number | null = null;
   let bootstrapFd: number | null = null;
   try {
+    chmodSync(holder, 0o700); // a umask can strip the owner's own bits; `-m` states the FIFO's mode
     const made = spawnSyncGuarded([mkfifo, "-m", "600", path], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     if (made.exitCode !== 0) {
       throw new Error(`could not create the stdin pipe: mkfifo exited ${made.exitCode}: ${made.stderr.toString().trim()}`);

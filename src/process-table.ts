@@ -1,4 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { readBoundedOutput, type OutputChild } from "./bounded-exit.js";
+import { internalBoundMs } from "./throttle.js";
 
 /**
  * Process enumeration for the runner's tree-scoped termination: which
@@ -58,13 +60,74 @@ export interface ProcessEntry {
 
 export type ProcessTable = Map<number, ProcessEntry>;
 
-// `/bin/ps -A` takes tens of milliseconds on an idle host. The snapshot
-// precedes the initial termination signal (see `signalProcess` in
-// process-runner.ts), so these bounds are what that signal can be delayed by.
-// A loaded host misses the first bound (2026-12-11, macOS at load 300: ps took
-// over a second and every run lost its tree walk), so a timed-out read is
-// tried once more with the longer one.
-const PROCESS_TABLE_TIMEOUTS_MS = [1_000, 5_000] as const;
+// `/bin/ps -A` takes tens of milliseconds on an idle host and has taken
+// more than a second on a Mac running dozens of agent sessions, where a
+// one-second bound left the table unread and the tree walk off. The bound
+// is what a termination signal can be delayed by at most, since the
+// snapshot deliberately precedes the signals (see `signalProcess` in
+// process-signal.ts). It is also the bound of every other read: the
+// session registry's owner checks and the run directory's owner check.
+export const PROCESS_TABLE_TIMEOUT_MS = 5_000;
+
+/** The bound in force: the constant, scaled for a throttled codemux, where
+ * `/bin/ps -A` took 3 to 8 s (src/throttle.ts). */
+export const processTableBoundMs = (): number => internalBoundMs(PROCESS_TABLE_TIMEOUT_MS);
+
+/** The first wait of a full-length macOS read, as a share of the bound: one second of five. */
+const PROCESS_TABLE_FIRST_WAIT_SHARE = 0.2;
+
+/** The waits of one full-length macOS read, in order. A loaded host misses
+ * the first (2026-12-11, macOS at load 300: ps took over a second and
+ * every run lost its tree walk), so a read killed by its timeout is tried
+ * once more under the whole bound. A caller that passes a shorter bound of
+ * its own gets one try under it. Both waits come from one reading of the
+ * bound, so both are scaled for a throttled codemux or neither is. */
+export const processTableWaitsMs = (boundMs: number = processTableBoundMs()): [number, number] =>
+  [Math.ceil(boundMs * PROCESS_TABLE_FIRST_WAIT_SHARE), boundMs];
+
+/** The bound of a read of one process group (`ps -g <pgid>`), far cheaper
+ * than the whole table. */
+export const PROCESS_GROUP_READ_MS = 1_000;
+
+/** The outcome of `ps -x -o stat= -g <pgid>` as the group's member states:
+ * one `stat` text per member (`Z` first for a zombie), an empty list when
+ * the group has no member, or null when the read failed and nothing is
+ * known. */
+export function parseProcessGroupStates(exitCode: number | null, stdout: string): string[] | null {
+  const states = stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  // ps exits 1 and prints nothing for a group that has no member.
+  if (exitCode === 1 && states.length === 0) return [];
+  return exitCode === 0 && states.length > 0 ? states : null;
+}
+
+/** The state column of every member of one process group on macOS, of any
+ * user and including exited members that are not reaped; null when the
+ * read failed or timed out. The read does not block: `signalProcess` calls
+ * it on a path where timers (the SIGKILL escalation, the pipe give-up)
+ * are pending, and a synchronous read held them for up to its bound. */
+export async function readProcessGroupStates(pgid: number): Promise<string[] | null> {
+  if (process.platform !== "darwin" || !Number.isInteger(pgid) || pgid <= 0 || pgid > MAX_PID) return null;
+  try {
+    const ps = Bun.spawn(["/bin/ps", "-x", "-o", "stat=", "-g", String(pgid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+      stdin: "ignore",
+      env: psEnvironment(process.env),
+    });
+    return await collectProcessGroupStates(ps, internalBoundMs(PROCESS_GROUP_READ_MS));
+  } catch {
+    return null;
+  }
+}
+
+/** The part of the read that `readProcessGroupStates` runs on the spawned
+ * `ps`: its output and exit, bounded. At the bound `ps` is killed and the
+ * read is null, whether or not `ps` then exits (src/bounded-exit.ts).
+ * Separate so that it is testable on every platform with a stand-in process. */
+export async function collectProcessGroupStates(ps: OutputChild, boundMs: number): Promise<string[] | null> {
+  const read = await readBoundedOutput(ps, boundMs);
+  return read === null ? null : parseProcessGroupStates(read.exitCode, read.stdout);
+}
 
 let processTableWarned = false;
 
@@ -93,18 +156,31 @@ export function processTableReadable(): boolean {
  * operator's environment and a PATH entry writable from inside the sandbox
  * would otherwise let an agent plant the binary the runner executes. Returns
  * an empty map (after warning) when the table cannot be read, so termination
- * degrades to the process-group path instead of failing.
+ * degrades to the process-group path instead of failing. `timeoutMs` shortens
+ * the bound of the macOS read; a read that a shortened bound cut off returns
+ * the empty map without the warning.
  */
-export function readProcessTable(): ProcessTable {
+export function readProcessTable(timeoutMs?: number): ProcessTable {
   const table: ProcessTable = new Map();
   if (tableForTests !== null) return tableForTests();
+  // One read of the bound for the whole call: two reads can straddle the
+  // move to background priority (src/throttle.ts), and a full-length read
+  // that timed out would then count as shortened and lose its warning.
+  const boundMs = processTableBoundMs();
+  // A caller with a deadline passes what is left of it. A read that such
+  // a shorter bound cut off is the caller's own choice, not a host that
+  // cannot be read, and is the one failure that does not warn.
+  const shortened = timeoutMs !== undefined && timeoutMs < boundMs;
   if (process.platform === "win32") return table;
   if (process.platform === "linux") return readProcTable(table);
+  const capMs = Math.max(1, Math.ceil(Math.min(timeoutMs ?? boundMs, boundMs)));
+  // The first wait is scaled as the bound is, from the same reading.
+  const [firstMs] = processTableWaitsMs(boundMs);
   return readPsTable(table, (timeout) => Bun.spawnSync(["/bin/ps", "-A", "-ww", "-o", PS_COLUMNS], {
     // -ww: unlimited width, so an exported COLUMNS cannot truncate the
     // trailing start-time column that the identity check depends on.
-    stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout, env: psEnvironment(process.env),
-  }));
+    stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout, killSignal: "SIGKILL", env: psEnvironment(process.env),
+  }), shortened || firstMs >= capMs ? [capMs] : [firstMs, capMs], shortened, boundMs);
 }
 
 const PS_COLUMNS = "pid=,ppid=,pgid=,stat=,lstart=";
@@ -121,10 +197,10 @@ export async function sampleProcessTable(): Promise<ProcessTable> {
   try {
     if (process.platform === "linux") return readProcTable(table);
     const ps = Bun.spawn(["/bin/ps", "-A", "-ww", "-o", PS_COLUMNS], {
-      stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: PROCESS_TABLE_TIMEOUTS_MS[1], env: psEnvironment(process.env),
+      stdout: "pipe", stderr: "ignore", stdin: "ignore", env: psEnvironment(process.env),
     });
-    const [text, exitCode] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
-    return exitCode === 0 ? parsePsOutput(text, table) : table;
+    const read = await readBoundedOutput(ps, processTableBoundMs());
+    return read?.exitCode === 0 ? parsePsOutput(read.stdout, table) : table;
   } catch {
     return new Map();
   }
@@ -158,7 +234,7 @@ export function readProcessStarts(pids: readonly number[]): Map<number, string> 
   }
   try {
     const ps = Bun.spawnSync(["/bin/ps", "-ww", "-o", "pid=,stat=,lstart=", "-p", wanted.join(",")], {
-      stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: PROCESS_STARTS_TIMEOUT_MS, env: psEnvironment(process.env),
+      stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: internalBoundMs(PROCESS_STARTS_TIMEOUT_MS), killSignal: "SIGKILL", env: psEnvironment(process.env),
     });
     // Exit 1 with rows printed means some of the pids are gone; a killed read (null) confirms nothing.
     if (ps.exitCode === null) return starts;
@@ -185,12 +261,15 @@ export function setProcessTableForTests(read: (() => ProcessTable) | null): void
 }
 
 /** Read the BSD ps listing, once more with the longer bound when the first
- * read was killed by its timeout (exit code null). Exported for its test. */
+ * read was killed by its timeout (exit code null). `shortened` says the
+ * caller's own deadline set the wait: a timeout then warns nothing.
+ * `boundMs` is the bound a timeout warning names. Exported for its test. */
 export function readPsTable(table: ProcessTable,
-  ps: (timeoutMs: number) => { exitCode: number | null; stdout?: { toString(): string } | null }): ProcessTable {
+  ps: (timeoutMs: number) => { exitCode: number | null; exitedDueToTimeout?: boolean; stdout?: { toString(): string } | null },
+  waitsMs: readonly number[] = processTableWaitsMs(), shortened = false, boundMs: number = waitsMs.at(-1)!): ProcessTable {
   let result: ReturnType<typeof ps> = { exitCode: null };
   try {
-    for (const timeout of PROCESS_TABLE_TIMEOUTS_MS) {
+    for (const timeout of waitsMs) {
       result = ps(timeout);
       if (result.exitCode !== null) break;
     }
@@ -199,12 +278,22 @@ export function readPsTable(table: ProcessTable,
     return table;
   }
   if (result.exitCode !== 0) {
-    warnProcessTable(`/bin/ps exited ${result.exitCode}`);
+    if (!(shortened && psTimedOut(result))) {
+      warnProcessTable(psTimedOut(result)
+        ? `/bin/ps did not finish within ${boundMs / 1_000} s`
+        : `/bin/ps exited ${result.exitCode}`);
+    }
     return table;
   }
   parsePsOutput(result.stdout?.toString() ?? "", table);
   if (table.size === 0) warnProcessTable("/bin/ps printed nothing usable");
   return table;
+}
+
+/** Whether the spawn's own timeout ended `/bin/ps`, as distinct from a
+ * `ps` some other signal killed (both leave a null exit code). */
+export function psTimedOut(result: { exitCode: number | null; exitedDueToTimeout?: boolean }): boolean {
+  return result.exitCode === null && result.exitedDueToTimeout === true;
 }
 
 /** The environment `/bin/ps` runs under: the caller's environment with

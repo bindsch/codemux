@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, sym
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ProbeRunner, formatReport, parseOptions, runProbes } from "../scripts/live-gate.js";
-import { ROOT, cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv, mediumHash, reportInput } from "./helpers/live-gate.js";
+import { ROOT, USAGE_QUERY_SECONDS, cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv, mediumHash, reportInput } from "./helpers/live-gate.js";
 
 afterAll(cleanupLoggedInHomes);
 
-test("live gate prepares private nonce files and gives the outer deadline 30 extra seconds", async () => {
+test("live gate prepares private nonce files and gives the outer deadline the version probes and 30 extra seconds", async () => {
   const fixture = loggedInEnv();
   const calls: string[][] = [];
   const directories: string[] = [];
@@ -19,7 +19,7 @@ test("live gate prepares private nonce files and gives the outer deadline 30 ext
     async run(command: string[], expected: string, timeout: number, prefix?: string) {
       calls.push(command);
       expect(command[0]).toBe(join(ROOT, "bin/codemux"));
-      expect(timeout).toBe(42);
+      expect(timeout).toBe(12 + 120 + 420 + USAGE_QUERY_SECONDS + 30); // --timeout, a 30 s version probe and its 90 s retry, the scode probes with their retries, the usage query, the grace
       expect(command.slice(1, 3)).toEqual(["run", "-a"]);
       expect(command).not.toContain("--no-sandbox");
       expect(command).toContain("--timeout");

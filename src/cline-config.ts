@@ -1,5 +1,6 @@
 import { linkAccountKeychain } from "./darwin-keychain-home.js";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tightenOwnDirectory } from "./own-directory.js";
 import { runDirectoryPrefix } from "./run-directory-owner.js";
 import { join } from "node:path";
 import { previewHome, previewFinalize } from "./run-preview.js";
@@ -120,7 +121,7 @@ export function populateClineConfig(home: string, environment: NodeJS.ProcessEnv
       assertTrustedDirectory(home);
       mkdirSync(configDir, { mode: 0o700, recursive: true });
       assertTrustedDirectory(configDir);
-      chmodSync(configDir, 0o700);
+      tightenOwnDirectory(configDir);
     }
     const env: Record<string, string> = {};
     // cli-v3.0.74 storage paths honor these file overrides (read 2026-11-09):

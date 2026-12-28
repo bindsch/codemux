@@ -13,7 +13,7 @@ import {
   runProbes,
   type ProbeLetter,
 } from "../scripts/live-gate.js";
-import { ROOT, cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv, mediumHash, reportInput } from "./helpers/live-gate.js";
+import { ROOT, USAGE_QUERY_SECONDS, cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv, mediumHash, reportInput } from "./helpers/live-gate.js";
 import { MARKER } from "./fixtures/experiment-mcp.js";
 import { PARITY } from "../src/parity/index.js";
 import { PROBE_FEATURE } from "../src/parity/probe-features.js";
@@ -213,7 +213,10 @@ test.each([undefined, "cursor", "other", ""])("live gate never adds pass-env fro
     const rows = await runProbes([factsFor("cursor"), factsFor("agy")], parseOptions(["--timeout", "12", "--probe", "A,B"], ""), {
       async run(command, _expected, timeout) {
         calls.push(command);
-        expect(timeout).toBe(42);
+        // --timeout 12, the version probe and its retry (4 times the
+        // bound: cursor 5 s, agy 30 s), the scode probes (420 s), the
+        // default quota gate's usage query, and the 30 s grace.
+        expect(timeout).toBe(command[command.indexOf("-a") + 1] === "cursor" ? 12 + 20 + 420 + USAGE_QUERY_SECONDS + 30 : 12 + 120 + 420 + USAGE_QUERY_SECONDS + 30);
         expect(command[command.indexOf("--timeout") + 1]).toBe("12");
         expect(command.indexOf("--pass-env")).toBe(-1);
         expect(command).not.toContain("CODEMUX_CURSOR_ENTRY");
@@ -359,8 +362,12 @@ test("the hermetic check's outer deadline covers both of its launches (round 18,
   // timeout + 30. The session form (K) is three sequential session
   // launches — hermetic, control, resumed — so it needs 3 * timeout + 30,
   // and 5 * timeout + 30 where the caller-owned home canary also runs.
+  // Each launch also gets its version probes, which run before its
+  // --timeout starts: agy's 30 s bound and the 90 s retry (review round 3
+  // of the timing change).
   const reportDirectory = fixtureDirectory();
   const allowances: { letter: string; timeout: number }[] = [];
+  const usageQuery = USAGE_QUERY_SECONDS;
   const runner = {
     async run(_command: string[], _expected: string, timeout: number) {
       allowances.push({ letter: "A", timeout });
@@ -375,10 +382,17 @@ test("the hermetic check's outer deadline covers both of its launches (round 18,
   try {
     const rows = await runProbes([factsFor("agy")], parseOptions(["--probe", "A,D,K", "--timeout", "12"], ""), runner, reportDirectory, loggedInEnv().env);
     expect(allowances).toEqual([
-      { letter: "A", timeout: 42 },
-      { letter: "D", timeout: 54 },
+      // Per launch: the version probes (120 s) and the scode probes of a
+      // sandboxed launch (review round 1 of release 2.3.0): three --version
+      // of 30 s with a 90 s retry and two --help of 30 s, 420 s.
+      { letter: "A", timeout: 12 + 120 + 420 + usageQuery + 30 },
+      { letter: "D", timeout: 2 * (12 + 120 + 420 + usageQuery) + 30 },
       // agy also starts and resumes a caller-owned home: five launches.
-      { letter: "K", timeout: sessionCanaryLaunchCount("agy") * 12 + 30 },
+      // Each session child asks usagemux too (60 s by default, 5 s of grace,
+      // 3 s to stop it, 18 s of process-table reads on macOS), and the check
+      // passes its own launch gate first: that query, one scode --version
+      // (120 s) and the version probes (120 s).
+      { letter: "K", timeout: sessionCanaryLaunchCount("agy") * (12 + 120 + 420 + usageQuery) + (usageQuery + 120 + 120) + 30 },
     ]);
     expect(rows[0]!.results.A!.status).toBe("PASS");
     expect(rows[0]!.results.D!.status).toBe("PASS");

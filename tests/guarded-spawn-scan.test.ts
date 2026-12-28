@@ -30,6 +30,8 @@ const ALLOWED: readonly { file: string; line: RegExp; why: string }[] = [
     why: "the same ps(1) listing, not blocking, for the periodic samples of a living run" },
   { file: "src/process-table.ts", line: /const ps = Bun\.spawnSync\(\["\/bin\/ps", "-ww", "-o", "pid=,stat=,lstart=", "-p", wanted\.join\(","\)\], \{$/,
     why: "ps(1) by absolute path: prints the start time of the named processes" },
+  { file: "src/process-table.ts", line: /Bun\.spawn\(\["\/bin\/ps", "-x", "-o", "stat=", "-g", String\(pgid\)\]/,
+    why: "ps(1) by absolute path: prints the states of one process group's members" },
   { file: "src/pi-mcp-stdio.ts", line: /^import type \{ spawn as nodeSpawn \} from "node:child_process";$/,
     why: "a type import; the function runs inside Pi as extension code, in a process a guarded spawn started" },
   { file: "src/mcp-tool-filter-main.ts", line: /^import \{ spawn \} from "node:child_process";$/,

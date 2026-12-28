@@ -3,11 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { dirname, join } from "node:path";
 import { UsageRefusalError } from "../src/validation.js";
 import { setup, cleanupAgyIsolation } from "./helpers/agy-isolation-setup.js";
-import { AGY_KEYCHAIN_REACHABLE, noticeAgyKeychainReachable, populateAgySessionPrivateHome, verifyAgySessionPrivateHome, settledAgyHarnessHome } from "../src/session/agy-private-home.js";
+import { AGY_API_KEY_SESSION_REFUSAL, populateAgySessionPrivateHome, verifyAgySessionPrivateHome, settledAgyHarnessHome } from "../src/session/agy-private-home.js";
 import { AGY_FILE_TOKEN, AGY_NATIVE_PATHS, agyLoginPaths, linkAgyLogin } from "../src/agy-auth.js";
 import { buildScodeCommand } from "../src/sandbox.js";
-import { accountHome } from "../src/account-home.js";
-import { accountHasLoginKeychain } from "./helpers/keychain-home.js";
 afterEach(cleanupAgyIsolation);
 
 function fixture() {
@@ -23,7 +21,7 @@ function fixture() {
   mkdirSync(join(source, ".gemini/antigravity-cli"), { recursive: true });
   writeFileSync(join(source, AGY_NATIVE_PATHS[1]), "synthetic preferences");
   writeFileSync(join(source, AGY_FILE_TOKEN), "synthetic token");
-  return { source, privateHome, options: { environment: { HOME: source }, scrubbing: false } };
+  return { source, privateHome, options: { environment: { HOME: source } } };
 }
 
 test("private HOME links native paths without copying or inspecting their contents", () => {
@@ -146,56 +144,27 @@ test("a resume never removes a directory outside the home when Library became a 
   expect(existsSync(join(outside, "Keychains"))).toBe(true);
 });
 
-test("a native session resumed unsandboxed with an API key now set prints the Keychain notice (review round 22)", () => {
+test("a session resumed with an API key now set stays on the sign-in and prints nothing (2.3.0)", () => {
   const { privateHome, options } = fixture();
   populateAgySessionPrivateHome(privateHome, { ...options, platform: "darwin" });
   const written: string[] = [];
   const original = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((chunk: string | Uint8Array): boolean => { written.push(String(chunk)); return true; }) as typeof process.stderr.write;
   try {
-    const withKey = { ...options, platform: "darwin" as const, sandboxed: false, environment: { ...options.environment, GEMINI_API_KEY: "k" } };
+    const withKey = { ...options, platform: "darwin" as const, environment: { ...options.environment, GEMINI_API_KEY: "k" } };
     expect(verifyAgySessionPrivateHome(privateHome, withKey)).toBe("native");
-    expect(written.join("")).toContain(AGY_KEYCHAIN_REACHABLE);
-    written.length = 0;
-    expect(verifyAgySessionPrivateHome(privateHome, { ...options, platform: "darwin", sandboxed: false })).toBe("native");
-    expect(written.join("")).not.toContain(AGY_KEYCHAIN_REACHABLE);
+    expect(written.join("")).toBe("");
   } finally { process.stderr.write = original; }
 });
 
-test("an unsandboxed API-key session says that the Keychain is reachable; a sandboxed one and the native arm do not", () => {
-  const lines: string[] = [];
-  const write = (line: string): void => { lines.push(line); };
-  const { source, privateHome } = fixture();
-  // The stand-in operator home resolves a login keychain, like a linked private home.
-  noticeAgyKeychainReachable(source, false, "darwin", write);
-  expect(lines).toEqual([`Info: ${AGY_KEYCHAIN_REACHABLE}`]);
-  expect(AGY_KEYCHAIN_REACHABLE).toContain("Keychain is reachable");
-  noticeAgyKeychainReachable(source, true, "darwin", write);
-  noticeAgyKeychainReachable(source, undefined, "darwin", write);
-  noticeAgyKeychainReachable(source, false, "linux", write);
-  noticeAgyKeychainReachable(privateHome, false, "darwin", write); // nothing resolves there: nothing to say
-  expect(lines).toHaveLength(1);
-});
-
-test("an API-key session home links no native login", () => {
-  const { privateHome, options } = fixture();
-  // The host's platform: on macOS the builder links the real account's
-  // keychain directory, which only exists there.
-  const withKey = { ...options, platform: process.platform, environment: { ...options.environment, GEMINI_API_KEY: "synthetic" } };
-  expect(populateAgySessionPrivateHome(privateHome, withKey)).toBe("api-key");
-  // No path to the operator's login: no file token, and nothing that names
-  // the operator HOME this session was started from.
-  expect(lstatSync(join(privateHome, AGY_FILE_TOKEN), { throwIfNoEntry: false })).toBeUndefined();
-  for (const relative of AGY_NATIVE_PATHS) {
-    const entry = lstatSync(join(privateHome, relative), { throwIfNoEntry: false });
-    // On macOS the home holds the keychain directory link every private
-    // home gets, to the account's directory (src/darwin-keychain-home.ts).
-    // It selects no login, and the API-key sandbox gets --no-login-store.
-    if (entry === undefined) continue;
-    expect(accountHasLoginKeychain()).toBe(true);
-    expect(readlinkSync(join(privateHome, relative))).toBe(join(accountHome()!, relative));
-  }
-  expect(existsSync(join(privateHome, AGY_NATIVE_PATHS[0]))).toBe(accountHasLoginKeychain());
+test("a session home made with a key in the environment links the native login like any other (2.3.0)", () => {
+  // Until 2.3.0 a key selected an api-key arm with no login link, and agy,
+  // which ignores the key unless its own settings select it, found no sign-in.
+  const { source, privateHome, options } = fixture();
+  const withKey = { ...options, platform: "linux" as const, environment: { ...options.environment, GEMINI_API_KEY: "synthetic" } };
+  expect(populateAgySessionPrivateHome(privateHome, withKey)).toBe("native");
+  expect(readlinkSync(join(privateHome, AGY_FILE_TOKEN))).toBe(join(source, AGY_FILE_TOKEN));
+  expect(readFileSync(join(privateHome, ".codemux-login"), "utf8")).toBe("native");
 });
 
 test("sessions populate and resume their live login without requiring an API key", () => {
@@ -228,36 +197,40 @@ test("a login path the operator gained since the last turn is linked on resume; 
   expect(() => verifyAgySessionPrivateHome(privateHome, options)).toThrow("login link changed");
 });
 
-test("API key sessions verify the key and leave their settings intact", () => {
+test("a pre-2.3.0 api-key home is refused on resume with a line that says why, and is left as it was (2.3.0)", () => {
   const { privateHome, options } = fixture();
-  const withKey = { ...options, environment: { ...options.environment, GEMINI_API_KEY: "synthetic" } };
-  expect(populateAgySessionPrivateHome(privateHome, withKey)).toBe("api-key");
-  const settings = join(privateHome, ".gemini/antigravity-cli/settings.json");
-  writeFileSync(settings, '{"permissions":{"deny":["command(*)"]}}');
-  expect(verifyAgySessionPrivateHome(privateHome, withKey)).toBe("api-key");
-  expect(readFileSync(settings, "utf8")).toContain("command(*)");
-  expect(() => verifyAgySessionPrivateHome(privateHome, options)).toThrow("GEMINI_API_KEY");
+  const withKey = { ...options, platform: "linux" as const, environment: { ...options.environment, GEMINI_API_KEY: "synthetic" } };
+  // The home as 2.2.0 left it: the api-key marker and no login link.
+  populateAgySessionPrivateHome(privateHome, withKey);
+  rmSync(join(privateHome, AGY_FILE_TOKEN));
+  writeFileSync(join(privateHome, ".codemux-login"), "api-key");
+  const refusal = "this agy session was created by an earlier codemux on an API key (GEMINI_API_KEY or GOOGLE_API_KEY); " +
+    "codemux 2.3.0 and later run agy on its sign-in only and cannot resume it; start a new session";
+  expect(AGY_API_KEY_SESSION_REFUSAL).toBe(refusal);
+  // With the key, without it, on either platform: the same one line, and no link is added.
+  for (const variant of [withKey, { ...options, platform: "linux" as const }, { ...withKey, platform: "darwin" as const }]) {
+    let thrown: unknown;
+    try { verifyAgySessionPrivateHome(privateHome, variant); } catch (error) { thrown = error; }
+    expect(thrown).toBeInstanceOf(UsageRefusalError);
+    expect((thrown as Error).message).toBe(refusal);
+    expect(lstatSync(join(privateHome, AGY_FILE_TOKEN), { throwIfNoEntry: false })).toBeUndefined();
+  }
+  expect(readFileSync(join(privateHome, ".codemux-login"), "utf8")).toBe("api-key");
 });
 
-test("GOOGLE_API_KEY selects and verifies the api-key arm like GEMINI_API_KEY", () => {
-  const { privateHome, options } = fixture();
-  const withGoogle = { ...options, environment: { ...options.environment, GOOGLE_API_KEY: "synthetic" } };
-  expect(populateAgySessionPrivateHome(privateHome, withGoogle)).toBe("api-key");
-  expect(verifyAgySessionPrivateHome(privateHome, withGoogle)).toBe("api-key");
-  // The scrub rule applies per name: a kept GOOGLE_API_KEY still arms the
-  // api-key route, and a scrubbed one does not.
-  const extraHome = (name: string) => {
-    const dir = join(options.environment.HOME!, name);
+test("no key, kept key, scrubbed key or blank key changes a session home: always the sign-in", () => {
+  const { source, options } = fixture();
+  const variants = [
+    { GOOGLE_API_KEY: "synthetic" }, { GEMINI_API_KEY: "synthetic" }, { GEMINI_API_KEY: "   " }, {},
+  ];
+  variants.forEach((keys, index) => {
+    const dir = join(options.environment.HOME!, `variant-${index}`);
     mkdirSync(dir);
-    return dir;
-  };
-  const scrubbed = { ...withGoogle, scrubbing: true };
-  expect(populateAgySessionPrivateHome(extraHome("scrubbed-home"), scrubbed)).toBe("native");
-  const kept = { ...scrubbed, keepEnv: ["GOOGLE_API_KEY"] };
-  expect(populateAgySessionPrivateHome(extraHome("kept-home"), kept)).toBe("api-key");
-  // A whitespace-only key is no key: the home arms native.
-  const blank = { ...options, environment: { ...options.environment, GEMINI_API_KEY: "   " } };
-  expect(populateAgySessionPrivateHome(extraHome("blank-home-1"), blank)).toBe("native");
+    const variant = { ...options, platform: "linux" as const, environment: { ...options.environment, ...keys } };
+    expect(populateAgySessionPrivateHome(dir, variant)).toBe("native");
+    expect(readlinkSync(join(dir, AGY_FILE_TOKEN))).toBe(join(source, AGY_FILE_TOKEN));
+    expect(verifyAgySessionPrivateHome(dir, variant)).toBe("native");
+  });
 });
 
 test("an unrecognized marker still refuses the resume", () => {
@@ -326,4 +299,36 @@ test("a HOME that ends in a separator still links a gained login path at its rea
   expect(verifyAgySessionPrivateHome(privateHome, slashed)).toBe("native");
   expect(lstatSync(join(privateHome, AGY_FILE_TOKEN)).isSymbolicLink()).toBe(true);
   expect(readdirSync(privateHome).some((name) => name.startsWith("gemini") || name.startsWith("ibrary"))).toBe(false);
+});
+
+test("a resumed home whose .gemini directory became a link out of the home refuses when the operator has no token (final review)", () => {
+  // lstat on the token alone followed the link and reported nothing there.
+  const { source, privateHome, options } = fixture();
+  rmSync(join(source, AGY_FILE_TOKEN));
+  const outside = join(dirname(privateHome), "outside-state");
+  mkdirSync(join(outside, "antigravity-cli"), { recursive: true });
+  for (const [link, target] of [[".gemini", outside], [".gemini/antigravity-cli", join(outside, "antigravity-cli")]] as const) {
+    rmSync(join(privateHome, ".gemini"), { recursive: true, force: true });
+    mkdirSync(dirname(join(privateHome, link)), { recursive: true });
+    symlinkSync(target, join(privateHome, link));
+    writeFileSync(join(privateHome, ".codemux-login"), "native");
+    expect(() => verifyAgySessionPrivateHome(privateHome, { ...options, platform: "linux" })).toThrow("where the home needs its own directory");
+  }
+  rmSync(outside, { recursive: true });
+});
+
+test("a resumed home with a token file of its own refuses when the operator has no token (review agy6)", () => {
+  // The resume checked only the login paths that exist under the operator
+  // home, so a regular token left in the private home was never looked at.
+  const { source, privateHome, options } = fixture();
+  rmSync(join(source, AGY_FILE_TOKEN));
+  mkdirSync(join(privateHome, ".gemini/antigravity-cli"), { recursive: true });
+  writeFileSync(join(privateHome, AGY_FILE_TOKEN), "a token stored in the private home");
+  writeFileSync(join(privateHome, ".codemux-login"), "native");
+  expect(() => verifyAgySessionPrivateHome(privateHome, { ...options, platform: "linux" })).toThrow("holds its own entry");
+  expect(readFileSync(join(privateHome, AGY_FILE_TOKEN), "utf8")).toBe("a token stored in the private home");
+  // Codemux's own link, left dangling while the operator is signed out, resumes.
+  rmSync(join(privateHome, AGY_FILE_TOKEN));
+  symlinkSync(join(source, AGY_FILE_TOKEN), join(privateHome, AGY_FILE_TOKEN));
+  expect(verifyAgySessionPrivateHome(privateHome, { ...options, platform: "linux" })).toBe("native");
 });

@@ -889,9 +889,49 @@ Before launch, codemux resolves and trust-checks the executable, probes its vers
 - Below minimum: refuse. A semver prerelease orders below its own release, so `1.18.10-beta.1` is below a `1.18.10` minimum; the probe reads and compares the full version including the suffix.
 - Minimum through audited ceiling: proceed without a version warning.
 - Above audited ceiling: warn and proceed unless a known incompatible change applies.
-- Unknown version: warn for ordinary contracts; Copilot and Cline refuse. Copilot requires `--binary-version`; Cline requires a known version for its native contract.
+- Unknown version: warn for ordinary contracts; Copilot and Cline refuse. Copilot requires `--binary-version`; Cline requires a known version for its native contract. This is a probe that ran and whose output named no version.
+- Probe timed out: not an unknown version. The launch gate retries once under three times the bound. If the retry also does not finish, a launch that refuses an unknown version (a session-floor launch, an `--experiment-mcp` run, Copilot, Cline, Codex with `--tools none` at writable autonomy) exits 75 with "the <agent> version probe timed out: <binary> did not answer within <bound> s, nor within <bound> s on the retry"; other launches print the same sentence as a warning and continue. `codemux session` is a session-floor launch on every harness, so it exits 75 where `codemux run` on the same harness warns. `codemux check --hermetic --session` starts `codemux session` children; when one of them exits 75 for this reason before starting its session, the check exits 75 too and prints "the <session> did not start:" followed by the child's sentence. The check waits for it: its deadline for a session child is `--timeout` plus that child's version and scode probes plus a 30 s grace ([check](cli.md#check)). Any other failed session is exit 1. Exit 75 means a slow machine: run again. The recording of an experiment that ended this way carries the code `version_probe_timeout` ([failure codes](experiment-mcp.md#failure-codes)). No floor was checked. `doctor` shows the same case as `unreadable (timed out after <bound> s)` with the state `VERSION-UNREADABLE`, never `VERSION-BELOW-MIN`.
+- Every launch probes the version again. No reading is kept between launches, so a version manager that selects a release per working directory, or an upgrade that keeps the entry file, is always read as it is.
 - No contract entry: no version check for that harness.
 - `CODEMUX_ALLOW_UNTESTED_HARNESS=1`: explicitly downgrade version refusals to warnings. It does not provide missing enforcement.
+
+### Throttled hosts
+
+A host policy can run codemux at reduced priority. On macOS a process at background priority (PRI 4 in `ps -o pri=`) runs on efficiency cores with throttled disk I/O: `/bin/ps -A` was measured at 3 to 8 s where it takes 31 ms, and a 0.3 s `--version` at more than 30 s. Codemux reads its own priority with `proc_pidinfo` (no process is started; `getpriority` does not show this state) each time it needs an internal bound, until it first sees background priority. From then on, for the rest of the process, it multiplies its internal time bounds by 4 and prints once on stderr:
+
+```text
+codemux: this process runs at background priority (PRI 4), so codemux's internal time bounds are multiplied by 4. --timeout is unchanged. CODEMUX_THROTTLE_FACTOR=<n> sets the factor; CODEMUX_THROTTLE_FACTOR=off turns this off.
+```
+
+| Bound | Normal | Scaled |
+|---|---|---|
+| Harness version probe (launch gate; Cursor 5 s) | 30 s | yes |
+| Version probe in `doctor` when `--timeout` is not given | 10 s | yes |
+| `usagemux --version` in `doctor` and the live gate; retried once under three times the bound | 10 s | yes |
+| `doctor`: the sandbox test command, the `--spend` check | 10 s, 150 s | yes |
+| After a Cline session or a Codex run: the read of its usage or cost | 10 s, 3 s | yes |
+| Codex and Kimi experiments: the wait for the native call ID | 5 s | yes |
+| scode version probe | 30 s | yes |
+| litellm helper that names the endpoint of an Aider or OpenHands run | 60 s | yes |
+| Process-table read (`/bin/ps -A`), and the one-group read (`/bin/ps -g <pgid>`) | 5 s, 1 s | yes |
+| Quota gate's usagemux timeout (`quota.timeoutSeconds`), capped at 300 s, and its 5 s shutdown grace | configured | yes |
+| SIGTERM-to-SIGKILL delay, pipe give-up, signaled-exit peer wait | 2 s, 1 s, 8 s | yes |
+| Experiment MCP shutdown: server drain, inventory recheck, bridge abandonment | 3 s, 1 s, 5 s | yes |
+| Session shutdown grace when `--shutdown-grace` is not given | 30 s | yes |
+| Hermetic check: kill grace, drain grace | 30 s, 1 s | yes |
+| Live gate: per-row bound when `--timeout` is not given, outer grace, loopback bound | 600 s, 30 s, 120 s | yes |
+| Live gate: its own bound on a row, per launch `--timeout` plus the harness version probe and its retry (4 times the version bound) plus the scode probes of a sandboxed launch (three `--version`, each the scode bound and 90 s more after a timeout, and up to two `--help`: 420 s), plus the outer grace once. Added where they apply: the quota gate's usage query (68 s with the default `quota.timeoutSeconds`, 86 s on macOS), the second launch gate of an experiment row (one `scode --version` and the version probes: 240 s), the litellm helper on Aider and OpenHands (60 s), and once the own launch gate of the `check --session` row | 1,170 s for one launch without the additions | every part except `--timeout`, from one reading of the factor |
+| `--timeout`, `--shutdown-grace`, `doctor --timeout`, `usage --timeout` | as given | no |
+
+`CODEMUX_THROTTLE_FACTOR=<n>` sets the factor (a number from 1 to 100; anything else means the default 4). `off`, `0` or `1` turns scaling off and prints nothing. The experiment shutdown waits are built from the runner's grace waits and scale with them, so the bridge's abandonment stays later than the server's drain and the inventory recheck under every factor. On Linux and Windows the priority is not read and nothing is scaled.
+
+The move to background priority can come while codemux runs. A wait that uses a bound twice, or several bounds together, reads them once: the SIGKILL delay with its grace deadline and the pipe give-up of one termination, the process-table read and its warning, the session's pipe give-up, the quota recheck's teardown with its shutdown grace. So the bounds of one wait are all scaled or all unscaled.
+
+`codemux doctor` gives usagemux the timeout a launch would (`quota.timeoutSeconds`, scaled, plus the shutdown grace, or the client's known answer time if that is longer), at most the 300 s usagemux accepts. Its usagemux process is bounded at that timeout plus the shutdown grace, the same sum a launch allows, so the usage row does not cut off a read that a launch accepts.
+
+The priority comes from the `pti_priority` field of `proc_taskinfo`. The size of that structure (96 bytes) and the field's offset were checked on macOS 27.3 only. Codemux uses a reading only when `proc_pidinfo` returns exactly that size and the value is a possible priority (1 to 127). Any other reading counts as unknown: nothing is scaled and nothing is printed. A layout that put another field holding 1 to 4 at that offset would still read as background priority; `CODEMUX_THROTTLE_FACTOR=off` turns the scaling off there.
+
+When macOS refuses a group signal with EPERM, and `/bin/ps -A` could not be read before the signal or listed a live member of the group, codemux reads the states of that one group's members (`/bin/ps -x -o stat= -g <pgid>`). The line "could not send SIGKILL to process group" is left out only when every listed member is a zombie or the group has no member. This read shows the group's members of every user. It does not show a descendant that left the group. When `/bin/ps -A` could not be read, a descendant remembered from an earlier table read therefore keeps the line, and on a host where no table read succeeded none is remembered. When it was read, codemux has signaled every descendant by its own pid, and a remembered descendant does not keep the line. Codemux does not wait for this read when it sends the signal, so the SIGKILL follow-up and the other waits keep their times; the line is printed or left out when the read ends (within its 1 s bound, 4 s scaled). If codemux exits before the read ends, the line is printed.
 
 OpenCode 1.18.18 and later have a recorded permission change: `--agent build` alone no longer gates writes or execution. Low/medium unsandboxed launches are refused by the compatibility rule; scode mitigates that filesystem boundary. Session transports can require higher floors than one-shot runs; see [sessions](sessions.md).
 
@@ -907,7 +947,7 @@ OpenCode experiment MCP requires 1.19.5. Run and paired check use a private obse
 
 The parity gate requires `sessions(permissions)` or `sessions(no-permissions)` labels and JSON fields `capabilities.sessionPermissions` and `sessionPermissionsNote`, derived from `SESSION_AGENTS`.
 
-Use `codemux list` for discovery, `codemux doctor` for local configuration diagnostics, and `codemux verify --show-scode` for static command previews. `list` marks each agent with its capability labels (`model`, `autonomy`, `effort`, `hermetic`, `tools`, `provider`, `result-json`, `budget`, `sessions`; `model(run)` and `effort(run)` mark a harness whose TUI takes no `-m` or no `--effort`; every current adapter carries the model and the effort in TUI, so neither label prints); `doctor` prints the same capabilities per installed harness plus a version-contract verdict — ok, above the audited ceiling, below the minimum, a known break at named autonomy levels from a recorded version, no contract, `untrusted binary (<reason>)` (the probe refused a binary that fails the launch trust check), or unreadable (possibly timed out) — from the same local version probe the launch gate uses, with no model request. A preview does not authenticate or prove model behavior. `codemux check` sends a real request and spends quota.
+Use `codemux list` for discovery, `codemux doctor` for local configuration diagnostics, and `codemux verify --show-scode` for static command previews. `list` marks each agent with its capability labels (`model`, `autonomy`, `effort`, `hermetic`, `tools`, `provider`, `result-json`, `budget`, `sessions`; `model(run)` and `effort(run)` mark a harness whose TUI takes no `-m` or no `--effort`; every current adapter carries the model and the effort in TUI, so neither label prints); `doctor` prints the same capabilities per installed harness plus a version-contract verdict — ok, above the audited ceiling, below the minimum, a known break at named autonomy levels from a recorded version, no contract, `untrusted binary (<reason>)` (the probe refused a binary that fails the launch trust check), or unreadable (`unreadable (timed out after <bound> s)` when the probe did not finish) — from the same local version probe the launch gate uses, with no model request. A preview does not authenticate or prove model behavior. `codemux check` sends a real request and spends quota.
 
 Cursor resolves the explicit `CODEMUX_CURSOR_ENTRY=cursor` opt-in first, then `cursor-agent`, then `agent`. Pass the opt-in with `--pass-env CODEMUX_CURSOR_ENTRY`. The desktop wrapper can install or update the standalone agent; codemux does not invoke it automatically. Its version probe is `cursor agent --version`, not the desktop app's version.
 

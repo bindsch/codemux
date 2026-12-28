@@ -27,8 +27,7 @@ import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
 import { agyResult } from "../result-envelope.js";
 import { boundResultEnvelope, emptyUsage } from "../result-envelope/common.js";
 import { agyPlainResult } from "../plain-unwrap.js";
-import { withKeepEnvExemption, type SandboxOptions, type ScodeTrustLevel } from "../sandbox.js";
-import { usesOperatorLogin } from "../sandbox-login-policy.js";
+import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
 import type {
   AgentId,
   AutonomyLevel,
@@ -157,7 +156,7 @@ export class AgyAdapter extends BaseAdapter {
     return agyThinkingOffModels(request.effort, request.model ?? provider?.model, provider !== null);
   }
 
-  override prepareRun(request: RunRequest, sandboxTrust?: ScodeTrustLevel, sandboxOptions: SandboxOptions = {}, launch: LaunchIntent = {}): RunContext {
+  override prepareRun(request: RunRequest, _sandboxTrust?: ScodeTrustLevel, _sandboxOptions?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
     const probe = isolationProbes.get(request);
     const mode = probe?.mode ?? (request.tools === "none" ? "tools" : request.hermetic ? "hermetic" : undefined);
     const operatorHome = probe?.operatorHome ?? this.environment.HOME ?? homedir();
@@ -166,8 +165,7 @@ export class AgyAdapter extends BaseAdapter {
     const context: RunContext = { agyProbe: { mode: mode ?? "plain", diagnostic: Boolean(probe),
       operatorHome, printOnly } };
     const prepared = this.preparePrivateHome(context, operatorHome,
-      !probe && !request.hermetic && request.tools !== "none", request,
-      { ...sandboxOptions, trust: sandboxTrust ?? sandboxOptions.trust });
+      !probe && !request.hermetic && request.tools !== "none", request);
     // After preparePrivateHome returns, the share-state symlink pass has
     // finished, so the planted config cannot collide with an operator's
     // own .gemini/config entry (wx refuses a reused home loudly).
@@ -206,7 +204,7 @@ export class AgyAdapter extends BaseAdapter {
 
   /** Private homes expose the same login agy uses under the real HOME. */
   private preparePrivateHome(context: RunContext, realHome: string, shareState: boolean,
-    request: RunRequest, sandboxOptions: SandboxOptions): RunContext {
+    request: RunRequest): RunContext {
     if (context.agyProbe!.printOnly) {
       context.agyProbe!.home = canonicalSandboxBlockPath(join(realHome, ".gemini", ".codemux-isolation-probes", "preview"));
       return context;
@@ -218,19 +216,12 @@ export class AgyAdapter extends BaseAdapter {
     try {
       const state = join(home, ".gemini", "antigravity-cli");
       mkdirSync(state, { recursive: true, mode: 0o700 });
-      // The login is linked only when it is in use, as in a session home: on
-      // the API-key route the private HOME holds no path to the operator's
-      // OAuth token, so the key alone selects authentication (review round 5).
-      const injectedEnv = { ...this.getEnv(), ...this.getRunEnv(request, context) };
-      const policy = withKeepEnvExemption({ ...sandboxOptions, agentId: "agy" }, injectedEnv, this.providerOverrideActive());
-      if (usesOperatorLogin(policy, this.buildExecutionEnv(injectedEnv, request.passthroughEnv))) {
-        linkAgyLogin(home, this.environment.HOME || homedir());
-      }
-      // Both login routes: the API-key route gets no file token link, but its
-      // HOME must still resolve a default keychain (darwin-keychain-home.ts).
-      // A run's private home exists only under the sandbox, which passes
-      // --no-login-store on that route: scode 0.6.11 then denies the keychain
-      // services, so the key alone still selects authentication.
+      // The operator's sign-in, unless a provider override replaces it. A
+      // GEMINI_API_KEY or GOOGLE_API_KEY in the environment never does
+      // (sandbox-login-policy.ts usesOperatorLogin): until 2.3.0 one set for
+      // another tool left agy without a login ("authentication required").
+      if (this.providerOverride() === null) linkAgyLogin(home, this.environment.HOME || homedir());
+      // The HOME must also resolve a default keychain (darwin-keychain-home.ts).
       linkAccountKeychain(home);
       if (shareState) {
         // A grant of this launch's own needs a private settings.json:

@@ -111,7 +111,7 @@ function estimatePrice(adapter: BaseAdapter): { price(model: string | null): Mod
 /** The meter for one launch, with the launch's own sandbox policy deciding reachability. */
 export function openLaunchMeter(adapter: BaseAdapter, request: RunRequest, options: LaunchOptions): RunMeter | null {
   const networkRestricted = options.sandbox && (request.sandboxNoNet === true || request.sandboxTrust === "untrusted" ||
-    sandboxRestrictsNetwork(resolveSandboxOptionsForAgent(request.agent, options.requestedAutonomy, options.sandboxPolicyOverrides)));
+    sandboxRestrictsNetwork(resolveSandboxOptionsForAgent(request.agent, options.requestedAutonomy, options.sandboxPolicyOverrides, adapter.providerOverride() !== null)));
   // On a launch that carries a provider key, project settings that run
   // commands are accepted only where the meter holds it (src/project-command-keys.ts).
   const commands = adapter.carriesProviderKey(request.passthroughEnv) ? projectCommandKeys(request) : null;

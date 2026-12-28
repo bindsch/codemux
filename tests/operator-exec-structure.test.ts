@@ -66,11 +66,14 @@ test("the session's file-change scan imports nothing that starts a process", asy
   expect(text).not.toMatch(/\bBun\.|\bimport\(|require\(|readFile|createReadStream/);
 });
 
-/** Call sites of `runCapturedCommand` that name the run's working directory. */
+/** Call sites of `runCapturedCommand` that name the run's working directory.
+ * The harness itself is started through `runWithStderrStopRetry`
+ * (src/process-stderr-retry.ts), which passes its command and options to
+ * `runCapturedCommand`, so the scan reads both names. */
 const RUN_DIRECTORY_COMMANDS: Readonly<Record<string, { line: RegExp; why: string }>> = {
-  "src/cli-runtime.ts": { line: /runCapturedCommand\(scodeCmd, \{/,
+  "src/cli-runtime.ts": { line: /runWithStderrStopRetry\(scodeCmd, \{/,
     why: "the harness itself, inside scode: the sandbox is the boundary" },
-  "src/launch/direct.ts": { line: /runCapturedCommand\(command, \{/,
+  "src/launch/direct.ts": { line: /runWithStderrStopRetry\(command, \{/,
     why: "the harness itself on a run without a sandbox: there is no boundary to cross" },
   "src/doctor-environment.ts": { line: /runCapturedCommand\(\[resolved, "--", "\/bin\/sh", "-c", "exit 0"\], \{/,
     why: "scode starting /bin/sh inside the sandbox it builds for the directory `codemux doctor` was run in" },
@@ -88,9 +91,10 @@ test("a captured command runs in the probe directory unless its call site is lis
   const offenders: string[] = [];
   const seen = new Set<string>();
   for (const [file, lines] of files) {
-    if (file === "src/process-runner.ts") continue;
+    // The two definitions: the runner, and the retry that calls it with its caller's options.
+    if (file === "src/process-runner.ts" || file === "src/process-stderr-retry.ts") continue;
     lines.forEach((line, index) => {
-      if (isComment(line) || !/\brunCapturedCommand\(/.test(line)) return;
+      if (isComment(line) || !/\b(?:runCapturedCommand|runWithStderrStopRetry)\(/.test(line)) return;
       const listed = RUN_DIRECTORY_COMMANDS[file]?.line ?? PROBE_DIRECTORY_COMMANDS[file];
       if (listed === undefined || !listed.test(line)) { offenders.push(`${file}:${index + 1}: ${line.trim()}`); return; }
       seen.add(file);

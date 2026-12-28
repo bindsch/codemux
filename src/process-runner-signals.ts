@@ -3,6 +3,8 @@
  * in flight and the coordination that decides which signaled command exits
  * the process. The runner owns the handlers; this file owns the numbers. */
 
+import { captureThrottleReading, internalBoundsMs, type BoundsReader } from "./throttle.js";
+
 // Captured commands in flight. While one runs, its own signal handlers own
 // the shutdown (terminate the tree, then exit); outside that window, other
 // exit-time cleanup (a hermetic home) has to handle a signal itself.
@@ -58,11 +60,21 @@ export function endCapturedCommand(onSignal: () => void): void {
 // that ignores SIGTERM running in its own process group).
 let signaledCapturedCommands = 0;
 
+/** The throttle reading of the shutdown in progress, taken at its first
+ * signal: the time a finished run gives its peers must cover the stop and
+ * the cleanup the peers read later (src/process-runner-exit.ts). */
+let shutdownReading: ReturnType<typeof captureThrottleReading> | null = null;
+
+/** The bounds of one wait, on the shutdown's reading while one is pending. */
+export const shutdownBoundsMs: BoundsReader = (...ms) =>
+  shutdownReading === null ? internalBoundsMs(...ms) : shutdownReading(() => internalBoundsMs(...ms));
+
 /** Called once per run, when its handler first sees a signal. Every
  * other command in flight is signaled with it: a signal to codemux is a
  * signal to all of them, whichever listeners the dispatch happened to
  * include (review round 171). */
 export function noteSignaledRun(): void {
+  shutdownReading ??= captureThrottleReading();
   signaledCapturedCommands++;
   for (const onSignal of [...activeSignalHandlers]) onSignal();
 }
@@ -92,5 +104,6 @@ export const neverSettles: Promise<never> = new Promise<never>(() => {});
  * 171). */
 export function finishSignaledRun(): boolean {
   signaledCapturedCommands--;
+  if (signaledCapturedCommands === 0) shutdownReading = null;
   return signaledCapturedCommands === 0;
 }

@@ -38,7 +38,10 @@ const ENFORCED_FS_MODE: Readonly<
 export function resolveSandboxOptionsForAgent(
   agentId: AgentId,
   autonomy: AutonomyLevel | undefined,
-  overrides: SandboxPolicyOverrides = {}
+  overrides: SandboxPolicyOverrides = {},
+  /** Whether the launch runs on a provider override. Every caller in src/
+   * passes it (tests/login-grant-table.test.ts). */
+  providerOverride = false
 ): SandboxOptions {
   const options: SandboxOptions = {
     // Carry the adapter identity through policy copies and executable resolution.
@@ -48,6 +51,7 @@ export function resolveSandboxOptionsForAgent(
   };
   const fsMode = autonomy ? ENFORCED_FS_MODE[agentId]?.[autonomy] : undefined;
   if (fsMode) options.fsMode = fsMode;
+  if (providerOverride) options.providerOverride = true;
   if (overrides.noNet) options.noNet = true;
   if (overrides.providerNet) { options.providerNet = true; options.noNet = true; }
   if (overrides.loginStore && !overrides.noLoginStore && options.trust !== "untrusted") options.loginStore = true;

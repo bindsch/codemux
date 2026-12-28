@@ -1,5 +1,6 @@
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { makePrivateDirectory } from "./own-directory.js";
 import { UsageRefusalError } from "./validation.js";
 
 /**
@@ -29,9 +30,7 @@ export function kimiOperatorOauthDirectory(operatorBrandHome: string): string {
   const entry = lstatSync(directory, { throwIfNoEntry: false });
   if (entry === undefined) {
     try {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      // mkdir's mode is masked by the umask; state it.
-      chmodSync(directory, 0o700);
+      makePrivateDirectory(directory, true);
     } catch (error) {
       if (!["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
     }

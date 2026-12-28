@@ -143,14 +143,21 @@ let stderrGuarded = false;
 export function guardStderr(): void {
   if (stderrGuarded) return;
   stderrGuarded = true;
+  guardConsole(console);
+  guardWrites(process.stderr);
+}
+
+/** Remove registered secrets from the arguments of `target.error` and
+ * `target.warn`: a string, and an Error whose stack (or message) holds
+ * one, which is then printed as that text. Any other value passes as is. */
+export function guardConsole(target: Pick<Console, "error" | "warn">): void {
   const clean = (value: unknown): unknown => typeof value === "string" ? processRedactor.text(value)
     : value instanceof Error && processRedactor.active && processRedactor.text(`${value.stack ?? value.message}`) !== `${value.stack ?? value.message}`
       ? processRedactor.text(`${value.stack ?? value.message}`) : value;
   for (const method of ["error", "warn"] as const) {
-    const original = console[method].bind(console);
-    console[method] = (...values: unknown[]): void => original(...values.map(clean));
+    const original = target[method].bind(target);
+    target[method] = (...values: unknown[]): void => original(...values.map(clean));
   }
-  guardWrites(process.stderr);
 }
 
 let sessionOutputGuarded = false;
@@ -190,7 +197,7 @@ export function flushGuardedWrites(): void {
  *   ends like the start of a secret is therefore late by that time at most.
  *   A secret whose two parts are written further apart is not removed.
  */
-function guardWrites(stream: NodeJS.WriteStream): void {
+export function guardWrites(stream: Pick<NodeJS.WriteStream, "write">): void {
   const write = stream.write.bind(stream) as (...args: unknown[]) => boolean;
   const reader = processRedactor.pieces();
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -14,6 +14,7 @@ import { emptyAnswerFinish } from "../result-empty.js";
 import { CapturedRunFailure } from "../process-runner.js";
 import { featureFloor } from "../harness-contracts.js";
 import { readUncontractedHarnessVersion } from "./experiment-version.js";
+import { VersionProbeTimeoutError } from "../version-probe-timeout.js";
 import { opencodeExperimentFailureResult } from "../opencode-experiment-run.js";
 import type { LaunchOptions } from "../launch.js";
 import type { RunRequest, RunResult } from "../types.js";
@@ -84,7 +85,7 @@ export async function prepareExperimentRuns(
   if (!request.experimentMcp) return;
   // The shared feature-floor accessor refuses an experiment harness without a recorded floor.
   context.harnessVersion = await assertHarnessSupported(adapter.id, adapter.binaryName, options.cwd, envArg,
-    request.autonomy, true, request.passthroughEnv, featureFloor(adapter.id, "experiment-mcp"));
+    request.autonomy, true, request.passthroughEnv, featureFloor(adapter.id, "experiment-mcp"), undefined, context.experimentCodex?.needsVersion === true);
   try { await context.experimentCodex?.prepare(context.harnessVersion); }
   finally {
     context.experimentRecording ??= context.experimentCodex?.startedRecordingPath;
@@ -177,6 +178,9 @@ export function armExperimentFailure(
   const owner = context?.experimentBridge ?? (context?.experimentCodex?.startedRecordingPath
     ? context.experimentCodex.relay : relayHosts(context)[0]);
   owner?.fail(experimentFailure(error instanceof CapturedRunFailure ? error.cause : error));
+  // No harness ran: the recording names the timeout, the launch throws it,
+  // and there is no output to turn into a result.
+  if (error instanceof VersionProbeTimeoutError) return arms;
   if (request.experimentMcp && request.agent === "kimi") {
     const source = arms.capturedResult ?? arms.processed ?? { stdout: context?.experimentKimi?.capturedOutput ?? "", stderr: "", exitCode: 1, success: false };
     arms.processed = adapter.processRunResult({ ...source,

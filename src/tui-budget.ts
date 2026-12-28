@@ -86,7 +86,8 @@ function hasOverride(adapter: BaseAdapter): boolean {
 function meterBudget(adapter: BaseAdapter, input: HarnessTuiBudgetInput, ownUpstream?: string): HarnessTuiBudget {
   const meter = openRunMeter(adapter, input.request, { networkRestricted: input.networkRestricted, printOnly: input.printOnly, meterKeepsBudget: true,
     ...(ownUpstream === undefined ? {} : { ownUpstream }) });
-  if (meter === null) throw new UsageRefusalError(`--max-budget-usd is not supported on tui for ${adapter.id}: codemux's provider meter has no route in front of this launch's endpoint`);
+  // No meter opens for a malformed override (openRunMeter): the refusal names what is wrong with it.
+  if (meter === null) throw new UsageRefusalError(adapter.providerOverrideIssue() ?? `--max-budget-usd is not supported on tui for ${adapter.id}: codemux's provider meter has no route in front of this launch's endpoint`);
   return { extraArgs: [], end: async () => { const read = await meter.end(); return read === null ? [] : input.meterLines(read.summary, read.policy); } };
 }
 

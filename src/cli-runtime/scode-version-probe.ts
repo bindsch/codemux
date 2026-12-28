@@ -1,15 +1,14 @@
 import { runOutputProbe, type ProbeAnswer } from "../output-probe.js";
 
-/** The first wait for `scode --version`, the same as a harness version
- * probe: 5 s refused launches on a loaded machine. */
-export const SCODE_VERSION_TIMEOUT_MS = 30_000;
-
-/** The waits for `scode --version`, in order. A probe that was killed by its
- * timeout is run once more with the longer bound: on a loaded Mac the 30 s
- * probe timed out in three review runs (2026-12-12) and each failed the whole
- * run. Only a timeout is retried; a scode that exits with an error is not.
- * The total wait is bounded by the sum, two minutes. */
-export const SCODE_VERSION_TIMEOUTS_MS: readonly number[] = [SCODE_VERSION_TIMEOUT_MS, 90_000];
+/** The waits for `scode --version`, in order. The first is the same as a
+ * harness version probe: 5 s refused launches on a loaded machine. A probe
+ * that was killed by its timeout is run once more with the longer bound: on
+ * a loaded Mac the 30 s probe timed out in three review runs (2026-12-12)
+ * and each failed the whole run. Only a timeout is retried; a scode that
+ * exits with an error is not. The total wait is bounded by the sum, two
+ * minutes. Callers pass these through `internalBoundsMs` (src/throttle.ts);
+ * the first wait alone is SCODE_VERSION_TIMEOUT_MS in scode.ts. */
+export const SCODE_VERSION_TIMEOUTS_MS = [30_000, 90_000] as const;
 
 /** The error text after every try timed out: it names each wait that was made. */
 export function scodeVersionTimeoutText(timeoutsMs: readonly number[]): string {
@@ -28,7 +27,7 @@ export type ScodeVersionProbeResult = Awaited<ReturnType<typeof runOutputProbe>>
  * scode and every wait. */
 export async function runScodeVersionProbe(
   scode: string, _launchDirectory: string, env: Record<string, string>, answer: ProbeAnswer,
-  timeoutsMs: readonly number[] = SCODE_VERSION_TIMEOUTS_MS
+  timeoutsMs: readonly number[]
 ): Promise<{ result: ScodeVersionProbeResult; output: string }> {
   if (timeoutsMs.length === 0) throw new Error("the scode version probe needs at least one timeout");
   let result!: ScodeVersionProbeResult;

@@ -95,6 +95,8 @@ describe("experiment failure API", () => {
       UnsupportedResult: "unsupported_result", Protocol: "protocol",
       // F48 m1: an exit-0 run with an empty answer (docs/experiment-mcp.md).
       EmptyAnswer: "empty_answer",
+      // No harness ran (exit 75).
+      VersionProbeTimeout: "version_probe_timeout",
     });
   });
 

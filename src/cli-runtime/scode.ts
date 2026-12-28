@@ -1,7 +1,7 @@
-// scode resolution and compatibility: executable lookup, version and
-// capability probes, keep-env sandbox option resolution, and the
-// accounting-sink checks. src/cli-runtime.ts owns the run paths that
-// call these.
+// scode resolution and compatibility: executable lookup, version and capability
+// probes, keep-env sandbox option resolution, and the accounting-sink checks.
+// src/cli-runtime.ts owns the run paths that call these.
+import { internalBoundMs, internalBoundsMs } from "../throttle.js";
 import { realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -11,7 +11,7 @@ import { statEntryPresent } from "../file-io.js";
 import { UsageRefusalError } from "../validation.js";
 import { buildSandboxEnv, type SandboxOptions } from "../sandbox.js";
 import { compareVersions } from "../harness-compatibility.js";
-import { runScodeVersionProbe, SCODE_VERSION_TIMEOUT_MS, SCODE_VERSION_TIMEOUTS_MS } from "./scode-version-probe.js";
+import { runScodeVersionProbe, SCODE_VERSION_TIMEOUTS_MS } from "./scode-version-probe.js";
 
 export const SCODE_MINIMUM_VERSION = "0.2.0";
 export const SCODE_NO_CREDENTIAL_SYNC_MINIMUM_VERSION = "0.4.0";
@@ -25,7 +25,9 @@ export const SCODE_NO_LOGIN_STORE_MINIMUM_VERSION = "0.6.8";
  * is refused too: it also denied com.apple.SecurityServer, and Codex could
  * not load the root certificates (every HTTPS request failed). */
 export const SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION = "0.6.11";
-export { SCODE_VERSION_TIMEOUT_MS, SCODE_VERSION_TIMEOUTS_MS }; // the waits and the retry: scode-version-probe.ts
+export { SCODE_VERSION_TIMEOUTS_MS }; // the waits of `scode --version` and its retry: scode-version-probe.ts
+/** The bound of one scode probe: a `--help` probe, and the first wait of a `--version` probe. */
+export const SCODE_VERSION_TIMEOUT_MS = SCODE_VERSION_TIMEOUTS_MS[0];
 
 /** The one comparison every scode capability gate uses. Build metadata
  * (`+build.1`) does not order versions (semver §10), so it is dropped
@@ -162,7 +164,9 @@ export async function assertCompatibleScode(
   workdir: string,
   extraEnv?: Record<string, string>,
   callerMinimum = SCODE_MINIMUM_VERSION,
-  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutsMs = SCODE_VERSION_TIMEOUTS_MS
+  platform: NodeJS.Platform = scodeGatePlatform.value,
+  // The first wait and the retry, scaled for a throttled process by one reading of the factor.
+  timeoutsMs: readonly number[] = internalBoundsMs(...SCODE_VERSION_TIMEOUTS_MS)
 ): Promise<string> {
   const minimumVersion = scodeLaunchFloor(callerMinimum, platform);
   // A probe killed by its timeout is run once more with a longer one.
@@ -206,7 +210,7 @@ export async function assertScodeSupportsAccounting(
 ): Promise<void> {
   const result = await runOutputProbe([scode, "--help"], {
     env: buildSandboxEnv(extraEnv),
-    timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
+    timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
   }, helpAnswer(["SCODE_ACCOUNT_FILE"]));
   if (!result.success) {
     // A probe that cannot run proves nothing either way; launching would
@@ -233,7 +237,7 @@ async function probeScodeKeepEnvSupportOnce(scode: string, _workdir: string, ext
   try {
     result = await runOutputProbe([scode, "--help"], {
       env: buildSandboxEnv(extraEnv),
-      timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true,
+      timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
     }, helpAnswer(["--keep-env"]));
   } catch {
     // A probe that cannot run at all proves nothing either way; whether

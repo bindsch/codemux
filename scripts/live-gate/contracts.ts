@@ -1,4 +1,5 @@
 import { runCapturedCommand } from "../../src/process-runner.js";
+import { internalBoundMs } from "../../src/throttle.js";
 import { probeVersionVerdict, type VersionVerdict } from "../../src/harness-health.js";
 import type { HarnessContract } from "../../src/harness-compatibility.js";
 import { HARNESS_CONTRACTS } from "../../src/harness-contracts.js";
@@ -186,7 +187,7 @@ export const captureInProcessEnvironment = (
 
 export async function runUsageCheck(codemux: string, deps: UsageDeps = {}): Promise<UsageCheck> {
   const which = deps.which ?? ((name: string) => Bun.which(name, { PATH: process.env.PATH }));
-  const run = deps.run ?? ((command: string[]) => captureInProcessEnvironment(command, deps.timeoutMs ?? 60_000));
+  const run = deps.run ?? ((command: string[]) => captureInProcessEnvironment(command, deps.timeoutMs ?? internalBoundMs(60_000)));
   if (which("usagemux") === null) {
     return { status: "SKIP", detail: "usagemux is not installed" };
   }

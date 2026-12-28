@@ -36,18 +36,20 @@ const overridesOf = (settings: Settings): unknown[] => {
   return Array.isArray(list) ? list : [];
 };
 
-function recorded(path: string): string[] {
+/** The record's entries, or null when there is no record of codemux's at `path`. */
+function recorded(path: string): string[] | null {
   try {
     const value: unknown = JSON.parse(readUtf8FileBounded(path, { maxBytes: MAX_RECORD_BYTES, label: "gemini session effort record", noFollow: true }));
-    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-  } catch { return []; }
+    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : null;
+  } catch { return null; }
 }
 
 /** The settings of this turn: the last turn's effort entries removed, this
  * turn's added. `geminiDir` is the session home's `.gemini` directory. */
 export function geminiSessionEffortSettings(geminiDir: string, settings: Settings, effort: GeminiEffort | undefined, model: string | undefined): Settings {
   const record = join(geminiDir, GEMINI_SESSION_EFFORT_RECORD);
-  const earlier = new Set(recorded(record));
+  const own = recorded(record);
+  const earlier = new Set(own ?? []);
   const kept = overridesOf(settings).filter((entry) => !earlier.has(JSON.stringify(entry)));
   let next: Settings = settings;
   if (earlier.size > 0) {
@@ -58,7 +60,8 @@ export function geminiSessionEffortSettings(geminiDir: string, settings: Setting
   }
   if (effort === undefined) {
     const old = lstatSync(record, { throwIfNoEntry: false });
-    if (old !== undefined && !old.isDirectory()) unlinkSync(record);
+    // A link is removed itself, never followed; a file that holds no record is not codemux's.
+    if (old?.isSymbolicLink() || (old?.isFile() && own !== null)) unlinkSync(record);
     return next;
   }
   const withEffort = geminiSettingsWithEffort(next, effort, model);

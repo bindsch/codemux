@@ -11,26 +11,21 @@ import { ExperimentBridge } from "../src/experiment-bridge.js";
 import { ExperimentServer } from "../src/experiment-server.js";
 import { registerRunExitCleanup } from "../src/run-exit-cleanup.js";
 
-test("API-key launches neither link nor inspect an existing token", () => {
+test("a launch with a key set links the token without reading it (2.3.0)", () => {
   const home = fs.mkdtempSync(join(tmpdir(), "codemux-0131-key-"));
   const token = join(home, ".gemini/antigravity-cli/antigravity-oauth-token");
   fs.mkdirSync(join(home, ".gemini/antigravity-cli"), { recursive: true });
-  fs.writeFileSync(token, "unreadable fallback", { mode: 0o000 });
-  const original = fs.lstatSync;
-  const stat = spyOn(fs, "lstatSync").mockImplementation(((path, ...args) => {
-    if (String(path) === token) throw new Error("unused token was inspected");
-    return original(path, ...args);
-  }) as typeof fs.lstatSync);
+  fs.writeFileSync(token, "unreadable", { mode: 0o000 });
+  const read = spyOn(fs, "readFileSync");
   try {
-    for (const key of ["GEMINI_API_KEY"]) {
-      const adapter = new AgyAdapter({ HOME: home, [key]: "synthetic-key" });
-      const context = adapter.prepareRun({ agent: "agy", prompt: "test", sandboxed: true, hermetic: true });
-      // The key is the route: no path to the operator's token (review round 5).
-      expect(fs.readdirSync(join(context.agyProbe!.home!, ".gemini/antigravity-cli"))).not.toContain("antigravity-oauth-token");
-      adapter.cleanupRun(context);
-    }
+    const adapter = new AgyAdapter({ HOME: home, GEMINI_API_KEY: "synthetic-key" });
+    const context = adapter.prepareRun({ agent: "agy", prompt: "test", sandboxed: true, hermetic: true });
+    // The key is never agy's route: the home links the operator's sign-in.
+    expect(fs.readlinkSync(join(context.agyProbe!.home!, ".gemini/antigravity-cli/antigravity-oauth-token"))).toBe(token);
+    expect(read.mock.calls.some(([path]) => String(path) === token)).toBe(false);
+    adapter.cleanupRun(context);
   } finally {
-    stat.mockRestore();
+    read.mockRestore();
     fs.rmSync(home, { recursive: true, force: true });
   }
 });

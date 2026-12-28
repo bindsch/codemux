@@ -16,32 +16,38 @@ export interface PipeEnds {
   readonly writeFd: number;
 }
 
-type PipeCall = (descriptors: Int32Array) => number;
-let pipeCall: PipeCall | null | undefined;
+/** pipe(2): fills the two descriptors and returns 0, or returns non-zero. */
+export type PipeCall = (descriptors: Int32Array) => number;
 
-function loadPipeCall(): PipeCall | null {
-  if (pipeCall !== undefined) return pipeCall;
-  try {
-    const library = dlopen("/usr/lib/libSystem.B.dylib", { pipe: { args: [FFIType.ptr], returns: FFIType.i32 } });
-    pipeCall = (descriptors) => library.symbols.pipe(descriptors);
-  } catch {
-    pipeCall = null;
-  }
-  return pipeCall;
+/** pipe(2) from the macOS C library. Throws where that library is absent. */
+export function systemPipeCall(): PipeCall {
+  return dlopen("/usr/lib/libSystem.B.dylib", { pipe: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols.pipe;
+}
+
+/** An opener of anonymous pipes over the call `load` returns. `load` runs
+ * at most once, on the first open on macOS; a load that throws is
+ * remembered as no call. The parameter exists so the null paths can be
+ * tested on every platform. */
+export function pipeOpener(load: () => PipeCall = systemPipeCall): (platform?: NodeJS.Platform) => PipeEnds | null {
+  let call: PipeCall | null | undefined;
+  return (platform = process.platform) => {
+    if (platform !== "darwin") return null;
+    if (call === undefined) {
+      try { call = load(); }
+      catch { call = null; }
+    }
+    if (call === null) return null;
+    const descriptors = new Int32Array(2);
+    if (call(descriptors) !== 0) return null;
+    return { readFd: descriptors[0]!, writeFd: descriptors[1]! };
+  };
 }
 
 /** Both ends of a new anonymous pipe on macOS. Null on another platform,
  * where the caller uses a named FIFO, and null on macOS when the C
- * library call is not available, where the caller refuses the run
- * (openFifoStdin). Neither descriptor is marked close-on-exec: Bun
+ * library call cannot be loaded or fails (no free descriptors, for
+ * example), where the caller refuses the run (openFifoStdin). Neither descriptor is marked close-on-exec: Bun
  * starts every child on macOS with only the descriptors the spawn names,
  * so no other child holds the write end open (tests/process-stdin-fifo.test.ts
  * checks that). */
-export function openAnonymousPipe(platform: NodeJS.Platform = process.platform): PipeEnds | null {
-  if (platform !== "darwin") return null;
-  const call = loadPipeCall();
-  if (call === null) return null;
-  const descriptors = new Int32Array(2);
-  if (call(descriptors) !== 0) return null;
-  return { readFd: descriptors[0]!, writeFd: descriptors[1]! };
-}
+export const openAnonymousPipe = pipeOpener();

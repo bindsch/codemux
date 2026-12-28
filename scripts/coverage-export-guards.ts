@@ -29,6 +29,9 @@ export const TYPE_ONLY_FILES = new Set([
   // unions alone, split out so the engine modules stay under the
   // 500-line ceiling; every behavior lives in the loaded modules.
   "src/session/turn-driver-types.ts",
+  // The launch options (launch.ts): one interface, split out so the
+  // launcher stays under the 500-line ceiling.
+  "src/launch/options.ts",
 ]);
 // Child-only entry surfaces: exercised by spawned `bin/codemux` tests whose
 // coverage Bun does not merge (docs/TESTING.md). They still count as fully

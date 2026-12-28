@@ -36,7 +36,7 @@ import {
   type RowSeverity,
 } from "./doctor-model.js";
 import type { ScodeFacts } from "./doctor-environment.js";
-import { fetchUsageSnapshot, USAGEMUX_SHUTDOWN_GRACE_MS } from "./usage.js";
+import { doctorUsageBudget, fetchUsageSnapshot } from "./usage.js";
 import { escapeForTerminal, formatUsagePercent } from "./usage-protocol.js";
 import type { AgentId, CodemuxConfig, QuotaPolicy } from "./types.js";
 
@@ -196,32 +196,49 @@ const usageOutcome = async (
   // whose window it reads.
   const client = (policy?.spendsFrom?.[agent] ?? agent) as AgentId;
   const prefix = client === agent ? "" : `spends from ${client}: `;
-  // The query waits the longer of the gate's configured budget and the
+  // The query waits the longer of the gate's configured timeout and the
   // client's known answer time, so the numbers are read; the verdict then
   // says what a launch would do: an answer that arrived after the
   // configured budget is a timeout at launch, so the gate warns and
   // proceeds ungated (review round 44), never QUOTA-LOW.
   // The budget is the launching agent's entry (quotaTimeoutSecondsFor at
   // launch keys on the agent, not the mapped client; review round 45).
-  const configuredSeconds = policy === null ? null : quotaTimeoutSecondsFor(policy, agent);
   // A launch accepts an answer that lands inside its shutdown grace after
   // the policy timeout (src/usage.ts), so the row's budget is the same sum
-  // (review round 54).
-  const launchBudgetSeconds = configuredSeconds === null ? null : configuredSeconds + USAGEMUX_SHUTDOWN_GRACE_MS / 1_000;
-  const budgetSeconds = Math.max(launchBudgetSeconds ?? 0, usageClientTimeoutSeconds(client));
+  // (review round 54). The grace is for usagemux to end, not for the
+  // provider to answer: at launch usagemux itself gives up on the provider
+  // at the configured timeout. A query that ran under the client's longer
+  // time cannot tell the two apart, so an answer inside the grace is then
+  // reported as one a launch may not get. The process bound is the query's
+  // timeout plus the grace, as at launch (doctorUsageBudget in src/usage.ts).
+  const budget = doctorUsageBudget(
+    policy === null ? null : quotaTimeoutSecondsFor(policy, agent),
+    usageClientTimeoutSeconds(client)
+  );
+  const { configuredSeconds, launchBudgetSeconds } = budget;
   const startedAt = Date.now();
   try {
-    const snapshot = await fetchUsageSnapshot([client], budgetSeconds * 1_000);
+    const snapshot = await fetchUsageSnapshot([client], budget.queryMs, undefined, undefined, { processCapMs: budget.processMs });
     const elapsed = (Date.now() - startedAt) / 1_000;
     const seconds = elapsed.toFixed(1);
     if (configuredSeconds !== null && launchBudgetSeconds !== null && elapsed > launchBudgetSeconds) {
       // The entry a launch reads is the launching agent's (review round 52).
       const remedy = `raise quota.timeoutSeconds for ${agent} above ${Math.ceil(elapsed)} s in the configuration`;
       return {
-        line: `${prefix}read in ${seconds} s, past the gate's ${configuredSeconds} s budget (plus its ${USAGEMUX_SHUTDOWN_GRACE_MS / 1_000} s grace): a launch proceeds ungated [${seconds} s]`,
+        line: `${prefix}read in ${seconds} s, past the gate's ${configuredSeconds} s budget (plus its ${budget.graceSeconds} s grace): a launch proceeds ungated [${seconds} s]`,
         verdict: "warn",
         readable: false,
         detail: [remedy],
+        accountFingerprint: null,
+        accountPresent: false,
+      };
+    }
+    if (configuredSeconds !== null && elapsed > configuredSeconds && budget.queryMs > configuredSeconds * 1_000) {
+      return {
+        line: `${prefix}read in ${seconds} s, past the ${configuredSeconds} s a launch gives usagemux: a launch may proceed ungated [${seconds} s]`,
+        verdict: "warn",
+        readable: false,
+        detail: [`raise quota.timeoutSeconds for ${agent} above ${Math.ceil(elapsed)} s in the configuration`],
         accountFingerprint: null,
         accountPresent: false,
       };
@@ -303,6 +320,24 @@ const warnStates: readonly MachineCheckState[] = [
   "QUOTA-UNREADABLE",
 ];
 
+/** The row state for a version verdict that is `unreadable`.
+ *
+ * The launch gate's own split (assertSupportedHarnessVersion). A version
+ * that is unreadable for any reason but a timeout: a contract that pins
+ * `unknownVersion: "refuse"` reads it as a below-floor release, and so does
+ * this row; every other harness warns that the contract is unconfirmed and
+ * continues. A probe
+ * that timed out says nothing about the release on any contract: the
+ * launch gate retries it and then exits 75 or warns, and never reports a
+ * below-minimum release, so this row does not either. */
+export function unreadableVersionState(
+  agent: AgentId,
+  verdict: Pick<VersionVerdict, "timedOut">
+): "VERSION-BELOW-MIN" | "VERSION-UNREADABLE" {
+  if (verdict.timedOut === true) return "VERSION-UNREADABLE";
+  return HARNESS_CONTRACTS[agent]?.unknownVersion === "refuse" ? "VERSION-BELOW-MIN" : "VERSION-UNREADABLE";
+}
+
 export async function checkHarness(
   adapter: BaseAdapter,
   context: HarnessCheckContext
@@ -330,17 +365,7 @@ export async function checkHarness(
   if (verdict.kind === "untrusted") candidates.push("UNTRUSTED");
   if (verdict.kind === "below-min") candidates.push("VERSION-BELOW-MIN");
   if (verdict.kind === "above-ceiling") candidates.push("VERSION-ABOVE-CEILING");
-  if (verdict.kind === "unreadable") {
-    // The launch gate's own split (assertSupportedHarnessVersion): a
-    // contract that pins `unknownVersion: "refuse"` reads an unreadable
-    // version as a below-floor release, and so does this row; every other
-    // harness warns that the contract is unconfirmed and continues.
-    candidates.push(
-      HARNESS_CONTRACTS[adapter.id]?.unknownVersion === "refuse"
-        ? "VERSION-BELOW-MIN"
-        : "VERSION-UNREADABLE"
-    );
-  }
+  if (verdict.kind === "unreadable") candidates.push(unreadableVersionState(adapter.id, verdict));
   // Audit D15: a break scode mitigates is a warning on a machine with
   // scode; without scode it is the break it always was.
   const mitigated = verdict.breakage?.mitigatedBySandbox === true && context.scode.present;
@@ -390,7 +415,12 @@ export async function checkHarness(
       ? remedyFor(adapter.id, state, { feature: featureFloor.feature, floor: featureFloor.floor })
       : state === "SANDBOX-TOO-OLD" && sandbox.floor !== null
         ? remedyFor(adapter.id, state, { floor: sandbox.floor })
-        : remedyFor(adapter.id, state);
+        : state === "VERSION-UNREADABLE" && verdict.timedOut === true
+          ? remedyFor(adapter.id, state, {
+              probeTimedOut: true,
+              refusesUnknownVersion: HARNESS_CONTRACTS[adapter.id]?.unknownVersion === "refuse",
+            })
+          : remedyFor(adapter.id, state);
 
   return {
     id: adapter.id,

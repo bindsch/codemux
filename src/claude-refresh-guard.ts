@@ -117,17 +117,20 @@ export function refreshRefusalLine(count: number): string {
     "expired: use Claude Code interactively once, or set CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`); see docs/authentication.md";
 }
 
-function atExit(): void {
+/** Writes that line to stderr when any guard of this process refused a refresh. Runs at exit. */
+export function reportRefusedRefreshes(): void {
   const count = started.reduce((sum, proxy) => sum + proxy.refusedCount(), 0);
   if (count > 0) process.stderr.write(`${refreshRefusalLine(count)}\n`);
 }
 
 /** The guard for one launch that shares the login, or null when the guard
- * is off or cannot forward through the child's proxy (one warning). One
- * proxy per upstream serves every launch of this process. */
+ * is off, cannot forward through the child's proxy, or cannot start its
+ * proxy (one warning). One proxy per upstream serves every launch of this
+ * process; a proxy that failed to start is tried again by the next launch.
+ * `deps.start` exists for tests of that failure. */
 export async function attachRefreshGuard(
   childEnvironment: NodeJS.ProcessEnv,
-  deps: { environment?: NodeJS.ProcessEnv; warn?: (line: string) => void } = {}
+  deps: { environment?: NodeJS.ProcessEnv; warn?: (line: string) => void; start?: typeof startRefreshGuardProxy } = {}
 ): Promise<RefreshGuard | null> {
   if (!refreshGuardEnabled(deps.environment ?? process.env)) return null;
   const warn = deps.warn ?? ((line: string) => console.error(line));
@@ -141,7 +144,7 @@ export async function attachRefreshGuard(
   const key = upstream === null ? "" : `${upstream.host}:${upstream.port} ${withheld.join(",")}`;
   let proxy = proxies.get(key);
   if (proxy === undefined) {
-    proxy = startRefreshGuardProxy(CLAUDE_TOKEN_HOSTS, upstream === null || withheld.length === 0 ? upstream
+    proxy = (deps.start ?? startRefreshGuardProxy)(CLAUDE_TOKEN_HOSTS, upstream === null || withheld.length === 0 ? upstream
       : { ...upstream, direct: (host) => coveredByNoProxy(withheld, host) });
     proxies.set(key, proxy);
     proxy.catch(() => { if (proxies.get(key) === proxy) proxies.delete(key); });
@@ -156,7 +159,7 @@ export async function attachRefreshGuard(
   if (!started.includes(running)) started.push(running);
   if (!exitRegistered) {
     exitRegistered = true;
-    process.on("exit", atExit);
+    process.on("exit", reportRefusedRefreshes);
   }
   return { env: refreshGuardEnvironment(running.port, childEnvironment, upstream?.userinfo) };
 }

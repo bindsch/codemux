@@ -95,7 +95,7 @@ export function signalTreeFromMemory(target: TerminationTarget, signal: NodeJS.S
   // No table read. First the group and the child's handle, which need no
   // check; the handle is skipped only when the last sample saw the child in
   // its own group.
-  signalProcess(target, signal, "tree", { leaderInGroup: target.processGroup && target.sampledGroup === target.proc.pid });
+  signalProcess(target, signal, "tree", undefined, { leaderInGroup: target.processGroup && target.sampledGroup === target.proc.pid });
   const group = target.processGroup ? target.proc.pid : null;
   // Then the remembered descendants the group signal does not cover, each
   // only when a single-process read shows the start time the sample

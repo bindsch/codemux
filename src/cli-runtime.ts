@@ -1,10 +1,11 @@
 import { attachProviderNet, previewProviderNet } from "./provider-net.js";
 import { isAbsolute } from "node:path";
-import { guardedWait, runCapturedCommand, type StdoutSink } from "./process-runner.js";
+import { guardedWait, type StdoutSink } from "./process-runner.js";
+import { runWithStderrStopRetry } from "./process-stderr-retry.js";
 import { withKimiPrivateState } from "./kimi-auth-state.js";
 import { assertExecutablesUnchanged, executableCheck, resolveTrustedCommand, resolveTrustedExecutable, trustCheckedCommandChecks, trustCheckedCommandPaths, type ExecutableCheck } from "./executable-security.js";
 import { activeRedirects, probeEnvironment } from "./environment.js";
-import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion } from "./harness-compatibility.js";
+import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion, VersionProbeTimeoutError } from "./harness-compatibility.js";
 import { buildSandboxEnv, buildScodeCommand, sandboxIsStrict, type SandboxOptions } from "./sandbox.js";
 import { assertStrictTuiScode } from "./cli-runtime/strict-tui-scode-floor.js";
 import { sharedLoginGraceMs, withSharedClaudeLogin } from "./claude-shared-login.js";
@@ -68,8 +69,10 @@ export function isScodeAvailable(): boolean {
  * exit_code is the code the process actually exits with (review ul8).
  * A launch whose cleanup also failed throws an AggregateError whose `cause`
  * is the launch's own error: the code is that error's. */
-export function unexpectedErrorExitCode(error: unknown): 64 | 1 {
+export function unexpectedErrorExitCode(error: unknown): 64 | 75 | 1 {
   const primary = error instanceof AggregateError && error.cause !== undefined ? error.cause : error;
+  // 75: the version probe timed out twice (a slow machine, not a refusal).
+  if (primary instanceof VersionProbeTimeoutError) return primary.exitCode;
   return primary instanceof UsageRefusalError ? 64 : 1;
 }
 
@@ -156,7 +159,11 @@ export async function assertHarnessSupported(
   explicitPassthrough: readonly string[] = [],
   /** Replaces the per-agent below-min refusal point (session floors,
    * design §4.3); `run` and `tui` never set it. */
-  minimumOverride?: string
+  minimumOverride?: string,
+  /** Receives the executables the verdict covers (the PATH entry and the
+   * binary probed), so a caller can tell later whether they changed. */
+  checked?: string[],
+  versionRequired = false
 ): Promise<string | null> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   const environment = extraEnv ?? process.env as Record<string, string>;
@@ -197,6 +204,9 @@ export async function assertHarnessSupported(
       throw redirectRefusal(agent, redirects);
     }
   }
+  // The redirect's own path too: a symlink retargeted during a slot wait
+  // leaves both the PATH entry and the old target unchanged.
+  checked?.push(binary, gateBinary, ...redirects.map((name) => environment[name]!));
   return assertSupportedHarnessVersion({
     agent,
     binary: gateBinary,
@@ -217,7 +227,7 @@ export async function assertHarnessSupported(
     override: process.env[ALLOW_UNTESTED_ENV] === "1",
     autonomy,
     sandboxed,
-    minimumOverride,
+    minimumOverride, versionRequired,
   });
 }
 
@@ -369,8 +379,9 @@ export async function runSandboxedWithStdin(
   nestedExecutable?: ExecutableCheck | null,
   /** The adapter's `stdinRepeats`: feed the block for the child's whole
    * lifetime instead of one write plus the half-close (review round 153;
-   * src/process-stdin-repeat.ts). */
-  stdinRepeats?: boolean,
+   * src/process-stdin-repeat.ts). "file" is the adapter's `stdinFromFile`:
+   * stdin is an unnamed regular file (src/process-stdin-file.ts). */
+  stdinRepeats?: boolean | "file",
   /** The executable an active redirect selected (launchRedirectCheck,
    * review round 331, item 5): pinned beside the command's own positions
    * so a replacement between the version probe and the spawn fails the
@@ -381,7 +392,9 @@ export async function runSandboxedWithStdin(
   /** The adapter's `stdinNeedsPipe`: the child's stdin is a FIFO, not a
    * socket (src/process-stdin-fifo.ts). scode and bwrap pass descriptor 0
    * through unchanged. */
-  stdinFifo?: boolean
+  stdinFifo?: boolean,
+  /** The adapter's stderr stop rule (process-stderr-stop.ts). */
+  stderrStop?: import("./process-stderr-stop.js").StderrStopRule
 ): Promise<RunResult> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   assertNoProjectScodePolicy(workdir);
@@ -461,15 +474,17 @@ export async function runSandboxedWithStdin(
   // first; the wait counts against the timeout (src/claude-shared-login.ts).
   return withSharedClaudeLogin({ agentId: effectiveSandboxOptions?.agentId, sandboxed: true,
     sandboxOptions: effectiveSandboxOptions, env: extraEnv ?? process.env }, timeoutMs,
-  ({ guardEnv, ...budget }) => withKimiPrivateState(command, env, workdir, (publishState) => runCapturedCommand(scodeCmd, {
+  ({ guardEnv, ...budget }) => withKimiPrivateState(command, env, workdir, (publishState) => runWithStderrStopRetry(scodeCmd, {
     cwd: workdir,
     // The refresh guard's proxy variables, when this launch shares the login.
     env: guardEnv === undefined ? env : { ...env, ...guardEnv },
     stdinInput: stdinData,
-    stdinRepeats,
+    stdinRepeats: stdinRepeats === true,
+    stdinFile: stdinRepeats === "file",
     stdinFifo,
     ...budget,
     stdoutSink,
+    stderrStop,
     onSignaled: async () => { try { publishState(); } finally { await onSignaled?.(); } },
     // The same pin the assert above applied: the runner's own pre-spawn
     // re-stat compares this launch's resolutions, never the process-wide

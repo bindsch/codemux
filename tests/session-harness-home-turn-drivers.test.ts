@@ -52,7 +52,7 @@ function home(agent: TurnAgentId) {
 }
 function adapter(): BaseAdapter {
   return { validateRunRequest() {}, prepareRun: () => ({}), cleanupRun() {}, getEnvOmissions: () => [],
-    getEnv: () => ({}), executionPathEnv: () => fake.env.PATH } as unknown as BaseAdapter;
+    getEnv: () => ({}), executionPathEnv: () => fake.env.PATH, stderrStopRule: () => undefined } as unknown as BaseAdapter;
 }
 function input(agent: TurnAgentId, caller = home(agent)): TurnAgentDriverArmInput {
   return { agent, adapter: agent === "copilot" ? new CopilotAdapter({ PATH: fake.env.PATH!, HOME: join(root, "operator") }) : adapter(),

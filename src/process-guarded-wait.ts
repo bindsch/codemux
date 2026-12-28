@@ -3,6 +3,7 @@
  * src/process-runner.ts re-exports the function so its importers are
  * unchanged. */
 
+import { boundedExit, type BoundedExit } from "./bounded-exit.js";
 import { signalProcess } from "./process-signal.js";
 import { signalTreeFromMemory, watchTree } from "./process-tree-watch.js";
 import {
@@ -10,7 +11,8 @@ import {
   waitForDescendantsGrace,
   type TerminationTarget,
 } from "./process-tree.js";
-import { FORCE_KILL_DELAY_MS, SIGNAL_EXIT_CODE, validateTimeout } from "./process-runner.js";
+import { SIGNAL_EXIT_CODE, validateTimeout } from "./process-runner.js";
+import { forceKillDelayMs } from "./process-runner-exit.js";
 import { beginGuardedWait, endGuardedWait } from "./process-runner-signals.js";
 
 /** The window inside which three SIGINTs count as the burst that forces the
@@ -111,7 +113,6 @@ export async function guardedWait(
   terminationGraceMs?: number
 ): Promise<number> {
   if (timeoutMs !== undefined) validateTimeout(timeoutMs);
-  const graceMs = Math.max(FORCE_KILL_DELAY_MS, terminationGraceMs ?? 0);
   // Null until the spawn returned. No handler can run inside the
   // synchronous stretch that installs it and spawns, but the handler
   // checks anyway, so the type says what the code does (as in
@@ -129,11 +130,17 @@ export async function guardedWait(
       signalProcess(target, "SIGTERM", "tree");
       return; // the existing descendant grace deadline still owns SIGKILL
     }
+    // One read of the grace: the SIGKILL timer and the deadline agree.
+    const graceMs = Math.max(forceKillDelayMs(), terminationGraceMs ?? 0);
     forceKillTimer = forceKillAfterGrace(target, termScope, graceMs);
     // Measured from SIGTERM delivery, after the table read inside it, so a
     // slow enumeration cannot eat into the grace period.
     forceKillDeadline = performance.now() + graceMs;
+    // A child the SIGKILL does not end is given up on, not waited for.
+    giveUpTimer = setTimeout(() => leader?.killed(), graceMs);
   };
+  let giveUpTimer: ReturnType<typeof setTimeout> | null = null;
+  let leader: BoundedExit<number> | null = null;
   let sigintCount = 0;
   let sigintTimer: ReturnType<typeof setTimeout> | null = null;
   let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
@@ -198,7 +205,7 @@ export async function guardedWait(
   }
 
   try {
-    const exitCode = await proc.exited;
+    const exitCode = await (leader = boundedExit(proc.exited, () => SIGNAL_EXIT_CODE, proc)).exited;
     return timedOut ? TIMEOUT_EXIT_CODE : terminated ? SIGNAL_EXIT_CODE : exitCode;
   } finally {
     stoppers.delete(stopTree);
@@ -206,6 +213,7 @@ export async function guardedWait(
     watch.end?.();
     if (sigintTimer) clearTimeout(sigintTimer);
     if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (giveUpTimer) clearTimeout(giveUpTimer);
     if (forceKillTimer) {
       clearTimeout(forceKillTimer);
       forceKillTimer = null;

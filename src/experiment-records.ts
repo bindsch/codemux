@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { codemuxStateDir } from "./call-log.js";
 import type { ExperimentSpec } from "./experiment-mcp.js";
 import type { JsonObject } from "./experiment-server.js";
+import { VersionProbeTimeoutError } from "./version-probe-timeout.js";
 
 const MAX_RECORDING_BYTES = 256 * 1024 * 1024;
 type RecordingWriter = (fd: number, bytes: Buffer, offset: number, length: number, position: number) => number;
@@ -23,6 +24,8 @@ export enum ExperimentFailureCode {
   Protocol = "protocol",
   /** The harness exited 0 without an answer (result-empty.ts). */
   EmptyAnswer = "empty_answer",
+  /** The version probe timed out twice, so no harness ran (exit 75). */
+  VersionProbeTimeout = "version_probe_timeout",
 }
 
 export class ExperimentFailure extends Error {
@@ -34,7 +37,7 @@ export class ExperimentFailure extends Error {
 
 export function experimentFailure(error: unknown): ExperimentFailure {
   return error instanceof ExperimentFailure ? error : new ExperimentFailure(
-    ExperimentFailureCode.Protocol, error instanceof Error ? error.message : String(error));
+    error instanceof VersionProbeTimeoutError ? ExperimentFailureCode.VersionProbeTimeout : ExperimentFailureCode.Protocol, error instanceof Error ? error.message : String(error));
 }
 
 /** Several cleanup failures as one error: the relay records a single

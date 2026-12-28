@@ -196,11 +196,22 @@ describe("edges: the stdio MCP client", () => {
     await c.start();
     const set = globalThis.setTimeout, clear = globalThis.clearTimeout;
     const armed = new Set<unknown>();
-    globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => { const timer = set(...args); armed.add(timer); return timer; }) as typeof setTimeout;
+    let clientTimers = 0;
+    // Only the client's own timers are counted: the test process also runs the timers of
+    // other test files, and one that fires is never cleared (28 of them were counted in CI).
+    globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+      const timer = set(...args);
+      if ((new Error().stack ?? "").includes("mcp-stdio.ts")) { armed.add(timer); clientTimers += 1; }
+      return timer;
+    }) as typeof setTimeout;
     globalThis.clearTimeout = ((timer?: Parameters<typeof clearTimeout>[0]) => { armed.delete(timer); clear(timer); }) as typeof clearTimeout;
-    // The reader's own wait for the exit ends a moment after close() does.
-    try { await c.close(); await Bun.sleep(200); }
-    finally { globalThis.setTimeout = set; globalThis.clearTimeout = clear; }
+    // The reader's own wait for the exit ends a moment after close() does:
+    // at most its one-second bound later. A timer never cleared stays counted.
+    try {
+      await c.close();
+      for (let waited = 0; armed.size > 0 && waited < 5000; waited += 20) await Bun.sleep(20);
+    } finally { globalThis.setTimeout = set; globalThis.clearTimeout = clear; }
+    expect(clientTimers).toBeGreaterThan(0);
     expect(armed.size).toBe(0);
   }, 20_000);
 

@@ -15,6 +15,7 @@ import {
 import { extractScodeVersion, SCODE_DARWIN_FLOOR_REASON, scodeLaunchFloor } from "./cli-runtime/scode.js";
 import { runScodeVersionProbe, SCODE_VERSION_TIMEOUTS_MS, scodeVersionTimeoutText } from "./cli-runtime/scode-version-probe.js";
 import { compareVersions } from "./harness-compatibility.js";
+import { internalBoundMs, internalBoundsMs } from "./throttle.js";
 import { remedyFor } from "./doctor-remedies.js";
 import type { EnvironmentRow, HarnessRow, RowSeverity } from "./doctor-model.js";
 import { resolveTrustedExecutable } from "./executable-security.js";
@@ -83,10 +84,12 @@ export const readScodeFacts = async (
   try {
     // The launch gate's own probe, waits and retry: doctor must not call
     // broken a scode a launch accepts. A version probe prepares no HOME.
+    // The waits are scaled for a throttled process, by one reading of the factor.
+    const timeoutsMs = internalBoundsMs(...SCODE_VERSION_TIMEOUTS_MS);
     const { result, output } = await runScodeVersionProbe(trusted, workdir, process.env as unknown as Record<string, string>,
-      (text) => extractScodeVersion(text) !== null);
+      (text) => extractScodeVersion(text) !== null, timeoutsMs);
     if (!result.success) {
-      const issue = result.timedOut === true ? scodeVersionTimeoutText(SCODE_VERSION_TIMEOUTS_MS) : `scode --version exited ${result.exitCode}`;
+      const issue = result.timedOut === true ? scodeVersionTimeoutText(timeoutsMs) : `scode --version exited ${result.exitCode}`;
       return { present: true, path: trusted, version: null, label: "unreadable", issue };
     }
     const version = parseVersion(output);
@@ -181,7 +184,7 @@ export const probeScodeNamespace = async (
       // 162, finding 4): an ambient SCODE_ACCOUNT_FILE must not turn a
       // diagnostic probe into a write to the path it names.
       env: withoutAmbientScodeEnv(process.env as unknown as Record<string, string>),
-      timeoutMs: 10_000,
+      timeoutMs: internalBoundMs(10_000),
     });
     if (result.success) return "pass";
     const output = `${result.stdout}\n${result.stderr}`;
@@ -225,7 +228,11 @@ export const scodeEnvironmentRow = async (facts: ScodeFacts, platform: NodeJS.Pl
   let severity: RowSeverity = "ok";
   if (facts.path !== null) {
     try {
-      await assertScodeKeepEnvSupport(facts.path, process.cwd(), undefined, {
+      // The probe runs scode itself, and scode refuses to start without a
+      // usable HOME: give it this process's environment, scrubbed like the
+      // namespace probe's, never an empty one.
+      const probeEnv = withoutAmbientScodeEnv(process.env as unknown as Record<string, string>);
+      await assertScodeKeepEnvSupport(facts.path, process.cwd(), probeEnv, {
         scrubEnv: false,
         untrusted: false,
       });

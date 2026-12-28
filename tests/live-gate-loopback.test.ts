@@ -25,7 +25,7 @@ import {
   startReachableListener,
   verifyOverrideLog,
 } from "../scripts/live-gate/loopback.js";
-import { cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv } from "./helpers/live-gate.js";
+import { USAGE_QUERY_SECONDS, cleanupLoggedInHomes, factsFor, fixtureDirectory, loggedInEnv } from "./helpers/live-gate.js";
 
 afterAll(cleanupLoggedInHomes);
 
@@ -393,7 +393,11 @@ test("probe H2's launch is bounded apart from --timeout: the request log is the 
     await runProbes([factsFor("claude")], parseOptions(["--probe", "H2", "--timeout", "600"], ""), stub, reportDirectory, fixture.env);
     await runProbes([factsFor("claude")], parseOptions(["--probe", "H2", "--timeout", "10"], ""), stub, reportDirectory, fixture.env);
     expect(LOOPBACK_TIMEOUT_SECONDS).toBe(120);
-    expect(seen).toEqual([{ timeout: "120", outer: 150 }, { timeout: "10", outer: 40 }]);
+    // The outer allowance: the launch's bound, claude's version probes
+    // (30 s and the 90 s retry), the scode probes of a sandboxed launch
+    // (three --version of 30 s and a 90 s retry, two --help of 30 s), the
+    // default quota gate's usage query, and the 30 s grace.
+    expect(seen).toEqual([{ timeout: "120", outer: 120 + 120 + 420 + USAGE_QUERY_SECONDS + 30 }, { timeout: "10", outer: 10 + 120 + 420 + USAGE_QUERY_SECONDS + 30 }]);
   } finally {
     rmSync(reportDirectory, { recursive: true, force: true });
   }

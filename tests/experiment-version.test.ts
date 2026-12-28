@@ -1,11 +1,14 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { appendFileSync } from "node:fs";
 import { GeminiAdapter } from "../src/adapters/gemini.js";
 import { HARNESS_CONTRACTS } from "../src/harness-contracts.js";
 import { prepareExperimentRuns } from "../src/launch/experiment-arms.js";
 import { readUncontractedHarnessVersion } from "../src/launch/experiment-version.js";
 import { GEMINI_EXPERIMENT_VERSION } from "../src/gemini-experiment-run.js";
+import * as outputProbe from "../src/output-probe.js";
 import type { RunContext } from "../src/run-context.js";
 import type { RunRequest } from "../src/types.js";
+import { VersionProbeTimeoutError } from "../src/version-probe-timeout.js";
 import { createFakeBinaryEnv } from "./helpers/cli.js";
 
 // Live on 2026-12-12, Linux, Gemini CLI 0.60.0: every `--experiment-mcp`
@@ -35,6 +38,44 @@ test("answers null for a missing binary, an unreadable version, and a harness th
   expect(await readUncontractedHarnessVersion("gemini", "gemini", undefined, fake({}))).toBeNull();
   expect(await readUncontractedHarnessVersion("gemini", "gemini", undefined, fake({ gemini: versionScript("no version here") }))).toBeNull();
   expect(await readUncontractedHarnessVersion("codex", "codex", undefined, fake({ codex: versionScript("0.60.0") }))).toBeNull();
+});
+
+const answer = (stdout: string, timedOut = false) => ({ stdout, stderr: "", exitCode: timedOut ? 124 : 0, success: !timedOut, timedOut });
+
+// Review of 2026-12-28, round 6: one timeout became a null version, which the
+// release pin refused as "unreadable" with exit 1.
+test("a probe that timed out is tried once more under three times the bound, and then exits 75", async () => {
+  const env = fake({ gemini: "exit 7" });
+  for (const second of [answer("0.60.0\n"), answer("", true)]) {
+    const bounds: number[] = [];
+    const replies = [answer("", true), second];
+    const probe = spyOn(outputProbe, "runOutputProbe").mockImplementation((async (_command: string[], options: { timeoutMs: number }) => {
+      bounds.push(options.timeoutMs);
+      return replies.shift();
+    }) as never);
+    try {
+      const read = await readUncontractedHarnessVersion("gemini", "gemini", undefined, env).then((value) => value, (error: unknown) => error);
+      expect(bounds).toHaveLength(2);
+      expect(bounds[1]).toBe(bounds[0]! * 3);
+      if (second.timedOut) {
+        expect(read).toBeInstanceOf(VersionProbeTimeoutError);
+        expect((read as VersionProbeTimeoutError).exitCode).toBe(75);
+      } else expect(read).toBe("0.60.0");
+    } finally { probe.mockRestore(); }
+  }
+});
+
+test("the version of a binary that was replaced while it was probed is unknown", async () => {
+  const env = fake({ gemini: versionScript("0.60.0") });
+  const probe = spyOn(outputProbe, "runOutputProbe").mockImplementation((async (command: string[]) => {
+    appendFileSync(command[0]!, "# another release\n");
+    return answer("0.60.0\n");
+  }) as never);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(await readUncontractedHarnessVersion("gemini", "gemini", undefined, env)).toBeNull();
+    expect(String(warn.mock.calls[0]?.[0])).toContain("the gemini binary changed while Codemux was reading its version");
+  } finally { probe.mockRestore(); warn.mockRestore(); }
 });
 
 test("the experiment prepare chain hands Gemini's release pin the installed version", async () => {

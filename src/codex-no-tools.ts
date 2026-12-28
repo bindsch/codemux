@@ -17,7 +17,7 @@ export const CODEX_NO_TOOLS_CATALOG_FLOOR = "0.166.0";
  * parser diagnostics at 203451123 require valid JSON with >=1 model.
  * The existing catalog sanitizer removes apply_patch_tool_type and other
  * model-selected tools. A local file preserves provider/auth selection. */
-export function needsCodexNoToolsCatalog(request: RunRequest): boolean {
+export function needsCodexNoToolsCatalog(request: Pick<RunRequest, "tools" | "autonomy" | "experimentMcp">): boolean {
   return request.tools === "none" && (request.autonomy ?? "read-only") !== "read-only" && !request.experimentMcp;
 }
 

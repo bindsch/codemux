@@ -1,5 +1,5 @@
 /** Review a27, security 3, 4b and 4c, and correctness 7. No harness is started. */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { aiderHermeticEntry } from "../src/aider-launcher.js";
@@ -11,6 +11,8 @@ import { resolveLitellm, runLitellmHelper, setLitellmResolverForTests } from "..
 
 const root = realpathSync(mkdtempSync(join(import.meta.dir, "../scratch/review27-security-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+// The real helper one test installs is not left in place for the files that run after this one.
+afterEach(() => setLitellmResolverForTests(null));
 const fresh = (name: string): string => mkdtempSync(join(root, `${name}-`));
 function tool(directory: string, name: string, text = "#!/bin/sh\nexit 0\n"): string {
   mkdirSync(directory, { recursive: true });

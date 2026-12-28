@@ -206,7 +206,7 @@ describe("the usage verdict follows the gate's configured budget (review round 4
     const fake = createFakeBinaryEnv({ scode: fakeScodeHelp(), usagemux: slow, codex: codexGreen });
     try {
       for (const key of Object.keys(process.env)) delete process.env[key];
-      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home });
+      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home, CODEMUX_THROTTLE_FACTOR: "off" });
       const policy = { ...(getDefaultConfig().quota as Exclude<ReturnType<typeof getDefaultConfig>["quota"], false>), timeoutSeconds: 1 };
       const row = await checkHarness(getAdapter("codex", process.env), {
         versionTimeoutMs: 5_000, scode, usagePolicy: policy, usagemuxPresent: true,
@@ -215,6 +215,32 @@ describe("the usage verdict follows the gate's configured budget (review round 4
       expect(row.checks.usage).toContain("past the gate's 1 s budget (plus its 5 s grace)");
       expect(row.detail.join("\n")).toContain("raise quota.timeoutSeconds for codex");
     } finally {
+      fake.cleanup();
+    }
+  }, 20_000);
+});
+
+describe("an answer a launch may not get (review of 2026-12-28, round 5)", () => {
+  // The client's query runs longer than a launch's. An answer after the
+  // launch's own timeout, inside the shutdown grace, was called healthy.
+  test("an answer inside the grace of a longer query is not called healthy", async () => {
+    const home = fixtureHome({ ".codex/auth.json": '{"auth_mode":"chatgpt","tokens":{"refresh_token":"present"}}' }, homes);
+    const slow = `sleep 2\n${fakeUsagemux({ remainingPercent: 80, usedPercent: 20 })}`;
+    const codexGreen = `if [ "$1" = "--version" ]; then printf 'codex-cli 0.166.0\\n'; exit 0; fi; exit 0`;
+    const fake = createFakeBinaryEnv({ scode: fakeScodeHelp(), usagemux: slow, codex: codexGreen });
+    const saved = { ...process.env };
+    try {
+      for (const key of Object.keys(process.env)) delete process.env[key];
+      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home, CODEMUX_THROTTLE_FACTOR: "off" });
+      const policy = { ...(getDefaultConfig().quota as Exclude<ReturnType<typeof getDefaultConfig>["quota"], false>), timeoutSeconds: 1 };
+      const row = await checkHarness(getAdapter("codex", process.env), {
+        versionTimeoutMs: 5_000, scode, usagePolicy: policy, usagemuxPresent: true,
+      });
+      expect(row.state).toBe("QUOTA-UNREADABLE");
+      expect(row.checks.usage).toContain("past the 1 s a launch gives usagemux: a launch may proceed ungated");
+    } finally {
+      for (const key of Object.keys(process.env)) delete process.env[key];
+      Object.assign(process.env, saved);
       fake.cleanup();
     }
   }, 20_000);
@@ -256,7 +282,7 @@ describe("the gate budget is the launching agent's entry (review round 45)", () 
     const fake = createFakeBinaryEnv({ scode: fakeScodeHelp(), usagemux: slow, codex: codexGreen });
     try {
       for (const key of Object.keys(process.env)) delete process.env[key];
-      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home });
+      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home, CODEMUX_THROTTLE_FACTOR: "off" });
       const base = getDefaultConfig().quota as Exclude<ReturnType<typeof getDefaultConfig>["quota"], false>;
       // codex's own budget is 1 s; the mapped client's (claude) is 60 s. A
       // launch of codex applies codex's, so the doctor must too.
@@ -280,7 +306,7 @@ describe("snapshot freshness follows the launch gate (review round 54)", () => {
     const fake = createFakeBinaryEnv({ scode: fakeScodeHelp(), usagemux: fakeUsagemux({ remainingPercent: 0, usedPercent: 100, generatedAt: "2026-01-01T00:00:00.000Z" }), codex: codexGreen });
     try {
       for (const key of Object.keys(process.env)) delete process.env[key];
-      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home });
+      Object.assign(process.env, { PATH: fake.env.PATH, HOME: home, CODEMUX_THROTTLE_FACTOR: "off" });
       const row = await checkHarness(getAdapter("codex", process.env), {
         versionTimeoutMs: 5_000, scode, usagePolicy: getDefaultConfig().quota as never, usagemuxPresent: true,
       });

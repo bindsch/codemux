@@ -5,8 +5,9 @@
 import { collectCodexNativeCost } from "../codex-native-cost.js";
 import { withKimiPrivateState } from "../kimi-auth-state.js";
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
-import { runCapturedCommand } from "../process-runner.js";
+import { runSlotExemption } from "../environment.js";
 import { withSharedClaudeLogin } from "../claude-shared-login.js";
+import { runWithStderrStopRetry } from "../process-stderr-retry.js";
 import {
   trustCheckedCommandChecks,
   trustCheckedCommandPaths,
@@ -49,7 +50,7 @@ export async function runDirect(
   // positions. Null on every direct run that built no such argument.
   const playwrightCheck = context.playwrightMcpCheck ?? null;
   const env = adapter.buildExecutionEnv(
-    adapter.getRunEnv(request, context),
+    { ...adapter.getRunEnv(request, context), ...runSlotExemption(context.runSlotHeld === true) },
     request.passthroughEnv
   );
   // The executable an active redirect (OPENCODE_BIN_PATH) selected in the
@@ -68,13 +69,16 @@ export async function runDirect(
   // the same Keychain item as a sandboxed one with the grant, so it takes a
   // shared-login slot too; the wait counts against the timeout.
   const raw = await withSharedClaudeLogin({ agentId: adapter.id, sandboxed: false, env }, request.timeoutMs,
-  ({ guardEnv, ...budget }) => withKimiPrivateState(originalCommand, env, cwd, (publishState) => runCapturedCommand(command, {
+  ({ guardEnv, ...budget }) => withKimiPrivateState(originalCommand, env, cwd, (publishState) => runWithStderrStopRetry(command, {
     cwd,
     env: guardEnv === undefined ? env : { ...env, ...guardEnv },
     stdinInput,
     // The adapter's repeating rule (review round 153): the run path and
     // the sandboxed path in launch.ts feed the same carrier.
     stdinRepeats: adapter.stdinRepeats(request),
+    // Cline reads its prompt only from a stdin that is a file or a FIFO:
+    // the file for a single write, the FIFO otherwise (process-runner.ts).
+    stdinFile: adapter.stdinFromFile(request),
     stdinFifo: adapter.stdinNeedsPipe(request),
     ...budget,
     // A harness whose stream outgrows the capture bound (opencode's JSON
@@ -82,6 +86,10 @@ export async function runDirect(
     // the runner streams stdout through it, and processRunResult reads the
     // folded reply and usage back off the same object (review ul4).
     stdoutSink: eventsSink(adapter, request, context),
+    // A harness that reports on stderr that it cannot honor the launch
+    // (Cursor's Auto-review fallback) is stopped instead of run to the
+    // timeout; the sandboxed path in launch.ts passes the same rule.
+    stderrStop: adapter.stderrStopRule(request),
     onSignaled: async () => { try { publishState(); } finally { await onSignaled(); } },
     requiredPaths,
     checks: [

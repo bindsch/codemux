@@ -89,7 +89,7 @@ describe("a wire log of protocol 1.5, which holds no message record", () => {
     const records: Entry[] = [];
     const parser = new KimiWireParser("experiment", () => new Set(["lookup"]),
       (kind, fields) => records.push({ kind, ...fields }), () => [{ name: "lookup", description: "test", inputSchema: {} }]);
-    if (protocol !== undefined) parser.accept({ type: "metadata", protocol_version: protocol });
+    if (protocol !== undefined) parser.accept({ type: "metadata", protocol_version: protocol, min_protocol_version: "1.5" });
     parser.accept({ type: "llm.tools_snapshot", tools: [{ name: QUALIFIED, description: "test", parameters: {} }] });
     const loop = (event: Entry, time: number) => parser.accept({ type: "context.append_loop_event", agentId: "main", event, time });
     loop({ type: "tool.call", stepUuid: "step-1", uuid: "tool-1", toolCallId: "call-1", name: QUALIFIED, args: { query: "q" }, argsRaw: '{"query":"q"}' }, 1000);
@@ -101,6 +101,12 @@ describe("a wire log of protocol 1.5, which holds no message record", () => {
     return { parser, records };
   }
 
+  const parsedWithoutMinimum = (protocol: string | undefined) => {
+    const made = parsed(undefined);
+    if (protocol !== undefined) made.parser.accept({ type: "metadata", protocol_version: protocol });
+    return made;
+  };
+
   test("is read from the loop events: the provider's projection is built from the loop result", () => {
     const { parser, records } = parsed("1.5");
     parser.finish();
@@ -109,11 +115,31 @@ describe("a wire log of protocol 1.5, which holds no message record", () => {
       content: [{ type: "text", text: "Wall time: 0.144 seconds\nfound" }], header: "Wall time: 0.144 seconds\n" });
     expect(records.filter((record) => record.kind === "model_tool_result")).toEqual([{ kind: "model_tool_result", call_id: "call-1",
       content: [{ type: "text", text: "Wall time: 0.144 seconds\nfound" }], output: [{ type: "text", text: "Wall time: 0.144 seconds\nfound" }],
-      wire_content: [{ type: "text", text: "found" }], item: { type: "codemux.loop_projection", protocol_version: "1.5" } }]);
+      wire_content: [{ type: "text", text: "found" }], source: "loop_tool_result", item: { output: "found", durationMs: 144 } }]);
   });
 
-  test.each([["1.4"], [undefined], ["garbage"]])("an earlier or unstated protocol (%p) still requires the message records", (protocol) => {
-    expect(() => parsed(protocol).parser.finish()).toThrow("Kimi assistant message count does not match completed steps");
+  // Review of 2026-12-28, round 4: any string counted as the minimum.
+  test.each([["1.5", ""], ["1.5", "garbage"], ["1.5", "1.6"], ["1.4", "1.4"], ["1.5x", "1.5"], ["1.5", 1.5]])(
+    "a metadata line with protocol %p and minimum %p does not stand for a log without message records", (protocol, minimum) => {
+      const { parser } = parsed(undefined);
+      parser.accept({ type: "metadata", protocol_version: protocol, min_protocol_version: minimum });
+      expect(() => parser.finish()).toThrow("Kimi wire log holds no message record");
+    });
+
+  test("a later protocol with its minimum is accepted", () => {
+    const { parser } = parsed(undefined);
+    parser.accept({ type: "metadata", protocol_version: "1.10", min_protocol_version: "1.5" });
+    parser.finish();
+    expect(parser.calls).toHaveLength(1);
+  });
+
+  // Kimi 2.5.2 and older wrote protocol "1.4" and "1.5" without
+  // `min_protocol_version`, and repeated every message in a record of its own.
+  // Such a log without one was cut off (review of 2026-12-28, edges 5).
+  test.each([["1.4"], ["1.5"], [undefined], ["garbage"]])("an older or unstated log (%p) without message records is no evidence", (protocol) => {
+    const { parser, records } = parsedWithoutMinimum(protocol);
+    expect(() => parser.finish()).toThrow("Kimi wire log holds no message record");
+    expect(records.filter((record) => record.kind === "model_tool_result")).toEqual([]);
   });
 
   test("a 1.5 log that does hold a message record keeps the message checks", () => {
@@ -209,7 +235,7 @@ describe("a Kimi experiment run with a prompt from a file", () => {
 
     await post(1, "initialize", {});
     const listed = await post(2, "tools/list");
-    write({ type: "metadata", protocol_version: "1.5", created_at: 1 });
+    write({ type: "metadata", protocol_version: "1.5", created_at: 1, min_protocol_version: "1.5" });
     write({ type: "turn.prompt", agentId: "main", turnId: 0, time: 900 });
     write({ type: "llm.tools_snapshot", agentId: "main", tools: listed.result.tools.map((tool: Entry) =>
       ({ name: "mcp__experiment__" + tool.name, description: tool.description ?? "", parameters: tool.inputSchema })), time: 1000 });
@@ -261,7 +287,7 @@ describe("a Kimi experiment run with a prompt from a file", () => {
     const wire = join(brand, "sessions", "workspace", SESSION, "agents", "main", "wire.jsonl");
     mkdirSync(dirname(wire), { recursive: true });
     const write = (record: Entry) => appendFileSync(wire, JSON.stringify(record) + "\n");
-    write({ type: "metadata", protocol_version: "1.5" });
+    write({ type: "metadata", protocol_version: "1.5", min_protocol_version: "1.5" });
     write({ type: "llm.tools_snapshot", agentId: "main", tools: listed.result.tools.map((tool: Entry) =>
       ({ name: "mcp__experiment__" + tool.name, description: tool.description ?? "", parameters: tool.inputSchema })), time: 1000 });
     write({ type: "context.append_loop_event", agentId: "main", event: { type: "content.part", stepUuid: "step-1", part: { type: "text", text: "partial" } }, time: 1100 });

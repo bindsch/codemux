@@ -7,6 +7,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { unrecordedNoteConditions } from "../tests/helpers/parity-notes.js";
 
-const hits = unrecordedNoteConditions();
-writeFileSync(join(import.meta.dir, "..", "tests/fixtures/parity/notes-with-conditions.json"), `${JSON.stringify(hits, null, 2)}\n`);
-console.log(`${hits.length} supported cells with an unrecorded condition in their note`);
+export const NOTES_PATH = join(import.meta.dir, "..", "tests/fixtures/parity/notes-with-conditions.json");
+
+/** Writes the list to `path` and returns the line the script prints. */
+export function writeParityNotes(path: string = NOTES_PATH, hits: readonly string[] = unrecordedNoteConditions()): string {
+  writeFileSync(path, `${JSON.stringify(hits, null, 2)}\n`);
+  return `${hits.length} supported cells with an unrecorded condition in their note`;
+}
+
+if (import.meta.main) console.log(writeParityNotes());

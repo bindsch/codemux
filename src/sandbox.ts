@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { scodeAccountHome } from "./account-home.js";
-import { agyLoginPaths, AGY_FILE_TOKEN } from "./agy-auth.js";
+import { agyLoginPaths, agyTokenGrantable, AGY_FILE_TOKEN } from "./agy-auth.js";
 import { nativeLoginPaths } from "./native-login-paths.js";
 import { grantsAgyFileToken, grantsLoginStore } from "./sandbox-login-policy.js";
 import { claudeLoginPaths } from "./claude-login.js";
@@ -31,6 +31,9 @@ export type ScodeTrustLevel = (typeof SCODE_TRUST_LEVELS)[number];
 export interface SandboxOptions {
   /** Adapter identity, preserved independently of resolved executable paths. */
   agentId?: AgentId;
+  /** The launch authenticates with a provider override, so it does not use
+   * the operator's login and is granted none (sandbox-login-policy.ts). */
+  providerOverride?: boolean;
   /** Deny-default filesystem access while retaining detected and explicit grants. */
   strict?: boolean;
   trust?: ScodeTrustLevel;
@@ -219,8 +222,9 @@ export function buildScodeCommand(
   // the login store was requested, where the conflict is refused below.
   const token = join(home, AGY_FILE_TOKEN);
   const tokenGranted = grantsAgyFileToken({ ...options, trust }, environment);
-  if (tokenGranted && existsSync(token) &&
-      (loginStore || !callerBlockCovers(options?.callerBlockPaths ?? blockedPaths, token))) nativePaths.push(token);
+  // Only a regular file is granted: the allow is recursive (agy-auth.ts).
+  if (tokenGranted && (loginStore || !callerBlockCovers(options?.callerBlockPaths ?? blockedPaths, token)) &&
+      agyTokenGrantable(token)) nativePaths.push(token);
   // A withheld token is blocked by exact path: a plain run leaves the real
   // ~/.gemini reachable as harness state, so omitting the grant alone would
   // not withhold it (review round 12).

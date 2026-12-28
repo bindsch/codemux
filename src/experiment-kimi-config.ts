@@ -38,6 +38,39 @@ export function kimiExperimentToolPattern(serverName: string): string {
   return `mcp__${sanitizeKimiToolNamePart(serverName)}__*`;
 }
 
+/**
+ * The experiment server's entry in the private `mcp.json`.
+ *
+ * `deferred: false` keeps the server's tools inline in every request. Kimi
+ * defers an MCP server's tools by default (mcpCore connection manager:
+ * `config.deferred ?? defaultDeferred ?? true`) when the bound model declares
+ * the `dynamically_loaded_tools` capability: the request then carries only
+ * the built-in `select_tools`, and the model must load each tool by name
+ * first. An experiment's first request must carry exactly the experiment
+ * tools (KimiWireParser, `llm.tools_snapshot`), so a deferred server failed
+ * every experiment with `inventory_mismatch` on such a model (live gate,
+ * 2026-12-24, Kimi 2.11.0, default model with the capability). The key is
+ * part of Kimi's server schema (`McpServerCommonFields`, read in 2.10.0 and
+ * 2.11.0); a model without the capability ignores it.
+ */
+export function kimiExperimentServerEntry(url: string, token: string, toolTimeoutMs: number): Record<string, unknown> {
+  return {
+    url, headers: { Authorization: `Bearer ${token}` },
+    startupTimeoutMs: 120_000, toolTimeoutMs, deferred: false,
+  };
+}
+
+/**
+ * Built-in tools the experiment profile denies by name. Kimi sends
+ * `select_tools` with every request of a model that declares
+ * `dynamically_loaded_tools`, whatever the profile's `tools` allowlist says
+ * (toolPolicy `isToolActiveForDisclosure` reads only the deny lists), so the
+ * allowlist alone left it beside the experiment tools. The profile's
+ * `disallowedTools` is one of those deny lists (agent-file frontmatter,
+ * `parseStringList(frontmatter["disallowedTools"])`).
+ */
+export const KIMI_EXPERIMENT_DISALLOWED_TOOLS: readonly string[] = ["select_tools"];
+
 /** Write the bearer token only to the run-owned private MCP config. */
 export function writeKimiExperimentConfig(relay: ExperimentHttpRelay, kimiHome: string, agentFile: string): void {
   assertTrustedDirectory(kimiHome);
@@ -53,10 +86,7 @@ export function writeKimiExperimentConfig(relay: ExperimentHttpRelay, kimiHome: 
   const milliseconds = experimentToolTimeoutSeconds(relay.spec) * 1000;
   writeKimiToolTimeout(kimiHome, milliseconds);
   const temporary = join(kimiHome, `mcp.${randomBytes(8).toString("hex")}.json`);
-  const config = { mcpServers: { [relay.spec.name]: {
-    url: relay.url, headers: { Authorization: `Bearer ${relay.token}` },
-    startupTimeoutMs: 120_000, toolTimeoutMs: milliseconds,
-  } } };
+  const config = { mcpServers: { [relay.spec.name]: kimiExperimentServerEntry(relay.url, relay.token, milliseconds) } };
   // Modes stated on the descriptor, fsync before the rename (round 401).
   stageExclusiveSync(temporary, JSON.stringify(config) + "\n", 0o600);
   renameIntoPlaceSync(temporary, path);
@@ -65,5 +95,6 @@ export function writeKimiExperimentConfig(relay: ExperimentHttpRelay, kimiHome: 
   writeOwnedSync(agentFile, ["---", "name: codemux-experiment",
     "description: Private experiment profile with the default prompt.",
     `tools: ${JSON.stringify([kimiExperimentToolPattern(relay.spec.name)])}`,
+    `disallowedTools: ${JSON.stringify(KIMI_EXPERIMENT_DISALLOWED_TOOLS)}`,
     "---", "", "${base_prompt}", ""].join("\n"), 0o600);
 }

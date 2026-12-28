@@ -331,12 +331,13 @@ export const loginHome = (environment: NodeJS.ProcessEnv): string => {
 
 /** agy can authenticate from the macOS Keychain without a file token.
  * Health checks never inspect that store; only agy can confirm the login. */
-export function agyLoginState(home: string, environment: NodeJS.ProcessEnv, platform = process.platform): LoginState {
+export function agyLoginState(home: string, _environment: NodeJS.ProcessEnv, platform = process.platform): LoginState {
   const store = "~/.gemini/antigravity-cli/antigravity-oauth-token";
   const file = fileExistsModeOk(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"));
   if (file === true) return { state: "logged-in", store };
-  const envName = firstSetEnv(environment, ALLOWED_CREDENTIAL_ENV.agy);
-  if (envName !== null) return { state: "logged-in", store: envName };
+  // A GEMINI_API_KEY or GOOGLE_API_KEY is not a login here: codemux always
+  // launches agy on the operator's sign-in (sandbox-login-policy.ts), and a
+  // hermetic home never reads the setting that makes agy use a key.
   if (file === "unreadable") return storeUnreadable(store);
   if (platform === "darwin") return {
     state: "unknown", store: "macOS Keychain",

@@ -1,4 +1,20 @@
 {
-  "refusals": [],
+  "refusals": [
+    {
+      "agent": "agy",
+      "file": "src/agy-auth.ts",
+      "message": "agy's sign-in method file * cannot be examined (*); remove what is there or sign in to agy again"
+    },
+    {
+      "agent": "agy",
+      "file": "src/agy-auth.ts",
+      "message": "agy's sign-in token path * *; codemux grants the sandbox that one file only; remove what is there or run with --sandbox-no-login-store"
+    },
+    {
+      "agent": "kimi",
+      "file": "src/kimi-isolation-probe.ts",
+      "message": "kimi: the session check needs a temporary directory outside the account home, and TMPDIR resolves to *; run the check with TMPDIR unset or set outside the home"
+    }
+  ],
   "open": []
 }

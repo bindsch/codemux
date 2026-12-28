@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { forwardSessionStderr, sessionStderrMode } from "../src/session/stderr-forward.js";
 import { buildCursorSessionCommand, cursorSessionAutonomyFlags } from "../src/session/cursor-session.js";
 
@@ -49,6 +49,29 @@ test("a read error or a rejected exit ends the copy without throwing", async () 
   const failing = new ReadableStream<Uint8Array>({ pull() { throw new Error("EIO"); } });
   await forwardSessionStderr(failing, Promise.reject(new Error("spawn failed")), sink.write, 5);
   expect(sink.chunks).toEqual([]);
+});
+
+test("without a write function the copy goes to codemux's own stderr", async () => {
+  const write = spyOn(process.stderr, "write").mockImplementation(() => true);
+  try {
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes("harness warning\n")); controller.close(); } });
+    await forwardSessionStderr(stream, new Promise(() => {}));
+    expect(write.mock.calls.map(([chunk]) => new TextDecoder().decode(chunk as Uint8Array))).toEqual(["harness warning\n"]);
+  } finally {
+    write.mockRestore();
+  }
+});
+
+test("a pipe whose cancel fails after the child exits still ends the copy without a rejection", async () => {
+  const sink = collect();
+  let cancels = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(bytes("partial")); },
+    cancel() { cancels += 1; throw new Error("EBADF"); },
+  });
+  await forwardSessionStderr(stream, Promise.resolve(), sink.write, 5);
+  expect(cancels).toBe(1);
+  expect(sink.chunks).toEqual(["partial"]);
 });
 
 // Seen live on 2026-12-09: with these two changes a strict Cursor session turn answers OK.

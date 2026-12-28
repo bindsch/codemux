@@ -1,12 +1,15 @@
 import { linkAccountKeychain } from "./darwin-keychain-home.js";
+import { readProviderOverride } from "./provider-override.js";
 import { copyFileSync, chmodSync, constants, existsSync, linkSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ZaiAdapter } from "./adapters/zai.js";
 import { createCanaryScratch, mintCanaryMarker, untrackScratchRemoval } from "./hermetic-canary.js";
 import { carryOpencodeModelState } from "./opencode-hermetic.js";
-import { canarySessionProtocolProblem, runCanarySession, SESSION_KILL_GRACE_MS, sessionFailureDetail } from "./hermetic-session-canary-driver.js";
-import type { HermeticSessionCanaryRequest } from "./hermetic-session-canary.js";
+import {
+  canarySessionFailureExitCode, canarySessionProtocolProblem, runCanarySession, sessionChildAllowanceMs, sessionFailureDetail,
+  type HermeticSessionCanaryRequest,
+} from "./hermetic-session-canary-driver.js";
 import { callerHarnessHomeEnvNames } from "./session/harness-home.js";
 import { linkAgyLogin } from "./agy-auth.js";
 import { kimiOperatorBrandHome } from "./kimi-auth-state.js";
@@ -165,7 +168,7 @@ export function seedHarnessHomeCanary(agent: AgentId, plant: PlantedHarnessHomeC
   const { operatorHome, env } = plant;
   const layout = CANARY_LAYOUT[agent];
   if (agent !== "zai" && authenticatedHome !== undefined) {
-    if (agent === "agy") linkAgyLogin(operatorHome, authenticatedHome);
+    if (agent === "agy" && readProviderOverride("agy", process.env, false) === null) linkAgyLogin(operatorHome, authenticatedHome);
     const kimiBrandHome = join(authenticatedHome, ".kimi-code");
     // Kimi renames token files, so a per-file link would strand a refresh in
     // this scratch tree. The caller home shares the real store instead: the
@@ -200,7 +203,9 @@ export function seedHarnessHomeCanary(agent: AgentId, plant: PlantedHarnessHomeC
 }
 
 /** A caller-owned home must keep its skill and identity through resume,
- * including --final, while the scratch operator's instructions stay out. */
+ * including --final, while the scratch operator's instructions stay out.
+ * Returns 0, 75 when a session never started because its version probe
+ * timed out, or 1 for every other failure. */
 export async function runHarnessHomeSessionCanary(
   request: HermeticSessionCanaryRequest,
   plant: PlantedHarnessHomeCanary
@@ -216,11 +221,13 @@ export async function runHarnessHomeSessionCanary(
     "-s", "--auto", request.autonomy, "--cwd", plant.cwd, "--timeout", timeout,
   ];
   let sessionId: string | undefined;
+  // Past each child's --timeout: its probes, then the kill grace.
+  const allowanceMs = sessionChildAllowanceMs(request);
   for (const resumed of [false, true]) {
     const label = `${resumed ? "resumed " : ""}${request.agent} --harness-home session`;
     console.error(`Checking ${label}...`);
     const run = await runCanarySession(argv(sessionId), plant.env, HARNESS_HOME_CANARY_PROMPT,
-      request.timeoutMs, request.killGraceMs ?? SESSION_KILL_GRACE_MS);
+      request.timeoutMs, allowanceMs);
     let problem = canarySessionProtocolProblem(run, label);
     if (problem === null && run.privateHome !== plant.home) {
       problem = `the ${label} reported a different private_home instead of the caller home`;
@@ -241,7 +248,7 @@ export async function runHarnessHomeSessionCanary(
       console.error(`Error: ${problem}`);
       const detail = sessionFailureDetail(run);
       if (detail.length > 0) console.error(detail.join("\n"));
-      return 1;
+      return canarySessionFailureExitCode(run);
     }
     sessionId = run.sessionId;
   }

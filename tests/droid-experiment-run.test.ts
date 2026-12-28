@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DroidAdapter } from "../src/adapters/droid.js";
@@ -138,6 +138,70 @@ describe("provider capture", () => {
       expect(exchanges[0]!.response?.choices[0].message).toEqual({ role: "assistant", content: "OK" });
       expect(exchanges[1]!.response).toBeNull();
     } finally { await capture.close(); }
+  });
+});
+
+describe("a prepared experiment run", () => {
+  const FIXTURE = join(import.meta.dir, "fixtures", "experiment-mcp.ts");
+  const prepared = (dir: string) => {
+    const adapter = new DroidAdapter({ PATH: process.env.PATH ?? "", HOME: dir, ...OVERRIDE }, dir);
+    const request = { agent: "droid" as const, prompt: "call the tool", hermetic: true, tools: "none" as const, autonomy: "read-only" as const, cwd: dir,
+      experimentMcp: spec(dir, { args: [FIXTURE], accept_harness_schema: [DROID_EXPERIMENT_SCHEMA] }) };
+    return { adapter, request };
+  };
+
+  test("the settings file names the capture, the private home gets the relay as its only server, and cleanup removes both", async () => {
+    const s = scratch();
+    try {
+      const { adapter, request } = prepared(s.dir);
+      const context = adapter.prepareRun(request);
+      const experiment = context.experimentChat!;
+      try {
+        expect(context.stdoutSink).toBe(experiment);
+        expect(context.experimentRecording).toBe(experiment.recordingPath);
+        expect(dirname(experiment.recordingPath)).toBe(realpathSync(s.dir));
+        // The model requests go to codemux's capture, which forwards to the override endpoint.
+        const settings = JSON.parse(readFileSync(context.droidProviderSettings!.path, "utf8"));
+        expect(settings.customModels[0].baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/cmx-[0-9a-f]{32}\/v1$/);
+        expect(settings.mcpAutonomyOverrides).toEqual({ probe: { defaultLevel: "low" } });
+        const home = context.droidHermeticHome!.home;
+        const planted = join(home, ".factory", "mcp.json");
+        // The server entry is written once the relay listens, not before.
+        expect(existsSync(planted)).toBe(false);
+        await experiment.prepare();
+        const entry = JSON.parse(readFileSync(planted, "utf8")).mcpServers;
+        expect(Object.keys(entry)).toEqual(["probe"]);
+        expect(entry.probe).toMatchObject({ type: "http", disabled: false, headers: { Authorization: `Bearer ${experiment.relay.token}` } });
+        expect(entry.probe.url).toBe(experiment.relay.url);
+        // The prompt reaches Droid on stdin, through the run's sink.
+        const written: string[] = [];
+        experiment.start((text) => written.push(text), () => {}, () => {});
+        expect(written.join("")).toContain("call the tool");
+        // A second run over the same adapter while this one is open is refused, and leaves no second private home.
+        expect(() => adapter.prepareRun(request)).toThrow("already has a provider meter");
+        expect(existsSync(home)).toBe(true);
+      } finally { await Promise.resolve(adapter.cleanupRun(context)).catch(() => undefined); }
+      expect(existsSync(context.droidHermeticHome!.home)).toBe(false);
+      expect(existsSync(context.droidProviderSettings!.path)).toBe(false);
+      // The route is free again after the cleanup.
+      const again = adapter.prepareRun(request);
+      await Promise.resolve(adapter.cleanupRun(again)).catch(() => undefined);
+    } finally { s.done(); }
+  });
+
+  test("a run that is not hermetic is refused, unless it is a check's control with its scratch home", async () => {
+    const s = scratch();
+    try {
+      const { adapter, request } = prepared(s.dir);
+      expect(() => adapter.prepareRun({ ...request, hermetic: false })).toThrow("droid --experiment-mcp requires --hermetic");
+      const controlHome = mkdtempSync(join(s.dir, "control-"));
+      const context = adapter.prepareRun({ ...request, hermetic: false, checkControlHome: controlHome });
+      try {
+        expect(context.droidHermeticHome).toBeUndefined();
+        await context.experimentChat!.prepare();
+        expect(Object.keys(JSON.parse(readFileSync(join(controlHome, ".factory", "mcp.json"), "utf8")).mcpServers)).toEqual(["probe"]);
+      } finally { await Promise.resolve(adapter.cleanupRun(context)).catch(() => undefined); }
+    } finally { s.done(); }
   });
 });
 

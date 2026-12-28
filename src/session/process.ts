@@ -1,5 +1,5 @@
-import { forwardSessionStderr, sessionStderrMode } from "./stderr-forward.js";
 import { createTerminationTarget, rememberDescendants, waitForDescendantsGrace, type TerminationTarget } from "../process-tree.js";
+import { boundedExit, type BoundedExit } from "../bounded-exit.js";
 import { readProcessTable } from "../process-table.js";
 import { signalProcess } from "../process-runner.js";
 import { assertExecutablesUnchanged } from "../executable-security.js";
@@ -9,6 +9,7 @@ import type { SessionChildOutcome } from "./process-outcome.js";
 import { SessionWriter, type WriteLineResult } from "./process-outbound.js";
 import { excerptOf, type SessionFatal } from "./process-fatal.js";
 import { SessionStopSignals } from "./shutdown-kill.js";
+import { readSessionStderr, sessionStderrSpawnMode } from "./stderr-watch.js";
 
 export { buildSessionEnded, harnessFailed, shutdownRequested, type SessionChildOutcome } from "./process-outcome.js";
 export {
@@ -37,9 +38,8 @@ export {
 /** A harness stdout line over this is a tier-3 fatal (design §4.2). */
 export const MAX_HARNESS_LINE_BYTES = 16 * 1024 * 1024;
 
-/** Default grace for the harness to persist before the tree is killed. */
-// Claude Code 2.1.317 can linger after shutdown; allow 30 s before SIGTERM.
-export const DEFAULT_SHUTDOWN_GRACE_MS = 30_000;
+import { defaultShutdownGraceMs, sessionPipeGiveUpMs } from "./shutdown-grace.js";
+export { DEFAULT_SHUTDOWN_GRACE_MS, defaultShutdownGraceMs } from "./shutdown-grace.js";
 /** 128 + SIGTERM, the process runner's convention for a signaled stop. */
 export { SESSION_SIGNAL_EXIT_CODE } from "./shutdown-kill.js";
 
@@ -49,10 +49,7 @@ const DESCENDANT_CAPTURE_MS = 5_000;
  * helper then — in its own process group — and exits before the next
  * tick. Asynchronous; never a synchronous read on the signal path. */
 const DESCENDANT_SAMPLE_AFTER_STOP_MS = 300;
-// After the end path's SIGKILL, how much longer to keep reading stdout
-// before abandoning it: an orphan no signal can reach (reparented before
-// any snapshot) may hold it open forever; settled must still resolve.
-const PIPE_GIVE_UP_MS = 1_000;
+// The stdout give-up after the end path's SIGKILL: shutdown-grace.ts.
 
 export interface SessionProcessOptions {
   command: string[];
@@ -66,6 +63,8 @@ export interface SessionProcessOptions {
   /** Tier-3 framing failure; fired at most once, and no line is delivered
    * after it. The caller ends the session; this layer keeps draining. */
   onFatal: (fatal: SessionFatal) => void;
+  /** Stderr stop rule only: stderr is piped, passed through, each decoded piece handed here. Absent: inherited. */
+  onStderr?: (stderr: string) => void;
   graceMs?: number;
   /** This spawn's own executable resolutions (spawn.ts), so the
    * pre-spawn re-stat pins them like the run path's: the required paths
@@ -126,9 +125,10 @@ export class SessionProcess {
   private captureTimer: ReturnType<typeof setInterval> | null = null;
   private stopSampleTimer: ReturnType<typeof setTimeout> | null = null;
   private childExited = false;
+  private leader: BoundedExit<SessionChildOutcome>;
 
   /** Resolved when the child has exited, the grace has run its course, the
-   * tree has been SIGKILLed, and stdout is drained or abandoned. */
+   * tree has been SIGKILLed, and stdout and a piped stderr are drained or abandoned. */
   settled: Promise<void>;
   /** The child's exit outcome, available once the child exits. */
   exited: Promise<SessionChildOutcome>;
@@ -142,9 +142,8 @@ export class SessionProcess {
     ) {
       throw new Error("command must contain non-NUL string arguments");
     }
-    this.graceMs = options.graceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
-    this.onLine = options.onLine;
-    this.onBytes = options.onBytes;
+    this.graceMs = options.graceMs ?? defaultShutdownGraceMs();
+    this.onLine = options.onLine; this.onBytes = options.onBytes;
     this.onStdoutEnd = options.onStdoutEnd;
     this.onFatal = options.onFatal;
     const useProcessGroup = process.platform !== "win32";
@@ -157,19 +156,19 @@ export class SessionProcess {
       options.executableChecks?.requiredPaths,
       options.executableChecks?.checks
     );
-    const stderrMode = sessionStderrMode();
     this.proc = spawnGuarded(options.command, {
       cwd: options.cwd,
       stdout: "pipe",
-      // Passed through, as `run` passes it: the harness's own diagnostics
-      // reach the operator on codemux's stderr as they happen. Never
-      // parsed (design §4.6). A file stderr is copied (stderr-forward.ts).
-      stderr: stderrMode,
+      // The harness's own diagnostics (an expired login, a refused model or
+      // resume id) reach the operator on codemux's stderr as they happen
+      // (design §4.6). Inherited and never read, except when codemux's stderr
+      // is a file or a stderr stop rule reads it: then it is piped and every
+      // byte is written through (sessionStderrSpawnMode, stderr-watch.ts).
+      stderr: sessionStderrSpawnMode(options.onStderr),
       stdin: "pipe",
       env: options.env,
       detached: useProcessGroup,
     });
-    void forwardSessionStderr(this.proc.stderr, this.proc.exited);
     this.target = createTerminationTarget(this.proc, useProcessGroup);
     this.writer = new SessionWriter(this.proc, (error, bytes) => {
       this.reportFatal({ kind: "write-error", error, bytes });
@@ -189,14 +188,12 @@ export class SessionProcess {
     ).catch((error: unknown) => {
       this.reportFatal({ kind: "read-error", error, bytes: 0 });
     });
-    this.exited = this.proc.exited.then(() => {
-      this.childExited = true;
-      return {
-        code: this.proc.exitCode,
-        signal: this.proc.signalCode as string | null,
-      };
-    });
-    this.settled = this.runEndPath(stdoutDone);
+    // Bounded once the SIGKILL is sent: every end path awaits this.
+    this.leader = boundedExit(this.proc.exited.then(() => ({ code: this.proc.exitCode, signal: this.proc.signalCode as string | null })),
+      () => ({ code: null, signal: "SIGKILL" }), this.proc);
+    this.exited = this.leader.exited.then((outcome) => { this.childExited = true; return outcome; });
+    const stderrDone = readSessionStderr(this.proc, options.onStderr, giveUp);
+    this.settled = this.runEndPath(Promise.all([stdoutDone, stderrDone]).then(() => {})); // both reads end before `settled`
   }
 
   writeLine(line: string): WriteLineResult {
@@ -262,6 +259,7 @@ export class SessionProcess {
     this.killTimer = setTimeout(() => {
       this.stopSignals.record("SIGKILL", this.proc);
       signalProcess(this.target, "SIGKILL", "tree");
+      this.leader.killed();
     }, this.graceMs);
   }
 
@@ -279,6 +277,7 @@ export class SessionProcess {
     this.escalatedChild = true;
     this.stopSignals.record("SIGKILL", this.proc);
     signalProcess(this.target, "SIGKILL", "tree");
+    this.leader.killed();
   }
 
   /**
@@ -470,7 +469,7 @@ export class SessionProcess {
     if (this.stopSampleTimer !== null) { clearTimeout(this.stopSampleTimer); this.stopSampleTimer = null; }
   }
 
-  private async runEndPath(stdoutDone: Promise<void>): Promise<void> {
+  private async runEndPath(readsDone: Promise<void>): Promise<void> {
     try {
       await this.exited;
       // Grace that was never armed has already run out; the wait returns
@@ -478,9 +477,10 @@ export class SessionProcess {
       await waitForDescendantsGrace(this.target, this.killDeadline);
       signalProcess(this.target, "SIGKILL", "tree");
       // The tree is dead; give whatever still holds stdout a moment to
-      // close it, then abandon the reader so settled always resolves.
-      const giveUpTimer = setTimeout(() => this.giveUpReads(), PIPE_GIVE_UP_MS);
-      await Promise.all([stdoutDone, this.writer.settled(PIPE_GIVE_UP_MS)]);
+      // close it, then abandon the readers so settled always resolves.
+      const giveUpMs = sessionPipeGiveUpMs(); // one read: the timer and the writer's wait agree
+      const giveUpTimer = setTimeout(() => this.giveUpReads(), giveUpMs);
+      await Promise.all([readsDone, this.writer.settled(giveUpMs)]);
       clearTimeout(giveUpTimer);
     } finally {
       this.stopCapture();

@@ -1,6 +1,9 @@
-import { statSync } from "node:fs";
+import { binaryChanged, readBinaryIdentity } from "./binary-identity.js";
 import type { ProbeEnvironment } from "./environment.js";
 import { runOutputProbe, versionAnswer } from "./output-probe.js";
+import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
+import { compareVersions, HarnessVersionError } from "./version-compare.js";
+import { VersionProbeTimeoutError } from "./version-probe-timeout.js";
 import type { AgentId, AutonomyLevel } from "./types.js";
 
 import {
@@ -17,90 +20,9 @@ export {
   type HarnessContract,
 } from "./harness-contracts.js";
 
-export class HarnessVersionError extends Error {}
-
-/** The parts of a dotted version as exact integers, or null when any part
- * is not a plain run of digits. `Number` reads an empty part as zero, so
- * `""` and `1..2` used to pass as the versions 0 and 1.0.2 (review round
- * 133); it also reads `1e3`, `0x10`, and padded text as numbers. BigInt
- * keeps a part of any length exact, so a long build number still compares
- * correctly instead of being rounded or refused (review round 134). */
-const exactVersionParts = (value: string): bigint[] | null => {
-  const texts = value.split(".");
-  return texts.every((part) => /^\d+$/.test(part)) ? texts.map((part) => BigInt(part)) : null;
-};
-
-/** The prerelease suffix a semver version may carry (`-beta.1`): dot-
- * separated identifiers of digits, letters, and hyphens, the shape the
- * contracts' patterns capture (harness-contracts.ts). */
-const PRERELEASE_SUFFIX = /^-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)$/;
-
-/** A version split into its numeric core and, when present, its prerelease
- * identifiers; null when either half is not the shape above. The suffix
- * begins at the FIRST hyphen, so a core part may never contain one. */
-const parseSemver = (
-  value: string
-): { core: bigint[]; prerelease: string[] | null } | null => {
-  const dash = value.indexOf("-");
-  const [numeric, suffix] = dash === -1 ? [value, ""] : [value.slice(0, dash), value.slice(dash)];
-  const core = exactVersionParts(numeric);
-  if (core === null) return null;
-  if (suffix === "") return { core, prerelease: null };
-  const match = PRERELEASE_SUFFIX.exec(suffix);
-  return match === null ? null : { core, prerelease: match[1]!.split(".") };
-};
-
-/** The numeric parts of a dotted version, or null when it is not one. A
- * part past the safe-integer range is rounded here; comparisons use the
- * exact parts instead. */
-export const parseVersionParts = (value: string): number[] | null =>
-  parseSemver(value)?.core.map((part) => Number(part)) ?? null;
-
-/** One semver prerelease identifier against another: numeric identifiers
- * compare numerically (exactly — a long build number again) and rank below
- * alphanumeric ones, alphanumeric ones compare lexically, and the identifier
- * that runs out first ranks below (semver precedence, §11.4). */
-const comparePrereleaseIdentifiers = (left: string, right: string): number => {
-  const leftNumeric = /^\d+$/.test(left);
-  const rightNumeric = /^\d+$/.test(right);
-  if (leftNumeric && rightNumeric) {
-    const x = BigInt(left);
-    const y = BigInt(right);
-    return x === y ? 0 : x < y ? -1 : 1;
-  }
-  if (leftNumeric) return -1;
-  if (rightNumeric) return 1;
-  return left === right ? 0 : left < right ? -1 : 1;
-};
-
-/** Returns <0, 0, or >0. Missing trailing components count as zero, and a
- * prerelease orders below its own release (`1.18.10-beta.1` < `1.18.10`),
- * so a prerelease of the minimum is below the minimum (round 259: the
- * probe patterns' numeric-prefix capture used to strip the suffix and pass
- * it). Two prereleases order by semver identifier rules. */
-export const compareVersions = (left: string, right: string): number => {
-  const a = parseSemver(left);
-  const b = parseSemver(right);
-  if (!a || !b) throw new HarnessVersionError(`cannot compare '${left}' and '${right}'`);
-  for (let index = 0; index < Math.max(a.core.length, b.core.length); index++) {
-    const x = a.core[index] ?? 0n;
-    const y = b.core[index] ?? 0n;
-    if (x !== y) return x < y ? -1 : 1;
-  }
-  if (a.prerelease === null && b.prerelease === null) return 0;
-  if (a.prerelease === null) return 1; // the release is above its prereleases
-  if (b.prerelease === null) return -1;
-  const length = Math.max(a.prerelease.length, b.prerelease.length);
-  for (let index = 0; index < length; index++) {
-    const x = a.prerelease[index];
-    const y = b.prerelease[index];
-    if (x === undefined) return -1; // fewer identifiers rank below
-    if (y === undefined) return 1;
-    const order = comparePrereleaseIdentifiers(x, y);
-    if (order !== 0) return order;
-  }
-  return 0;
-};
+export { binaryChanged, readBinaryIdentity } from "./binary-identity.js";
+export { compareVersions, HarnessVersionError, parseVersionParts } from "./version-compare.js";
+export { VERSION_PROBE_TIMEOUT_EXIT_CODE, VersionProbeTimeoutError } from "./version-probe-timeout.js";
 
 export const extractHarnessVersion = (
   contract: HarnessContract,
@@ -213,43 +135,6 @@ export const evaluateHarnessVersion = (
   return { kind: "supported", reason: "supported", version, message: null };
 };
 
-/**
- * Identity of the binary we measured, so we can tell whether it was replaced.
- *
- * Reading a version means running the binary, which is a separate exec from the
- * launch that follows: an auto-updater can swap the file in between, and we
- * observed exactly that (identical commands reporting 1.18.11 and 1.18.18
- * minutes apart). Comparing inode, size, and mtime closes the case we have
- * actually seen. It does not make the check atomic, which is fine: scode is the
- * boundary, so a stale reading costs an inaccurate warning, not enforcement.
- */
-export interface BinaryIdentity {
-  inode: number;
-  size: number;
-  modifiedMs: number;
-}
-
-export const readBinaryIdentity = (binary: string): BinaryIdentity | null => {
-  try {
-    const stats = statSync(binary);
-    return { inode: stats.ino, size: stats.size, modifiedMs: stats.mtimeMs };
-  } catch {
-    return null;
-  }
-};
-
-export const binaryChanged = (
-  before: BinaryIdentity | null,
-  after: BinaryIdentity | null
-): boolean => {
-  if (!before || !after) return false;
-  return (
-    before.inode !== after.inode ||
-    before.size !== after.size ||
-    before.modifiedMs !== after.modifiedMs
-  );
-};
-
 /** Run the harness's version command and return what it reports, or null.
  *
  * `environment` is used as given. Deciding what belongs in it is the caller's job and is done in
@@ -261,14 +146,38 @@ export const binaryChanged = (
  */
 export const DEFAULT_VERSION_PROBE_TIMEOUT_MS = 30_000;
 
-/** The second wait of a launch's version probe. A probe killed by its
- * timeout runs once more with this bound, as `scode --version` does
- * (cli-runtime/scode-version-probe.ts): on a loaded Mac `cursor-agent
- * --version` missed its 5 s bound and a session was refused as a possible
- * release below the floor (2026-12-13). Only a timeout is retried; a harness
- * that exits with an error or prints no version is not. The probe returns as
- * soon as the version is printed, so the longer bound costs nothing on a
- * harness that answers. */
+/** What the launch gate multiplies the bound by for its one retry after a
+ * probe that did not finish. */
+export const VERSION_PROBE_RETRY_FACTOR = 3;
+
+/** The longest the launch gate's version probes of one launch take: the
+ * bound, then the retry under `VERSION_PROBE_RETRY_FACTOR` times the bound.
+ * A launch's `--timeout` starts after them, so a caller that bounds a whole
+ * `codemux` process adds this. 0 for a harness without a contract, which
+ * is not probed. */
+export const versionGateAllowanceMs = (agent: AgentId, bounds: BoundsReader = internalBoundsMs): number =>
+  versionGateAllowanceWith(agent, bounds).versionGateMs;
+
+/** `versionGateAllowanceMs` together with other bounds, all scaled by the
+ * one `bounds` call made here, so by one reading of the throttle factor.
+ * For a caller that adds the allowance to bounds of its own (the live
+ * gate's row bound). `others` come back scaled, in the order given. */
+export const versionGateAllowanceWith = <T extends readonly number[]>(
+  agent: AgentId, bounds: BoundsReader, ...others: T
+): { versionGateMs: number; others: { [K in keyof T]: number } } => {
+  const contract = HARNESS_CONTRACTS[agent];
+  const [boundMs, ...rest] = bounds(contract ? contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS : 0, ...others);
+  return { versionGateMs: contract ? boundMs * (1 + VERSION_PROBE_RETRY_FACTOR) : 0, others: rest as never };
+};
+
+/** The second wait of a version probe outside the launch gate
+ * (`probeHarnessVersion`, and a caller that passes `retryTimeoutMs`). A
+ * probe killed by its timeout runs once more with this bound, as
+ * `scode --version` does (cli-runtime/scode-version-probe.ts). Only a
+ * timeout is retried; a harness that exits with an error or prints no
+ * version is not. The launch gate does not use it: its one retry runs under
+ * `VERSION_PROBE_RETRY_FACTOR` times the first bound, so that the time a
+ * launch spends on probes is known (`versionGateAllowanceMs`). */
 export const VERSION_PROBE_RETRY_TIMEOUT_MS = 90_000;
 
 export interface VersionProbeResult {
@@ -281,31 +190,53 @@ export interface VersionProbeResult {
 /** The part of a contract the version probe reads. */
 export type VersionProbeSpec = Pick<HarnessContract, "versionArgs" | "pattern" | "versionTimeoutMs" | "versionArgsFor">;
 
-export const probeHarnessVersionDetailed = async (
+export interface BoundedVersionProbeResult extends VersionProbeResult {
+  /** The bound this probe ran under, in milliseconds. */
+  boundMs: number;
+}
+
+export interface VersionProbeOptions {
+  /** A bound the caller chose; used as given. Without it the contract's or
+   * the default bound applies, scaled for a throttled process. */
+  timeoutMs?: number;
+  /** A second try under this bound when the first was killed by its
+   * timeout. Used as given. Without it the probe is one try. */
+  retryTimeoutMs?: number;
+  /** Replaces the process spawn; tests only. */
+  run?: typeof runOutputProbe;
+}
+
+/** The probe with the bound it ran under: what the launch gate reads. Every
+ * call starts the binary; no reading is kept between launches. */
+export const probeHarnessVersionBounded = async (
   binary: string,
   contract: VersionProbeSpec,
   // Not the probe's directory: it runs outside the sandbox, in PROBE_CWD (output-probe.ts).
   _workdir: string,
   environment: ProbeEnvironment,
   entryName: string,
-  options?: { timeoutMs?: number; retryTimeoutMs?: number }
-): Promise<VersionProbeResult> => {
-  // A caller that names its own bound (doctor) gets exactly one try.
-  const waits = options?.timeoutMs !== undefined ? [options.timeoutMs]
-    : [contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS, options?.retryTimeoutMs ?? VERSION_PROBE_RETRY_TIMEOUT_MS];
-  const read = async (args: readonly string[], pattern: RegExp) => {
+  options?: VersionProbeOptions
+): Promise<BoundedVersionProbeResult> => {
+  const firstMs = Math.ceil(
+    options?.timeoutMs ?? internalBoundMs(contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS)
+  );
+  const waits = options?.retryTimeoutMs === undefined ? [firstMs] : [firstMs, options.retryTimeoutMs];
+  const read = async (args: readonly string[], pattern: RegExp): Promise<BoundedVersionProbeResult> => {
     let result!: Awaited<ReturnType<typeof runOutputProbe>>;
+    let boundMs = firstMs;
     for (const timeoutMs of waits) {
-      result = await runOutputProbe([binary, ...args], { env: environment, timeoutMs }, versionAnswer(pattern));
+      boundMs = timeoutMs;
+      const probeOptions = { env: environment, timeoutMs }, answer = versionAnswer(pattern);
+      result = await (options?.run === undefined
+        ? runOutputProbe([binary, ...args], probeOptions, answer)
+        : options.run([binary, ...args], probeOptions, answer));
       if (result.timedOut !== true) break;
     }
-    if (result.timedOut) return { version: null, timedOut: true };
-    if (result.exitCode !== 0) return { version: null, timedOut: false };
+    if (result.timedOut) return { version: null, timedOut: true, boundMs };
+    if (result.exitCode !== 0) return { version: null, timedOut: false, boundMs };
     pattern.lastIndex = 0;
-    return {
-      version: pattern.exec(`${result.stdout}\n${result.stderr}`.trim())?.[1] ?? null,
-      timedOut: false,
-    };
+    const version = pattern.exec(`${result.stdout}\n${result.stderr}`.trim())?.[1] ?? null;
+    return { version, timedOut: false, boundMs };
   };
 
   // One flag, no fallback: a release whose version this cannot read warns
@@ -322,17 +253,85 @@ export const probeHarnessVersionDetailed = async (
   );
 };
 
-/** The launch gate's probe: the same read at the launch timeout, reduced to
- * the version (a timeout and an unparseable answer are both null there). */
+/** The same probe reduced to the version and whether it timed out. */
+export const probeHarnessVersionDetailed = async (
+  binary: string,
+  contract: VersionProbeSpec,
+  workdir: string,
+  environment: ProbeEnvironment,
+  entryName: string,
+  options?: VersionProbeOptions
+): Promise<VersionProbeResult> => {
+  const { version, timedOut } =
+    await probeHarnessVersionBounded(binary, contract, workdir, environment, entryName, options);
+  return { version, timedOut };
+};
+
+/** The same read at the launch timeout, with a second try after a timeout
+ * (VERSION_PROBE_RETRY_TIMEOUT_MS), reduced to the version. Null when the
+ * binary answered without one. Two timeouts say nothing about the release:
+ * they throw the VersionProbeTimeoutError of the launch gate, so a caller
+ * cannot take them for an unreadable version. Both waits come from one
+ * reading of the throttle factor. */
 export const probeHarnessVersion = async (
   binary: string,
   contract: VersionProbeSpec,
   workdir: string,
   environment: ProbeEnvironment,
-  entryName: string
-): Promise<string | null> =>
-  (await probeHarnessVersionDetailed(binary, contract, workdir, environment, entryName))
-    .version;
+  entryName: string,
+  options?: Pick<VersionProbeOptions, "run">,
+  bounds: BoundsReader = internalBoundsMs
+): Promise<string | null> => {
+  const [timeoutMs, retryTimeoutMs] = bounds(contract.versionTimeoutMs ?? DEFAULT_VERSION_PROBE_TIMEOUT_MS, VERSION_PROBE_RETRY_TIMEOUT_MS);
+  const reading = await probeHarnessVersionDetailed(binary, contract, workdir, environment, entryName,
+    { ...options, timeoutMs, retryTimeoutMs });
+  if (reading.timedOut) throw new VersionProbeTimeoutError(entryName, binary, timeoutMs, retryTimeoutMs);
+  return reading.version;
+};
+
+/** What a launch learned about the version of the binary it is about to run. */
+export interface LaunchVersionReading {
+  /** Null when it is unknown: the binary printed none, or was replaced meanwhile. */
+  version: string | null;
+  /** Set when the probe and its retry both timed out. */
+  timeout: VersionProbeTimeoutError | null;
+}
+
+/** The version read of every launch: the gate below, and an experiment that
+ * pins a harness without a run contract (launch/experiment-version.ts). A
+ * probe that did not finish says nothing about the release, so it gets one
+ * more attempt under a longer bound. A binary that was replaced while it
+ * was probed has no known version. */
+export const readLaunchVersion = async (request: {
+  agent: AgentId; binary: string; binaryName: string; workdir: string;
+  contract: VersionProbeSpec; probeEnvironment: ProbeEnvironment; probe?: Pick<VersionProbeOptions, "run">;
+}): Promise<LaunchVersionReading> => {
+  const { agent, binary } = request;
+  const identityBefore = readBinaryIdentity(binary);
+  const probe = (timeoutMs?: number) =>
+    probeHarnessVersionBounded(binary, request.contract, request.workdir, request.probeEnvironment, request.binaryName, {
+      ...request.probe,
+      timeoutMs,
+    });
+  let reading = await probe();
+  // The retry's bound comes from the first one and not from another reading
+  // of the throttle factor: a caller that bounds this whole process took
+  // both from one reading (versionGateAllowanceMs).
+  const firstBoundMs = reading.boundMs;
+  if (reading.timedOut) reading = await probe(firstBoundMs * VERSION_PROBE_RETRY_FACTOR);
+  if (reading.timedOut) {
+    return { version: null, timeout: new VersionProbeTimeoutError(agent, binary, firstBoundMs, reading.boundMs) };
+  }
+  if (binaryChanged(identityBefore, readBinaryIdentity(binary))) {
+    console.warn(
+      `Warning: the ${agent} binary changed while Codemux was reading its version, ` +
+        `so ${reading.version ?? "the reported version"} may not be what runs. scode still ` +
+        `supplies the boundary for autonomy below high.`
+    );
+    return { version: null, timeout: null };
+  }
+  return { version: reading.version, timeout: null };
+};
 
 /** Everything the version gate needs, named rather than positional.
  *
@@ -363,6 +362,13 @@ export interface VersionGateRequest {
    * (design §4.3) enforces floors above the run contracts; `run` never
    * sets this. */
   minimumOverride?: string;
+  /** The launch refuses an unknown version by a rule of its own, after the
+   * gate (launch/version-required.ts). A timeout then fails here with its
+   * own error, whatever `override` says: the later refusal would call the
+   * harness unverified when the machine was only slow. */
+  versionRequired?: boolean;
+  /** Replaces the probe's process spawn; tests only. */
+  probe?: Pick<VersionProbeOptions, "run">;
 }
 
 /**
@@ -380,21 +386,19 @@ export const assertSupportedHarnessVersion = async (
   const contract = HARNESS_CONTRACTS[agent];
   if (!contract) return null;
 
-  const identityBefore = readBinaryIdentity(binary);
-  let version = await probeHarnessVersion(
-    binary,
-    contract,
-    workdir,
-    request.probeEnvironment,
-    binaryName
-  );
-  if (binaryChanged(identityBefore, readBinaryIdentity(binary))) {
+  const { version, timeout } = await readLaunchVersion({
+    agent, binary, binaryName, workdir, contract, probeEnvironment: request.probeEnvironment, probe: request.probe,
+  });
+  if (timeout !== null) {
+    // Where an unreadable version is refused, a timeout fails with its own
+    // exit code; where it only warns (a plain run), so does a timeout.
+    const refused = contract.unknownVersion === "refuse" || minimumOverride !== undefined;
+    if ((refused && !override) || request.versionRequired === true) throw timeout;
     console.warn(
-      `Warning: the ${agent} binary changed while Codemux was reading its version, ` +
-        `so ${version ?? "the reported version"} may not be what runs. scode still ` +
-        `supplies the boundary for autonomy below high.`
+      `Warning: ${timeout.summary} Codemux cannot confirm its autonomy ` +
+        `contract${refused ? ` (${ALLOW_UNTESTED_ENV}=1)` : ""}. Autonomy may not behave as documented.`
     );
-    version = null;
+    return null;
   }
 
   if (version === null) {

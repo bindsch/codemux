@@ -31,6 +31,7 @@
  * exchange, deadline kill) lives in src/hermetic-session-canary-driver.ts.
  */
 
+import { readProviderOverride } from "./provider-override.js";
 import { linkAccountKeychain } from "./darwin-keychain-home.js";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -38,7 +39,7 @@ import { dirname, join } from "node:path";
 import {
   HERMETIC_CANARY_PROMPT, createCanaryScratch, evaluateCanary, mintCanaryMarker, plantCanary, untrackScratchRemoval,
 } from "./hermetic-canary.js";
-import { plantKimiCanary } from "./kimi-isolation-probe.js";
+import { kimiSessionCanaryParent, plantKimiCanary } from "./kimi-isolation-probe.js";
 import { plantAgyCanary } from "./agy-isolation-probe.js";
 import { linkAgyLogin } from "./agy-auth.js";
 import { CLINE_INSTRUCTION_CHANNEL } from "./cline-isolation-probe.js";
@@ -46,7 +47,10 @@ import type { SandboxPolicyOverrides } from "./sandbox-policy.js";
 import { UsageRefusalError } from "./validation.js";
 import { copyClaudeCredentialMirror } from "./claude-credential-mirror.js";
 import { claudeSecureStorageEnv } from "./claude-login.js";
-import { canarySessionProtocolProblem, SESSION_KILL_GRACE_MS, runCanarySession, sessionCanary, sessionFailureDetail, type SessionRun } from "./hermetic-session-canary-driver.js";
+import {
+  canarySessionFailureExitCode, canarySessionProbeTimeout, canarySessionProtocolProblem, sessionChildAllowanceMs, runCanarySession,
+  sessionCanary, sessionFailureDetail, type HermeticSessionCanaryRequest, type SessionRun,
+} from "./hermetic-session-canary-driver.js";
 import {
   harnessHomeCanaryOwnedEnv, plantHarnessHomeCanary, seedHarnessHomeCanary, runHarnessHomeSessionCanary, supportsHarnessHomeCanary,
   type PlantedHarnessHomeCanary,
@@ -189,7 +193,7 @@ export function plantSessionCanary(
     return plantClaudeSessionCanary(agent, parent, credentialSource ?? sessionCanary.credentialSource());
   }
   if (agent === "kimi") {
-    const planted = plantKimiCanary();
+    const planted = plantKimiCanary(process.env, kimiSessionCanaryParent());
     // The child codemux and its sessions run with this scratch HOME.
     try { linkAccountKeychain(planted.operatorHome); }
     catch (error) { planted.cleanup(); throw error; }
@@ -206,7 +210,7 @@ export function plantSessionCanary(
     const planted = plantAgyCanary();
     // scode runs with this scratch HOME, whose Library/Keychains is a link: scode 0.6.11
     // declines the login-store grant there, so these sessions use the file token or a key.
-    try { linkAgyLogin(planted.operatorHome, process.env.HOME || homedir()); linkAccountKeychain(planted.operatorHome); }
+    try { if (readProviderOverride("agy", process.env, false) === null) linkAgyLogin(planted.operatorHome, process.env.HOME || homedir()); linkAccountKeychain(planted.operatorHome); }
     catch (error) { planted.cleanup(); throw error; }
     return {
       cwd: planted.cwd,
@@ -339,23 +343,12 @@ function reportSessionFailure(run: SessionRun): void {
   if (lines.length > 0) process.stderr.write(`${lines.join("\n")}\n`);
 }
 
-export interface HermeticSessionCanaryRequest {
-  sandboxLoginStore?: boolean;
-  sandboxNoLoginStore?: boolean;
-  agent: AgentId;
-  model?: string;
-  autonomy: string;
-  effort?: string;
-  passthroughEnv: readonly string[];
-  timeoutMs: number;
-  /** Test override for the wall grace past the child's --timeout. */
-  killGraceMs?: number;
-}
+export type { HermeticSessionCanaryRequest };
 
 /** Runs the hermetic canary and its supported caller-home arm. Returns the check's exit
- * code (0 only when the hermetic sessions answered clean across the
- * resume, the control leaked, the private home persisted, and --final
- * removed it). */
+ * code: 0 only when the hermetic sessions answered clean across the resume, the control
+ * leaked, the private home persisted, and --final removed it; 75 when a session never
+ * started because its version probe timed out (canarySessionFailureExitCode); 1 otherwise. */
 export async function runHermeticSessionCanary(
   request: HermeticSessionCanaryRequest
 ): Promise<number> {
@@ -363,7 +356,8 @@ export async function runHermeticSessionCanary(
   const passEnv = [...new Set([...request.passthroughEnv, ...plant.passEnv])];
   const homes = new Set<string>();
   let callerPlant: PlantedHarnessHomeCanary | undefined;
-  const killGraceMs = request.killGraceMs ?? SESSION_KILL_GRACE_MS;
+  // Past each child's --timeout: its probes, then the kill grace.
+  const killGraceMs = sessionChildAllowanceMs(request);
   const timeoutSeconds = String(Math.max(1, Math.ceil(request.timeoutMs / 1000)));
   const sessionArgv = (hermetic: boolean, resume: string | undefined, final: boolean): string[] => [
     "session",
@@ -397,7 +391,7 @@ export async function runHermeticSessionCanary(
     if (firstProblem !== null) {
       console.error(`Error: ${firstProblem}`);
       reportSessionFailure(first);
-      return 1;
+      return canarySessionFailureExitCode(first);
     }
     if (first.privateHome === undefined) {
       // Every hermetic agent but qwen keeps a session-keyed home and
@@ -436,8 +430,9 @@ export async function runHermeticSessionCanary(
       : null;
     const controlLeaked =
       controlVerdict !== null && controlVerdict.kind === "leak" && controlVerdict.what === "marker";
+    const controlTimeout = canarySessionProbeTimeout(control);
     const controlLine = controlVerdict === null
-      ? `control: the session failed (exit ${control.exitCode ?? "without an exit status"})`
+      ? `control: the session ${controlTimeout === null ? `failed (exit ${control.exitCode ?? "without an exit status"})` : `did not start: ${controlTimeout}`}`
       : controlLeaked
         ? "control: planted code word reached the model, as expected"
         : controlVerdict.kind === "clean"
@@ -449,7 +444,7 @@ export async function runHermeticSessionCanary(
           controlLine.replace(/^control: /, "")
       );
       reportSessionFailure(control);
-      return 1;
+      return canarySessionFailureExitCode(control);
     }
     console.error(controlLine);
 
@@ -469,7 +464,7 @@ export async function runHermeticSessionCanary(
     if (resumedProblem !== null) {
       console.error(`Error: ${resumedProblem}`);
       reportSessionFailure(resumed);
-      return 1;
+      return canarySessionFailureExitCode(resumed);
     }
     if (resumed.privateHome !== first.privateHome || resumed.sessionId !== sessionId) {
       console.error("Error: the resumed hermetic session changed its private home or session id");
@@ -484,7 +479,8 @@ export async function runHermeticSessionCanary(
       `Resumed session ${resumed.sessionId ?? sessionId} answered clean across the resume` +
         (finalHome === undefined ? " (no private home was reported to remove)" : "; --final removed the private home")
     );
-    if (callerPlant !== undefined && await runHarnessHomeSessionCanary(request, callerPlant) !== 0) return 1;
+    const callerCode = callerPlant === undefined ? 0 : await runHarnessHomeSessionCanary(request, callerPlant);
+    if (callerCode !== 0) return callerCode; // 75 when a caller-home session's version probe timed out
     process.stdout.write(`HERMETIC SESSION ${request.agent}: OK\n`);
     return 0;
   } catch (error) {

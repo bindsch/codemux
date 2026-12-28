@@ -32,6 +32,8 @@ import { cursorAutonomyArgs, cursorAutonomyFacts, cursorNativeAutonomyArgs, curs
 import { CursorExperimentRun, cursorExperimentResult } from "../cursor-experiment-run.js";
 import { readExperimentRunSpec } from "../experiment-mcp.js";
 import type { SandboxOptions, ScodeTrustLevel } from "../sandbox.js";
+import { cursorAutoReviewStop } from "../cursor-auto-review.js";
+import type { StderrStopRule } from "../process-stderr-stop.js";
 
 /**
  * The explicit opt-in for the desktop `cursor agent` entry point: the
@@ -205,6 +207,12 @@ export class CursorAdapter extends BaseAdapter {
     // Read-only and low add --force with a tool allowlist, which is what
     // approves the web tools on a headless run (src/cursor-run-command.ts).
     return cursorAutonomyArgs(level);
+  }
+
+  /** Medium rides `--auto-review`, which Cursor may refuse after launch
+   * and replace with Allowlist: stop that run (src/cursor-auto-review.ts). */
+  override stderrStopRule(request: RunRequest): StderrStopRule | undefined {
+    return cursorAutoReviewStop(request.autonomy, request.model);
   }
 
   /**

@@ -168,7 +168,23 @@ describe("every supported caller-owned harness home", () => {
     home.verify();
   });
 
-  test("an Agy caller home with its own token file: an API-key session leaves it, a login session refuses by name", () => {
+  test("a reused Agy caller home with a leftover token refuses when the operator has no token (review agy6)", () => {
+    // linkAgyLogin skipped the missing source without looking at the
+    // destination, so agy signed in with whatever the reused home held.
+    const { input } = fixture("agy");
+    const path = ".gemini/antigravity-cli/antigravity-oauth-token";
+    write(join(input.dir, path), "leftover token");
+    expect(() => openCallerHarnessHome({ ...input, apiKeyAuth: false })).toThrow("holds its own entry");
+    expect(readFileSync(join(input.dir, path), "utf8")).toBe("leftover token"); // refused, never deleted
+    // The link codemux itself made stays valid while the operator is signed out, and nothing at all is fine.
+    rmSync(join(input.dir, path));
+    symlinkSync(join(input.sourceHome, path), join(input.dir, path));
+    openCallerHarnessHome({ ...input, apiKeyAuth: false }).verify();
+    rmSync(join(input.dir, path));
+    openCallerHarnessHome({ ...input, apiKeyAuth: false }).verify();
+  });
+
+  test("an Agy caller home with its own token file: the internal key-auth flag leaves it (no launch sets it for agy), a login session refuses by name", () => {
     // Review round 4, edges 1: every launch linked the login and died on a raw EINVAL.
     const { input } = fixture("agy");
     const path = ".gemini/antigravity-cli/antigravity-oauth-token";
@@ -394,16 +410,16 @@ describe("credential and directory integrity", () => {
 
   test("native key detection excludes non-authentication settings", () => {
     for (const agent of agents) expect(callerHarnessHomeApiKeyAuth(agent, {})).toBe(false);
-    const keys: Partial<Record<AgentId, string>> = { agy: "GEMINI_API_KEY", aider: "ANTHROPIC_API_KEY", claude: "CLAUDE_CODE_OAUTH_TOKEN",
+    // agy is absent: a key is never its authentication (2.3.0), asserted below.
+    const keys: Partial<Record<AgentId, string>> = { aider: "ANTHROPIC_API_KEY", claude: "CLAUDE_CODE_OAUTH_TOKEN",
       codex: "CODEX_API_KEY", copilot: "GH_TOKEN", cursor: "CURSOR_API_KEY", droid: "FACTORY_API_KEY", gemini: "GOOGLE_API_KEY",
       kimi: "KIMI_API_KEY", openhands: "LLM_API_KEY", qwen: "QWEN_API_KEY", zai: "ZAI_API_KEY" };
     for (const [agent, name] of Object.entries(keys)) {
       expect(callerHarnessHomeApiKeyAuth(agent as AgentId, { [name]: "synthetic-key" })).toBe(true);
       expect(callerHarnessHomeApiKeyAuth(agent as AgentId, { [name]: "  " })).toBe(false);
     }
-    // agy reads both key names (the adapter allowlist, src/environment.ts).
-    expect(callerHarnessHomeApiKeyAuth("agy", { GOOGLE_API_KEY: "synthetic-key" })).toBe(true);
-    expect(callerHarnessHomeApiKeyAuth("agy", { GOOGLE_API_KEY: "  " })).toBe(false);
+    // agy stays on the operator's sign-in with either key name set.
+    for (const name of ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) expect(callerHarnessHomeApiKeyAuth("agy", { [name]: "synthetic-key" })).toBe(false);
     expect(callerHarnessHomeApiKeyAuth("cursor", { CURSOR_API_ENDPOINT: "synthetic-endpoint" })).toBe(false);
     expect(callerHarnessHomeApiKeyAuth("openhands", { LLM_MODEL: "synthetic-model" })).toBe(false);
   });
@@ -412,10 +428,9 @@ describe("credential and directory integrity", () => {
     const env = { GEMINI_API_KEY: " synthetic-key ", GOOGLE_API_KEY: "   ", CURSOR_API_ENDPOINT: "synthetic-endpoint",
       CURSOR_API_KEY: "synthetic-cursor-key", LLM_MODEL: "synthetic-model", GITHUB_TOKEN: undefined };
     expect(callerHarnessHomeAuthEnvironment("gemini", env)).toEqual({ GEMINI_API_KEY: " synthetic-key " });
-    // agy reads both key names, so a set GOOGLE_API_KEY is retained like
-    // GEMINI_API_KEY (the allowlist, src/environment.ts).
-    expect(callerHarnessHomeAuthEnvironment("agy", { ...env, GOOGLE_API_KEY: "unverified-agy-key" }))
-      .toEqual({ GEMINI_API_KEY: " synthetic-key ", GOOGLE_API_KEY: "unverified-agy-key" });
+    // A key is never agy's authentication, so codemux injects none for it
+    // and a scrub the operator asked for removes it (review agy6, minor).
+    expect(callerHarnessHomeAuthEnvironment("agy", { ...env, GOOGLE_API_KEY: "unverified-agy-key" })).toEqual({});
     expect(callerHarnessHomeAuthEnvironment("cursor", env)).toEqual({ CURSOR_API_KEY: "synthetic-cursor-key" });
     expect(callerHarnessHomeAuthEnvironment("copilot", env)).toEqual({});
     expect(callerHarnessHomeAuthEnvironment("openhands", env)).toEqual({});

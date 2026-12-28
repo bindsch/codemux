@@ -32,6 +32,7 @@ import { SESSION_AGENTS } from "./cli-agents.js";
 import { assertHarnessHomePassEnv, validateHarnessHome } from "./harness-home.js";
 import { harnessHomeBlockedPaths } from "../launch/harness-home-sandbox.js";
 import { assertRebindCwd } from "./rebind-cwd.js";
+import { defaultShutdownGraceMs } from "./shutdown-grace.js";
 import { asUsage, assertResumeIdShape, parseOptionalTimeout, usageError } from "./cli-usage.js";
 
 /** The commander options `codemux session` delivers to its action. */
@@ -248,7 +249,7 @@ export function resolveSessionRequest(
     })
   );
   const sandboxOptions = options.sandbox
-    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, { ...sandboxPolicyOverrides, playwrightMcp: enablePlaywrightMcp }), override?.baseUrl ?? (options.sandboxProviderNet ? adapter.ownEndpoint({ agent: agentId, prompt: "", model: options.model, passthroughEnv, hermetic, cwd: options.cwd }) ?? undefined : undefined), {}))
+    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, { ...sandboxPolicyOverrides, playwrightMcp: enablePlaywrightMcp }, override !== null), override?.baseUrl ?? (options.sandboxProviderNet ? adapter.ownEndpoint({ agent: agentId, prompt: "", model: options.model, passthroughEnv, hermetic, cwd: options.cwd }) ?? undefined : undefined), {}))
     : undefined;
   const sandboxTrust = sandboxOptions?.trust ?? "standard";
   // The containment flags the registry records and the resume guard
@@ -298,8 +299,9 @@ export function resolveSessionRequest(
   // outer catch's exit 1 (review live5).
   const permissionTimeoutMs =
     parseOptionalTimeout(options.permissionTimeout, "--permission-timeout") ?? 300_000;
-  const shutdownGraceMs =
-    parseOptionalTimeout(options.shutdownGrace, "--shutdown-grace") ?? 30_000; // DEFAULT_SHUTDOWN_GRACE_MS in process.ts
+  // Not given: the default, scaled when codemux itself runs throttled. Given: used as it is.
+  const shutdownGraceMs = options.shutdownGrace === undefined ? defaultShutdownGraceMs()
+    : parseOptionalTimeout(options.shutdownGrace, "--shutdown-grace") ?? 30_000; // the same default as shutdown-grace.ts
 
   // Presence is `!== undefined` (review round 159): an explicit
   // `--model ""` is a given model option and refuses in resolveModel's

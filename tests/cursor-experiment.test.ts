@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertCursorExperimentResult, CURSOR_EXPERIMENT_BOUNDARY, cursorMcpCallEvent, cursorToolKind, verifyCursorExperimentEvidence } from "../src/cursor-experiment-content.js";
 import { CursorExperimentRun, cursorExperimentCliConfig, cursorExperimentMcpJson, cursorExperimentResult, type CursorExperimentRelay } from "../src/cursor-experiment-run.js";
@@ -9,6 +9,7 @@ import { experimentFailure } from "../src/experiment-records.js";
 import type { ExperimentRelayCall } from "../src/experiment-relay.js";
 import type { JsonObject } from "../src/experiment-server.js";
 import { featureFloor } from "../src/harness-contracts.js";
+import { MAX_CAPTURE_BYTES } from "../src/process-runner.js";
 
 const MARKER = "CODEMUX-MCP-RESULT-8B73E209";
 const ID = "call-3819ecef-composer_call_katJybQE\nfc_9bc440c7_0";
@@ -176,6 +177,70 @@ describe("Cursor experiment run", () => {
     expect(h.records.filter((record) => record.kind === "model_tool_result")).toEqual([]);
     h.experiment.closeSync();
     expect(h.state().syncCloses).toBe(1);
+  }));
+  test("a server file that already exists in the private state root is not overwritten: prepare fails and the relay is failed", () => rig(async (h) => {
+    mkdirSync(join(h.home, ".cursor"), { recursive: true });
+    writeFileSync(join(h.home, ".cursor", "mcp.json"), "{}");
+    await expect(h.experiment.prepare()).rejects.toThrow("EEXIST");
+    expect(readFileSync(join(h.home, ".cursor", "mcp.json"), "utf8")).toBe("{}");
+    expect(h.relay.failureError?.message).toContain("EEXIST");
+    // The child is not given the prompt once the relay has failed.
+    let text = "", ended = 0, aborted = 0;
+    h.experiment.start((value) => { text += value; }, () => { ended++; }, () => { aborted++; });
+    expect([text, ended, aborted]).toEqual(["", 0, 1]);
+  }));
+  test("a relay failure during the run aborts the child and ends a request that waits for its identity", () => rig(async (h) => {
+    await h.experiment.prepare();
+    let aborted = 0;
+    h.experiment.start(() => {}, () => {}, () => { aborted++; });
+    const pending = h.relay.resolveCallId!({ relay_index: 0, name: "bash", input: { command: "marker" } }, {});
+    h.relay.fail(new Error("the probe server exited"));
+    await expect(pending).rejects.toThrow("the probe server exited");
+    expect(aborted).toBe(1);
+    // After the protocol is closed a later failure no longer reaches the child.
+    h.experiment.closeProtocol();
+    h.relay.fail(new Error("second"));
+    expect(aborted).toBe(1);
+  }));
+  test("a started event that repeats a call id fails the run: one id names one call", () => rig(async (h) => {
+    await h.experiment.prepare();
+    h.experiment.push(toolEvent("started") + toolEvent("started"));
+    expect(h.relay.failureError).toMatchObject({ code: "call_id_unresolved", message: "Cursor native call identity is repeated or exceeds its bound" });
+    await expect(h.relay.resolveCallId!({ relay_index: 0, name: "bash", input: { command: "marker" } }, {})).rejects.toThrow("repeated or exceeds its bound");
+  }));
+  test("stdout past the capture bound fails the run, and the capture keeps the bound's worth", () => rig(async (h) => {
+    await h.experiment.prepare();
+    expect([h.experiment.hasOutput, h.experiment.keptBytes()]).toEqual([false, 0]);
+    h.experiment.push(RESULT_LINE);
+    expect([h.experiment.hasOutput, h.experiment.keptBytes(), h.experiment.capturedOutput]).toEqual([true, RESULT_LINE.length, RESULT_LINE]);
+    expect(h.relay.failureError).toBeNull();
+    h.experiment.push("x".repeat(MAX_CAPTURE_BYTES));
+    expect(h.relay.failureError).toMatchObject({ code: "harness_log_missing", message: "Cursor stdout exceeds the capture bound" });
+    expect(h.experiment.capturedOutput.length).toBe(MAX_CAPTURE_BYTES);
+    expect(h.experiment.keptBytes()).toBe(MAX_CAPTURE_BYTES + RESULT_LINE.length);
+    expect(h.experiment.recordingPath).toBe(join(h.home, "record.jsonl"));
+  }));
+  test("a timeout ends a request that waits for its identity and stops the relay's server", () => rig(async (h) => {
+    await h.experiment.prepare();
+    const pending = h.relay.resolveCallId!({ relay_index: 0, name: "bash", input: { command: "marker" } }, {});
+    h.experiment.terminateProtocol();
+    await expect(pending).rejects.toThrow("lacks a native stdout identity");
+    expect(h.state().terms).toBe(1);
+  }));
+  test("at most 64 requests wait for an identity at once", () => rig(async (h) => {
+    await h.experiment.prepare();
+    const waiting = Array.from({ length: 64 }, (_, index) => h.relay.resolveCallId!({ relay_index: index, name: "bash", input: { command: `c${index}` } }, {}));
+    await expect(h.relay.resolveCallId!({ relay_index: 64, name: "bash", input: { command: "one more" } }, {})).rejects.toThrow("Cursor pending native identities exceed 64");
+    h.experiment.finish();
+    for (const result of await Promise.allSettled(waiting)) expect(result.status).toBe("rejected");
+  }));
+  test("a recording that cannot take the stdout record fails the relay, and the close still closes it", () => rig(async (h) => {
+    await h.experiment.prepare();
+    h.experiment.push(happy());
+    (h.relay as { record: unknown }).record = () => { throw new Error("ENOSPC"); };
+    await h.experiment.close();
+    expect(h.relay.failureError?.message).toContain("ENOSPC");
+    expect(h.state().closes).toBe(1);
   }));
   test("a late relay failure records no delivery", () => rig(async (h) => {
     await h.experiment.prepare(); h.experiment.push(happy()); h.experiment.finish();

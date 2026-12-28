@@ -120,3 +120,15 @@ describe("openhands: the effort level of a session", () => {
     expect(turnArgvExtras("openhands", request, {}, adapter)).toEqual({});
   });
 });
+
+// The class of edges 3 (review of 2026-12-28): a turn without an effort
+// deleted whatever file had the record's name.
+test("a file at the effort record's path that is not codemux's record is kept; the record itself is removed", () => {
+  for (const [content, kept] of [["notes of the caller", true], ['{"mine":1}', true], ["[]", false]] as const) {
+    const directory = scratch();
+    const record = join(directory, GEMINI_SESSION_EFFORT_RECORD);
+    writeFileSync(record, content);
+    geminiSessionEffortSettings(directory, {}, undefined, undefined);
+    expect([content, existsSync(record)]).toEqual([content, kept]);
+  }
+});

@@ -19,7 +19,8 @@
  * of src/qwen-access-login.ts. A run's directory is removed afterwards;
  * a session's lasts as long as the session's transcripts must.
  */
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, unlinkSync } from "node:fs";
+import { makePrivateDirectory, tightenOwnDirectory } from "./own-directory.js";
 import { join } from "node:path";
 import { readFileBytesBounded } from "./file-io.js";
 import { PARENT_DIR_NAME, prepareRunDirParent } from "./hermetic-home.js";
@@ -138,13 +139,13 @@ export function createQwenStrictHome(brandHome: string, apiKeyAuth: boolean, inh
  * user owns, mode 0700. A symlink, another file type, or another owner is
  * refused. */
 function ownedDirectory(path: string): string {
-  try { mkdirSync(path, { mode: 0o700 }); }
+  try { makePrivateDirectory(path); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   const stat = lstatSync(path);
   if (!stat.isDirectory() || (process.getuid !== undefined && stat.uid !== process.getuid())) {
     throw new UsageRefusalError(`qwen strict session home: ${path} is not a directory this user owns (a symlink or a foreign owner is refused)`);
   }
-  chmodSync(path, 0o700);
+  tightenOwnDirectory(path);
   return path;
 }
 

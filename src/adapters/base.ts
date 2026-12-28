@@ -23,6 +23,7 @@ import type { RunContext } from "../run-context.js";
 import { UsageRefusalError } from "../validation.js";
 import { finalizersPending } from "../run-finalizers.js";
 import { AdapterRoutes } from "./base-routes.js";
+import type { StderrStopRule } from "../process-stderr-stop.js";
 
 export interface SandboxPreparation {
   /** The RESOLVED trust preset of the sandbox the child will run in
@@ -163,6 +164,24 @@ export abstract class BaseAdapter extends AdapterRoutes {
    * when descriptor 0 is a FIFO or a file ignores it. Default false. */
   stdinNeedsPipe(_request: RunRequest): boolean {
     return false;
+  }
+
+  /** Whether the child's stdin is an unnamed regular file that holds
+   * `getStdinInput`, instead of a pipe codemux writes to
+   * (src/process-stdin-file.ts). For a harness that reads its prompt only
+   * from a stdin that is a file or a FIFO (Cline 3.0.77). When an adapter
+   * asks for both this and `stdinNeedsPipe`, the runner uses the file for
+   * a single write of `getStdinInput` and the FIFO otherwise. Default false. */
+  stdinFromFile(_request: RunRequest): boolean {
+    return false;
+  }
+
+  /** A rule that stops this run when the harness reports on stderr that
+   * it cannot honor the launch and continues in another mode
+   * (src/process-stderr-stop.ts). The run, result-json and session turn
+   * paths all ask here. Default: none. */
+  stderrStopRule(_request: RunRequest): StderrStopRule | undefined {
+    return undefined;
   }
 
   supportsTuiModel(): boolean {

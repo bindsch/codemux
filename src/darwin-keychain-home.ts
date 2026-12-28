@@ -10,7 +10,8 @@
 // directories and symbolic links, replaces an empty Library/Keychains
 // directory by the link, checks that paths exist, and reads the keychain
 // preference file with /usr/bin/plutil (darwin-keychain-preferences.ts).
-import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, statSync, symlinkSync } from "node:fs";
+import { makePrivateDirectory } from "./own-directory.js";
 import { dirname, join } from "node:path";
 import { accountHome } from "./account-home.js";
 import { readChild } from "./child-homes.js";
@@ -93,7 +94,7 @@ function ensureLibrary(home: string): void {
       }
       for (const path of missing) {
         // Another launch preparing the same home may have made it meanwhile.
-        try { mkdirSync(path, { mode: 0o700 }); chmodSync(path, 0o700); }
+        try { makePrivateDirectory(path); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       }
     } catch (error) { refuse(home, `${library} cannot be created (${(error as NodeJS.ErrnoException).code ?? "error"})`); }
@@ -170,7 +171,7 @@ function linkSecurityPreferences(home: string, account: string, options: Keychai
     const preferences = join(home, "Library", "Preferences");
     if (lstatSync(preferences, { throwIfNoEntry: false }) === undefined) {
       // Another launch preparing the same home may make it at the same time.
-      try { mkdirSync(preferences, { mode: 0o700 }); chmodSync(preferences, 0o700); }
+      try { makePrivateDirectory(preferences); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     }
     if (lstatSync(preferences).isDirectory()) {

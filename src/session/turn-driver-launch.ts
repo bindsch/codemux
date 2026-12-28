@@ -31,19 +31,13 @@ import { assertNoCallerBlockOverStateDirs, type SandboxOptions, type ScodeTrustL
 import type { ClineRunContext } from "../cline-config.js";
 import { CLINE_ACP_DRIVER_PROFILE } from "./cline-session.js";
 import { ClineSessionDriver } from "./cline-driver.js";
-import { prepareClineSessionSettings } from "./cline-settings.js";
+import { clineOverlayAssignments, prepareClineSessionSettings } from "./cline-settings.js";
 import { readClineSessionUsage } from "./cline-history.js";
-
-/** The overlay paths a cline caller home omits from the inherited environment
- * and then names again, after the omissions, so only codemux's paths apply. */
-function clineOverlayAssignments(env: Readonly<Record<string, string>>): string[] {
-  return ["CLINE_PROVIDER_SETTINGS_PATH", "CLINE_GLOBAL_SETTINGS_PATH", "CLINE_MCP_SETTINGS_PATH"]
-    .filter((name) => env[name] !== undefined).map((name) => `${name}=${env[name]}`);
-}
 import type { AgentId, AutonomyLevel, ReasoningEffort, RunRequest } from "../types.js";
 import { acpAskLaunch, AcpAskSessionDriver, prepareOpenhandsAcpSettings } from "./acp-ask-launch.js";
 import { withholdCursorLoginStore } from "../cursor-hermetic.js";
 import { CURSOR_DRIVER_PROFILE } from "./cursor-driver.js";
+import { sessionStderrStop } from "./stderr-watch.js";
 import { createDroidDriverProfile, DROID_DRIVER_PROFILE, DroidAskSessionDriver } from "./droid-driver.js";
 import { PI_DRIVER_PROFILE } from "./pi-driver.js";
 import { QWEN_DRIVER_PROFILE } from "./qwen-driver.js";
@@ -416,6 +410,8 @@ export function createTurnAgentDriver(
       onBytes: agent === "copilot" ? (bytes) => (driver as CopilotRpcSessionDriver).handleHarnessBytes(bytes) : undefined,
       onStdoutEnd: () => driver.handleHarnessEnd(),
       onFatal: (fatal) => driver.handleFatal(fatal),
+      // The run path's stderr stop rule, per turn (cursor's Auto-review fallback).
+      ...sessionStderrStop(adapter.stderrStopRule(runLike), (reason) => driver.handleStderrStop?.(reason)),
     });
   };
   const driverOptions: TurnAgentDriverOptions = {

@@ -18,6 +18,11 @@ import { sweepLeakedFixtures, type TrackedFixture } from "./helpers/fixture-leak
 // launches, so each test starts with none: a fixture key one test registered
 // would be removed from another test's output.
 beforeEach(() => resetRunSecretsForTests());
+// Each test also starts with the baseline litellm resolver set below. A test
+// file that installed the real helper and did not restore the baseline made
+// later files start a process (tests/review27-security.test.ts did, and
+// tests/parity-plain.test.ts then failed when it ran after that file).
+beforeEach(() => setLitellmResolverForTests(null));
 
 const dir = mkdtempSync(join(tmpdir(), "codemux-test-ledger-"));
 // Test files create their fixtures with mkdtemp under the ignored
@@ -39,6 +44,9 @@ process.env.USERPROFILE = dir;
 linkAccountKeychain(dir);
 for (const [name, suffix] of Object.entries({ XDG_CONFIG_HOME: ".config", XDG_DATA_HOME: ".local/share",
   XDG_STATE_HOME: ".local/state", XDG_CACHE_HOME: ".cache" })) process.env[name] = join(dir, suffix);
+// Tests must not depend on the priority of the shell that started them:
+// internal bounds stay unscaled. The throttle is tested with injected hosts.
+process.env.CODEMUX_THROTTLE_FACTOR = "off";
 // In-process launch-command tests must not consult the operator's real
 // usagemux through the quota gate (an expired host credential would fail
 // the suite; a healthy one would pass it only by luck). The seam is a

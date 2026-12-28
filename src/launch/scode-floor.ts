@@ -6,6 +6,33 @@ import { assertCompatibleScode, resolveScodeExecutableForEnv, scodeLaunchFloor, 
 import type { AgentId } from "../types.js";
 
 /**
+ * The scode probes one sandboxed launch can make before the harness is
+ * spawned, which is when a run's `--timeout` starts. A `--help` probe runs
+ * under SCODE_VERSION_TIMEOUT_MS (src/cli-runtime/scode.ts). A `--version`
+ * probe runs under the same bound and, when that try timed out, once more
+ * under the longer wait (SCODE_VERSION_TIMEOUTS_MS,
+ * src/cli-runtime/scode-version-probe.ts). All are scaled for a throttled
+ * process. A caller that bounds a whole `codemux` process (the
+ * live gate and the session check, through src/launch/probe-allowance.ts)
+ * adds every wait of these probes per launch. tests/scode-preamble-probes.test.ts counts the probes of a
+ * real sandboxed run against these numbers.
+ *
+ * `--version`, three times: the launch gate before the harness version
+ * probe (assertHarnessSupported in src/cli-runtime.ts, through
+ * assertEarlyScodeFloor below), the launch itself (src/launch.ts, the same
+ * function), and the shared runner at the spawn (runSandboxedWithStdin in
+ * src/cli-runtime.ts, assertCompatibleScode).
+ *
+ * `--help`, at most twice: the keep-env capability when the launch injects
+ * environment variables (resolveKeepEnvSandboxOptions) and the accounting
+ * capability under `--sandbox-account` or `--sandbox-account-id`
+ * (assertScodeSupportsAccounting).
+ */
+export const SCODE_LAUNCH_VERSION_PROBES = 3;
+export const SCODE_LAUNCH_HELP_PROBES = 2;
+export const SCODE_LAUNCH_PROBES = SCODE_LAUNCH_VERSION_PROBES + SCODE_LAUNCH_HELP_PROBES;
+
+/**
  * Refuse a scode below the launch floor. `ownFloor` is the agent's entry
  * in SCODE_FLOORS, the table doctor reads, so a launch refusal and the
  * SANDBOX-TOO-OLD row cannot disagree on the number. On macOS every agent

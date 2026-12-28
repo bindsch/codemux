@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Command } from "commander";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -105,6 +105,33 @@ function replaceStdin(value: unknown): () => void {
 const RUN = ["run", "--no-sandbox", "--auto", "high", "-a", "claude"];
 
 describe("the run command in process", () => {
+  test("a capped run launches on the real clock and the real request checks", async () => {
+    // Regression (review round 11): the slot code passed fractional
+    // milliseconds from performance.now(), which the process runner
+    // refuses, so every capped run failed before launching. The other
+    // slot tests inject integer clocks and a fake launch.
+    // The pool is a private directory (review round 12): the default one
+    // is the operator's real pool, whose busy slots could stall this test.
+    const pool = mkdtempSync(join(tmpdir(), "codemux-slots-"));
+    const previous = { slots: process.env.CODEMUX_RUN_SLOTS, dir: process.env.CODEMUX_RUN_SLOT_DIR };
+    process.env.CODEMUX_RUN_SLOTS = "4";
+    process.env.CODEMUX_RUN_SLOT_DIR = join(pool, "slots");
+    try {
+      const outcome = await runCommand([...RUN, "--timeout", "30", "-p", "test"]);
+      expect(outcome.stderr).not.toContain("must be an integer");
+      expect(outcome.stderr).not.toContain("launching without the cap");
+      expect(outcome.exitCode).toBe(0);
+      expect(outcome.stdout).toBe("OK\n");
+      expect(readdirSync(join(pool, "slots"))).toEqual(["slot-0.lock"]);
+    } finally {
+      for (const [name, value] of [["CODEMUX_RUN_SLOTS", previous.slots], ["CODEMUX_RUN_SLOT_DIR", previous.dir]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      rmSync(pool, { recursive: true, force: true });
+    }
+  });
+
   test("a plain -p run unwraps the envelope and exits 0", async () => {
     const outcome = await runCommand([...RUN, "-p", "test"]);
     expect(outcome.exitCode).toBe(0);
@@ -337,6 +364,17 @@ exit 0`;
     // tripped over a temp directory name that happened to contain "OK"
     // (lane F32, 2026-11-07).
     expect(outcome.stdout.split("\n")).not.toContain("OK");
+  });
+
+  test("--sandbox-block is repeatable: every path reaches the scode argv, and a relative one is refused", async () => {
+    const binaries = { claude: FAKE_CLAUDE, scode: "exit 9" };
+    const outcome = await runCommand(["run", "-a", "claude", "--print-sandbox", "--sandbox-block", "/secrets/one", "--sandbox-block", "/secrets/two", "-p", "test"], binaries);
+    expect(outcome.exitCode).toBe(0);
+    const argv = outcome.stdout.split("\n");
+    for (const path of ["/secrets/one", "/secrets/two"]) expect(argv[argv.indexOf(path) - 1]).toBe("--block");
+    const refused = await runCommand(["run", "-a", "claude", "--print-sandbox", "--sandbox-block", "/secrets/one", "--sandbox-block", "relative", "-p", "test"], binaries);
+    expect(refused.exitCode).toBe(64);
+    expect(refused.stderr).toContain("--sandbox-block requires absolute paths");
   });
 
   test("--print-sandbox prints a multi-line prompt argument as one line", async () => {

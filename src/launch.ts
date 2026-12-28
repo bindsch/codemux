@@ -1,3 +1,4 @@
+import { runSlotExemption } from "./environment.js";
 import { withProviderNetTargets } from "./provider-net.js";
 import { abandonEvents, eventsSink, refuseEventsInsideGrants, settleEnvelope } from "./launch/events-out.js";
 import type { BaseAdapter, RunContext } from "./adapters/base.js";
@@ -27,34 +28,17 @@ import {
 import { registerRunExitCleanup } from "./run-exit-cleanup.js";
 import { runDirect } from "./launch/direct.js";
 import { collectCodexNativeCost, type CodexCostBinding } from "./codex-native-cost.js";
-import { resolveSandboxOptionsForAgent, shadowHermeticInstructions, type SandboxPolicyOverrides } from "./sandbox-policy.js";
+import { resolveSandboxOptionsForAgent, shadowHermeticInstructions } from "./sandbox-policy.js";
 import { assertNoCallerBlockOverStateDirs, withKeepEnvExemption } from "./sandbox.js";
 import { SCODE_FLOORS } from "./harness-contracts.js";
 import type { AutonomyLevel, RunRequest, RunResult } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
+import { VersionProbeTimeoutError } from "./version-probe-timeout.js";
 import { assertSandboxedLaunchAgreement, effectiveWorkingDirectory } from "./launch/constraints.js";
 import { settleAnswer } from "./tool-denials.js";
 
-export interface LaunchOptions {
-  sandbox: boolean;
-  sandboxPolicyOverrides?: SandboxPolicyOverrides;
-  /** The autonomy the caller asked for; it selects the scode policy. */
-  requestedAutonomy: AutonomyLevel;
-  timeoutMs?: number;
-  cwd?: string;
-  /** Version already obtained by the CLI compatibility gate. */
-  harnessVersion?: string | null;
-  /** Which command asked for this launch: the call ledger's `kind` field.
-   * Absent means "run" — the default caller. */
-  kind?: "run" | "check";
-  /** `--print-sandbox`: the launch resolves and prints its scode argv
-   * instead of running the harness. The sandboxed path still runs its
-   * preflight (probes, validation, option resolution) so the printed argv
-   * is the real one; nothing is spawned, recorded, or receipted. Refused
-   * with `experimentMcp`: the relay is minted at start, so its argv cannot
-   * be shown without starting it. */
-  printSandbox?: boolean;
-}
+import type { LaunchOptions } from "./launch/options.js";
+export type { LaunchOptions } from "./launch/options.js";
 
 /**
  * Runs one validated request either under scode or directly, the way `run`
@@ -234,6 +218,7 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
       context = adapter.prepareRun(effective);
       if (adapter.id === "copilot" && (adapter as CopilotAdapter).observesRun(effective)) (adapter as CopilotAdapter).prepareCopilotModelRun(effective, context);
       if (options.harnessVersion !== undefined) context.harnessVersion = options.harnessVersion;
+      if (options.runSlotHeld) context.runSlotHeld = true;
       releaseExitCleanup = registerRunExitCleanup(adapter, context);
       // A const for the receipt closures below: `context` is assigned by now, but its `let` type follows the variable.
       const runContext = context;
@@ -264,7 +249,7 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
       return processed;
     }
     let sandboxOptions = withProviderNetTargets(resolveSandboxOptionsForAgent(
-      request.agent, options.requestedAutonomy, { ...options.sandboxPolicyOverrides, playwrightMcp: request.enablePlaywrightMcp === true }), adapter.providerOverride()?.baseUrl ?? adapter.ownEndpoint(request) ?? undefined, {});
+      request.agent, options.requestedAutonomy, { ...options.sandboxPolicyOverrides, playwrightMcp: request.enablePlaywrightMcp === true }, adapter.providerOverride() !== null), adapter.providerOverride()?.baseUrl ?? adapter.ownEndpoint(request) ?? undefined, {});
     if (request.hermetic || request.experimentMcp || request.experimentProjectSettings) sandboxOptions.noOperatorGrants = true;
     shadowHermeticInstructions(request, sandboxOptions); // hidden project instruction files (hermetic-shadow.ts)
     adapter.validateRunRequest(request, { printOnly: options.printSandbox === true });
@@ -354,6 +339,7 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
     const injectedEnv = {
       ...adapter.getEnv({ printOnly: options.printSandbox === true }),
       ...adapter.getRunEnv(request, context), ...adapter.ownRouteEnv({}, request.passthroughEnv),
+      ...runSlotExemption(options.runSlotHeld === true),
     };
     const envArg = adapter.buildExecutionEnv(injectedEnv, request.passthroughEnv, { printOnly: options.printSandbox === true });
     // Probe the same binaries and environment that the sandbox runner resolves.
@@ -385,11 +371,7 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
     // revalidated immediately before the spawn. The gate has already
     // refused a redirect it could not resolve, so null only
     // means no redirect is active.
-    const redirectCheck = launchRedirectCheck(
-      adapter.id,
-      envArg,
-      effectiveWorkingDirectory(options.cwd)
-    );
+    const redirectCheck = launchRedirectCheck(adapter.id, envArg, effectiveWorkingDirectory(options.cwd));
     // The direct path's `captured` rule, mirrored: a capture failure of a
     // run that spawned (scode included) or a processRunResult throw owes
     // the failure receipt; a refusal before the spawn (a missing scode,
@@ -421,7 +403,7 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
       // The repeating decline carrier (review round 153): aider's canned
       // negatives feed the child for its whole lifetime, never a one-shot
       // block whose EOF a yes-default prompt would read as acceptance.
-      adapter.stdinRepeats(request),
+      adapter.stdinFromFile(request) ? "file" : adapter.stdinRepeats(request),
       // The redirect target's pin, captured above: revalidated immediately
       // before the spawn (review round 331, item 5).
       redirectCheck,
@@ -437,7 +419,9 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
             sandboxOptions: resolvedPolicy, envOmissions: adapter.getEnvOmissions() } };
       },
       // A harness that reads piped input only from a real pipe (Cline).
-      adapter.stdinNeedsPipe(request)
+      adapter.stdinNeedsPipe(request),
+      // The adapter's stderr stop rule, as the direct path passes it.
+      adapter.stderrStopRule(request)
     );
     if (options.printSandbox) {
       // The argv was already printed inside the runner (after every probe
@@ -476,12 +460,15 @@ async function launchMetered(adapter: BaseAdapter, request: RunRequest, options:
     try { await cleanup(); }
     catch (cleanupError) {
       cleanupFailure = cleanupError;
-      if (cleanupError !== error) {
+      // The recording's own copy of a probe timeout is not a second failure.
+      if (cleanupError !== error && !(error instanceof VersionProbeTimeoutError && cleanupError === retainedExperimentFailure())) {
         failure = new AggregateError([error, cleanupError],
           `${error instanceof Error ? error.message : String(error)}; cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`, { cause: error });
       }
     }
-    if (request.experimentMcp && (context?.experimentRecording || context?.experimentCodex || error instanceof ExperimentFailure)) {
+    // A version probe that timed out is a slow machine, not an experiment
+    // failure: it is thrown, so the exit code is 75 as on any other launch.
+    if (request.experimentMcp && !(error instanceof VersionProbeTimeoutError) && (context?.experimentRecording || context?.experimentCodex || error instanceof ExperimentFailure)) {
       const primary = retainedExperimentFailure() ?? experimentFailure(error instanceof CapturedRunFailure ? error.cause : error);
       const diagnostic = cleanupFailure && cleanupFailure !== primary && cleanupFailure !== error
         ? new ExperimentFailure(primary.code, `${primary.message}; cleanup failed: ${cleanupFailure instanceof Error ? cleanupFailure.message : String(cleanupFailure)}`)

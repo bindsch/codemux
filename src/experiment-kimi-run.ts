@@ -8,7 +8,7 @@ import { assertKimiResult } from "./experiment-kimi-content.js";
 import { ExperimentFailure, ExperimentFailureCode as Code } from "./experiment-records.js";
 import type { ExperimentSpec } from "./experiment-mcp.js";
 import { kimiWireUsage } from "./kimi-wire-log.js";
-import { MAX_CAPTURE_BYTES, PIPE_GIVE_UP_MS, type StdoutSink } from "./process-runner.js";
+import { MAX_CAPTURE_BYTES, pipeGiveUpMs, type StdoutSink } from "./process-runner.js";
 import { capturePrefix } from "./experiment-capture.js";
 import { KimiAcpEvidenceReader } from "./experiment-kimi-acp-reader.js";
 import { allowOnlyKimiTools, kimiAcpTurnFailure } from "./kimi-acp-home.js";
@@ -208,7 +208,7 @@ export class ExperimentKimiRun implements StdoutSink {
   private reconcileServerFailure(): Promise<void> {
     if (!this.pendingServerFailure) return Promise.resolve();
     return this.reconciliation ??= (async () => {
-      const deadline = Date.now() + PIPE_GIVE_UP_MS;
+      const deadline = Date.now() + pipeGiveUpMs();
       let previousSize: number | undefined, quietSince = Date.now();
       while (true) {
         this.evidence.refresh(false);

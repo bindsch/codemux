@@ -207,7 +207,7 @@ exit 7`,
     const { env, bin, request } = setup(true, { [STORE_ENV]: "keychain" });
     writeFileSync(join(bin, "cursor-agent"), `#!/bin/sh
 if [ "$1" = "--version" ]; then printf '2026.08.11\\n'; exit 0; fi
-printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$AGENT_CLI_CREDENTIAL_STORE"
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\\n' "$AGENT_CLI_CREDENTIAL_STORE"
 `, { mode: 0o700 });
     writeFileSync(join(bin, "scode"), `#!/bin/sh
 if [ "$1" = "--version" ]; then printf 'scode 0.6.11\\n'; exit 0; fi

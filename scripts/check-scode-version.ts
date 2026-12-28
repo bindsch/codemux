@@ -3,6 +3,7 @@ import { executableCheck, resolveTrustedExecutable } from "../src/executable-sec
 import { runCapturedCommand } from "../src/process-runner.js";
 import { withoutAmbientScodeEnv } from "../src/sandbox.js";
 import { isNamespaceCapabilityFailure } from "../src/scode-namespace.js";
+import { internalBoundMs } from "../src/throttle.js";
 
 // CI greps for this exact line: the macOS runner fails when it appears
 // (scode must be installed there), and the Linux runner prints a visible
@@ -48,7 +49,7 @@ const probe = await runCapturedCommand([trusted, "--", "/bin/sh", "-c", "exit 0"
   // finding 4): an ambient SCODE_ACCOUNT_FILE must not turn this
   // contract probe into a write to the path it names.
   env: withoutAmbientScodeEnv(process.env as unknown as Record<string, string>),
-  timeoutMs: 10_000,
+  timeoutMs: internalBoundMs(10_000),
   requiredPaths: [trusted],
   checks: scodeCheck === null ? undefined : [scodeCheck],
 });

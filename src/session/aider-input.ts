@@ -19,10 +19,9 @@ export abstract class AiderCallerInput extends AiderTurns {
   private stdinClosed = false;
 
   /** The permission requests a decision may name; the driver's asking sessions have some (aider-ask.ts). */
-  protected pendingPermissionIds(): Set<string> { return new Set<string>(); }
-  protected decidePermission(inputSeq: number, _message: Extract<InputMessage, { type: "permission_decision" }>): void {
-    this.ack(inputSeq, false, "unknown_request");
-  }
+  protected abstract pendingPermissionIds(): Set<string>;
+  /** Answers a permission decision; the driver refuses one with `unknown_request` when the session is not asking. */
+  protected abstract decidePermission(inputSeq: number, message: Extract<InputMessage, { type: "permission_decision" }>): void;
 
   /** One framed line from the caller's stdin. Never throws. The honest
    * capability matrix has already narrowed the reachable cases to

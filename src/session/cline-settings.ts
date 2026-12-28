@@ -70,3 +70,10 @@ export function previewClineSessionSettings(input: {
     name === "CLINE_API_KEY" || name === "CLINE_MODEL" || name === "CLINE_PROVIDER" ? value : rebase(value)]));
   return { ...context, clineConfig: { home: input.privateDir, configDir: rebase(config.configDir), env, finalize: () => {} } };
 }
+
+/** The overlay paths a cline caller home omits from the inherited environment
+ * and then names again, after the omissions, so only codemux's paths apply. */
+export function clineOverlayAssignments(env: Readonly<Record<string, string>>): string[] {
+  return ["CLINE_PROVIDER_SETTINGS_PATH", "CLINE_GLOBAL_SETTINGS_PATH", "CLINE_MCP_SETTINGS_PATH"]
+    .filter((name) => env[name] !== undefined).map((name) => `${name}=${env[name]}`);
+}

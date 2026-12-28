@@ -21,9 +21,12 @@ test("review 25: the same conversation sent again after a request closed past it
   let toolRuns = 0;
   let sends = 0;
   let release = (): void => {};
+  // The signal the loop gave the first tool call: it aborts when the loop has read the harness's close.
+  let told: AbortSignal | undefined;
   // The first tool call ends only when the test lets it, as a slow browser call does.
-  const source: LoopToolSource = { tools: async () => [{ name: "lookup", parameters: { type: "object" } }], call: () => {
+  const source: LoopToolSource = { tools: async () => [{ name: "lookup", parameters: { type: "object" } }], call: (_name, _arguments, _id, signal) => {
     toolRuns += 1;
+    if (toolRuns === 1) told = signal;
     return toolRuns === 1 ? new Promise((resolve) => { release = () => resolve("late"); }) : Promise.resolve("result");
   } };
   // A conversation that ends in a tool result gets the answer; any other gets a tool call.
@@ -41,6 +44,9 @@ test("review 25: the same conversation sent again after a request closed past it
     await until(() => toolRuns === 1, "the first tool call");
     client.abort();
     await first;
+    // The tool ends only after the loop has read the close. The client's fetch rejects before the
+    // listener reads it; a tool that ended in between got its answer sent as to an open request.
+    await until(() => told?.aborted === true, "the loop to read the close");
     release();
     await new Promise((resolve) => setTimeout(resolve, 100));
     // Closing alone is not a failure: an interrupted session turn does it.

@@ -3,8 +3,9 @@ export { signalProcess } from "./process-signal.js";
 import { assertExecutablesUnchanged, type ExecutableCheck } from "./executable-security.js";
 import { cancelUnreadPipes, captureLimitFailure, OutputLimitError, readBounded } from "./process-capture.js";
 import { trackStdinDelivery } from "./process-stdin.js";
-import { writeRunStdin, type RepeatingStdinSink } from "./process-stdin-repeat.js";
-import { openFifoStdin, type FifoStdin } from "./process-stdin-fifo.js";
+import { writeRunStdin } from "./process-stdin-repeat.js";
+import { spawnWithRunStdin, type RunChild } from "./process-run-stdin.js";
+import { joinStderr, recordStderrParts } from "./stderr-parts.js";
 import { beginCapturedCommand, endCapturedCommand, neverSettles, noteSignaledRun, signalShutdownPending } from "./process-runner-signals.js";
 export { hasActiveCapturedCommand, hasActiveSignalOwner } from "./process-runner-signals.js";
 export { guardedWait } from "./process-guarded-wait.js";
@@ -14,6 +15,7 @@ import { spawnGuarded, spawnScodeProbe } from "./guarded-spawn.js";
 import { signalTreeFromMemory, watchTree } from "./process-tree-watch.js";
 import { precheckChildKeychainHomes } from "./darwin-keychain-home.js";
 import type { RunResult } from "./types.js";
+import { STDERR_STOP_EXIT_CODE, stderrStopObserver, type StderrStopRule } from "./process-stderr-stop.js";
 
 export const DEFAULT_RUN_TIMEOUT_MS = 30 * 60 * 1000;
 export const MAX_ARGV_PROMPT_BYTES = 32 * 1024;
@@ -21,8 +23,14 @@ export const MAX_RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 // The termination timing constants, the signal exit code, and the signaled exit tail live in
 // process-runner-exit.ts (split at the 500-line cap, review round 401, item 2); re-exported here.
-export { BRIDGE_CLOSE_ABANDON_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE } from "./process-runner-exit.js";
-import { FORCE_KILL_DELAY_MS, LEFTOVER_OUTPUT_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE, SIGNALED_PEER_WAIT_MS, afterSinkEnd, capturedStderr, exitSignaledRun, waitForLeaderGrace } from "./process-runner-exit.js";
+export {
+  BRIDGE_CLOSE_ABANDON_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE,
+  bridgeCloseAbandonMs, forceKillDelayMs, pipeGiveUpMs,
+} from "./process-runner-exit.js";
+import {
+  SIGNAL_EXIT_CODE, afterSinkEnd, awaitSignaledCleanup, capturedStderrParts, exitSignaledRun, forceKillDelayMs, leftoverOutputMs,
+  pipeGiveUpMs, signaledPeerWaitMs, terminationBounds, waitForLeaderGrace,
+} from "./process-runner-exit.js";
 
 export const TIMEOUT_EXIT_CODE = 124;
 const RUN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -67,15 +75,8 @@ export interface StdoutSink {
 }
 
 export function validateTimeout(timeoutMs: number): void {
-  if (
-    !Number.isFinite(timeoutMs) ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs <= 0 ||
-    timeoutMs > MAX_RUN_TIMEOUT_MS
-  ) {
-    throw new Error(
-      `timeoutMs must be an integer from 1 to ${MAX_RUN_TIMEOUT_MS}`
-    );
+  if (!Number.isFinite(timeoutMs) || !Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_RUN_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be an integer from 1 to ${MAX_RUN_TIMEOUT_MS}`);
   }
 }
 
@@ -92,6 +93,9 @@ export interface CapturedCommandOptions {
   stdinRepeats?: boolean;
   /** The adapter's `stdinNeedsPipe`: a FIFO stdin (process-stdin-fifo.ts). */
   stdinFifo?: boolean;
+  /** The adapter's `stdinFromFile`: stdin is an unnamed regular file holding `stdinInput`
+   * (process-stdin-file.ts). process-run-stdin.ts picks between the file, the FIFO and the pipe. */
+  stdinFile?: boolean;
   timeoutMs?: number;
   /** SIGTERM-to-SIGKILL interval when longer than FORCE_KILL_DELAY_MS (src/claude-shared-login.ts). */
   terminationGraceMs?: number;
@@ -100,6 +104,9 @@ export interface CapturedCommandOptions {
   stdoutSink?: StdoutSink;
   /** One-shot probes only: complete stdout permits success at the deadline. */
   outputComplete?: (stream: "stdout" | "stderr", output: string, ended: boolean) => boolean;
+  /** Shown the child's stderr line by line (stderrStopScanner); a reason stops
+   * this run's own process group and fails the run with it (process-stderr-stop.ts). */
+  stderrStop?: StderrStopRule;
   /** Called when a signal to codemux stops the run, right before the
    * runner exits 143. Await adapter cleanup and write the call receipt,
    * since the launch path never resumes. Rejections and waits beyond
@@ -135,7 +142,6 @@ export async function runCapturedCommand(
   }
   const timeoutMs = options.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
   validateTimeout(timeoutMs);
-  const killDelayMs = Math.max(FORCE_KILL_DELAY_MS, options.terminationGraceMs ?? 0);
   if (options.outputComplete && options.stdoutSink) throw new Error("outputComplete cannot be combined with stdoutSink");
   // A signaled command is still terminating its tree and exits codemux
   // when it has: a child started now would outlive that exit in its own
@@ -147,6 +153,8 @@ export async function runCapturedCommand(
   if (!options.scodeProbe) precheckChildKeychainHomes(command, options.env, options.cwd);
   assertExecutablesUnchanged(command, "command", options.requiredPaths, options.checks);
   let timedOut = false;
+  let stopReason = null as string | null;
+  const stopScan = stderrStopObserver(options.stderrStop); // new lines only, never all of stderr again
   let outputCompleted = false;
   let stoppingCompletedLeader = false;
   let leaderExit: number | undefined;
@@ -179,6 +187,7 @@ export async function runCapturedCommand(
   let terminationStarted = false;
   // Set when the tree is stopped after the leader's own exit: the run keeps the leader's status.
   let leftoverStopped = false;
+  let reapingBounds: ReturnType<typeof terminationBounds> | undefined;
   const terminateRun = (protocol = true, fromMemory = false): void => {
     if (target === null) return;
     const tree = target;
@@ -190,10 +199,12 @@ export async function runCapturedCommand(
     terminationStarted = true;
     const armReaping = (): void => {
       for (const timer of [forceKillTimer, giveUpTimer]) if (timer) clearTimeout(timer);
-      forceKillDeadline = performance.now() + killDelayMs;
+      // One read per termination: the deadline, the SIGKILL timer and the pipe give-up agree, also when armed again below.
+      const { forceKillMs, giveUpMs } = reapingBounds ??= terminationBounds(undefined, options.terminationGraceMs);
+      forceKillDeadline = performance.now() + forceKillMs;
       if (cleanupStarted) return;
-      forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), killDelayMs);
-      giveUpTimer = setTimeout(() => { pipesAbandoned = true; giveUpReads(); giveUpExit(); }, killDelayMs + PIPE_GIVE_UP_MS);
+      forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), forceKillMs);
+      giveUpTimer = setTimeout(() => { pipesAbandoned = true; giveUpReads(); giveUpExit(); tree.proc.unref?.(); }, giveUpMs); // a child still there must not keep codemux running
     };
     // Arm forced reaping before protocol code can throw; the server gets
     // SIGTERM before the harness, so it stops accepting work first.
@@ -215,7 +226,7 @@ export async function runCapturedCommand(
   let expireProtocolGrace: () => void = () => {};
   const protocolGrace = new Promise<void>((resolve) => { expireProtocolGrace = resolve; });
   const armProtocolGrace = (): void => {
-    if (closingProtocol) protocolGraceTimer ??= setTimeout(expireProtocolGrace, FORCE_KILL_DELAY_MS);
+    if (closingProtocol) protocolGraceTimer ??= setTimeout(expireProtocolGrace, forceKillDelayMs());
   };
   const onSignal = (): void => {
     if (signaled) return;
@@ -247,9 +258,9 @@ export async function runCapturedCommand(
           streamName === "stdout" ? options.stdoutSink : undefined,
           () => ({ timedOut, aborted: captureFailed || signaled }),
           (output, ended) => {
-            if (!terminationStarted && !signaled && !captureFailed && options.outputComplete) {
-              outputCompleted = options.outputComplete(streamName, output, ended);
-            }
+            if (terminationStarted || signaled || captureFailed) return;
+            if (options.outputComplete) outputCompleted = options.outputComplete(streamName, output, ended);
+            if (streamName === "stderr" && (stopReason = stopScan(output)) !== null) terminateRun();
           }
         ),
       };
@@ -275,22 +286,18 @@ export async function runCapturedCommand(
     if (leftoverTimer !== null) clearTimeout(leftoverTimer);
     timeoutTimer = null; disarmed = true;
   };
-  const needsStdin = options.stdinInput != null || Boolean(options.stdoutSink?.start);
-  let spawned: Bun.Subprocess<"pipe" | "ignore", "pipe", "pipe"> | undefined;
-  let fifo: FifoStdin | null = null, endTreeWatch: () => void = () => {};
+  let spawned: RunChild | undefined;
+  let stdinSink: ReturnType<typeof spawnWithRunStdin>["sink"], abandonStdin: () => void = () => {}, endTreeWatch: () => void = () => {};
   try {
-    if (needsStdin && options.stdinFifo === true) fifo = openFifoStdin();
-    spawned = (options.scodeProbe ? spawnScodeProbe : spawnGuarded)(command, {
+    const run = spawnWithRunStdin(options, (stdin) => (options.scodeProbe ? spawnScodeProbe : spawnGuarded)(command, {
       cwd: options.cwd,
       stdout: "pipe",
       stderr: "pipe",
-      stdin: fifo !== null ? fifo.readFd : needsStdin ? "pipe" : "ignore",
+      stdin,
       env: options.env,
       detached: useProcessGroup,
-    }) as Bun.Subprocess<"pipe" | "ignore", "pipe", "pipe">;
-    // The child holds its own copy of the read end now.
-    fifo?.closeReadEnd();
-    if (fifo !== null) { const pipe = fifo; void spawned.exited.then(() => pipe.readerExited()); }
+    }));
+    spawned = run.proc; stdinSink = run.sink; abandonStdin = run.abandon;
     target = createTerminationTarget(spawned, useProcessGroup);
     if (options.stdoutSink?.start) endTreeWatch = watchTree(target); // a sink can stop the run: keep its tree remembered
     timeoutTimer = setTimeout(() => {
@@ -303,7 +310,7 @@ export async function runCapturedCommand(
       if (terminationStarted) return; // a stop is under way with its own bounds (an abort, a sink's stop, a signal, a completed run): its cause stays the diagnosis
       stoppingCompletedLeader = Boolean(options.outputComplete && leaderRunning &&
         outputCompleted && !terminationStarted && !signaled && !captureFailed);
-      timedOut = !stoppingCompletedLeader && leaderRunning;
+      timedOut = stopReason === null && !stoppingCompletedLeader && leaderRunning;
       if (!leaderRunning && !terminationStarted) leftoverStopped = true;
       terminateRun();
     }, timeoutMs);
@@ -313,25 +320,24 @@ export async function runCapturedCommand(
     // ran), kill anything the spawn produced, and let the refusal
     // propagate.
     if (timeoutTimer !== null) clearTimeout(timeoutTimer);
-    fifo?.abandon();
+    abandonStdin();
     spawned?.kill("SIGKILL");
     releaseSignals();
     throw error;
   }
-  const proc = spawned;
-  const childStdin: RepeatingStdinSink | undefined = fifo?.sink ?? (proc.stdin || undefined);
+  const proc = spawned, childStdin = stdinSink; // no writer when the file carries the input
   const leaderExited = proc.exited.then((code) => {
     leaderExit = code;
     if (disarmed) return code;
     // A process the leader left running may hold a captured pipe open. It
-    // gets LEFTOVER_OUTPUT_MS; then the tree is stopped (SIGTERM, the
+    // gets leftoverOutputMs(); then the tree is stopped (SIGTERM, the
     // grace, SIGKILL, the pipe give-up) and the run keeps this exit status.
     // The protocol sink is left to its own close in the cleanup below.
     leftoverTimer = setTimeout(() => {
       if (cleanupStarted || terminationStarted || signaled || captureFailed) return;
       leftoverStopped = true;
       terminateRun(false);
-    }, LEFTOVER_OUTPUT_MS);
+    }, leftoverOutputMs());
     return code;
   });
   try {
@@ -349,8 +355,8 @@ export async function runCapturedCommand(
       // 153) — lives beside its repeater in process-stdin-repeat.ts.
       if (childStdin) writeRunStdin(options, { stdin: childStdin, exited: proc.exited }, trackStdin);
       options.stdoutSink?.start?.(
-        (line) => { stdin.attempt(() => childStdin!.write(line)); },
-        () => { stdin.attempt(() => childStdin!.end()); afterSinkEnd(options.stdoutSink, (completed) => { if (!cleanupStarted && !terminationStarted && !signaled && !captureFailed) { stoppingCompletedLeader = completed && (leaderExit ?? 0) === 0; terminateRun(); } }); },
+        (line) => { if (childStdin) stdin.attempt(() => childStdin.write(line)); },
+        () => { if (childStdin) stdin.attempt(() => childStdin.end()); afterSinkEnd(options.stdoutSink, (completed) => { if (!cleanupStarted && !terminationStarted && !signaled && !captureFailed) { stoppingCompletedLeader = completed && (leaderExit ?? 0) === 0; terminateRun(); } }); },
         () => { protocolAborted = true; abortCapture(); },
         options.cwd, () => { if (!cleanupStarted && !terminationStarted && !signaled && !captureFailed) terminateRun(true, true); });
     } catch (error) {
@@ -378,7 +384,7 @@ export async function runCapturedCommand(
     let stdinOrphan = false;
     let giveUpStdin: () => void = () => {};
     const stdinGiveUp = new Promise<void>((resolve) => { giveUpStdin = resolve; });
-    const stdinGiveUpTimer = setTimeout(() => { stdinOrphan = true; giveUpStdin(); }, PIPE_GIVE_UP_MS);
+    const stdinGiveUpTimer = setTimeout(() => { stdinOrphan = true; giveUpStdin(); }, pipeGiveUpMs());
     try {
       await Promise.race([stdin.settled(), exitGiveUp, stdinGiveUp]);
     } finally {
@@ -404,14 +410,17 @@ export async function runCapturedCommand(
 
     const leaderCode = leaderExit ?? exitCode;
     const probeSucceeded = stoppingCompletedLeader && !signaled;
+    const stderrParts = capturedStderrParts(stderrResult.value ?? "", { timedOut, signaled, timeoutMs, stopReason, pipesAbandoned, stdinOrphan, leftoverStopped: leftoverStopped && !options.outputComplete }); // a probe's stderr is its answer: no note
     const result = {
       stdout: stdoutResult.value ?? "",
-      stderr: capturedStderr(stderrResult.value ?? "", { timedOut, signaled, timeoutMs, pipesAbandoned, stdinOrphan, leftoverStopped: leftoverStopped && !options.outputComplete }), // a probe's stderr is its answer: no note
-      exitCode: timedOut ? TIMEOUT_EXIT_CODE : signaled ? SIGNAL_EXIT_CODE : probeSucceeded ? 0 : leaderCode,
-      success: !timedOut && !signaled && (leaderCode === 0 || probeSucceeded),
+      stderr: joinStderr(stderrParts),
+      exitCode: timedOut ? TIMEOUT_EXIT_CODE : signaled ? SIGNAL_EXIT_CODE
+        : stopReason !== null ? STDERR_STOP_EXIT_CODE : probeSucceeded ? 0 : leaderCode,
+      success: !timedOut && !signaled && stopReason === null && (leaderCode === 0 || probeSucceeded),
       ...(timedOut ? { timedOut: true as const } : {}),
       ...(probeSucceeded ? { stoppedAfterOutput: true as const } : {}),
     };
+    recordStderrParts(result, stderrParts);
     if (timedOut) {
       firstError = new CapturedRunFailure(`agent timed out after ${timeoutMs}ms`);
       failureResult = result;
@@ -457,21 +466,7 @@ export async function runCapturedCommand(
     } finally {
       closingProtocol = false;
       if (protocolGraceTimer) clearTimeout(protocolGraceTimer);
-      if (signaled) {
-        let cleanupDeadline: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            Promise.resolve().then(() => options.onSignaled?.()),
-            new Promise<never>((_, reject) => {
-              cleanupDeadline = setTimeout(() => reject(new Error(
-                "adapter cleanup and interruption receipt remain incomplete after the signal cleanup grace"
-              )), FORCE_KILL_DELAY_MS);
-            }),
-          ]);
-        }
-        catch (error) { console.error(`Note: cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
-        finally { clearTimeout(cleanupDeadline); }
-      }
+      if (signaled) await awaitSignaledCleanup(options.onSignaled);
       // Normal exit ends ownership too. A signal during protocol cleanup
       // may have armed a deadline since the earlier kill check.
       try {
@@ -491,7 +486,7 @@ export async function runCapturedCommand(
       if (signaled) console.error(`Note: ${terminationNote}`);
     }
     if (signaled) {
-      await exitSignaledRun({ cleanupNote, peerWaitMs: SIGNALED_PEER_WAIT_MS + killDelayMs - FORCE_KILL_DELAY_MS });
+      await exitSignaledRun({ cleanupNote, peerWaitMs: signaledPeerWaitMs(options.terminationGraceMs) });
     }
     if (firstError && !failureResult) throw firstError;
     if (protocolAborted && !failureResult) throw new CapturedRunFailure("protocol capture aborted");
