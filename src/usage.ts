@@ -147,8 +147,13 @@ export const buildUsagemuxArguments = (
  * runner's SIGTERM-to-SIGKILL delay plus its pipe drain. A caller bounding
  * the whole run subtracts it. */
 export const USAGEMUX_TEARDOWN_MS = FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS;
-/** The teardown and shutdown grace in force, scaled as the runner scales its own waits. */
-export const usagemuxTeardownMs = (): number => internalBoundMs(USAGEMUX_TEARDOWN_MS);
+/** What a quota recheck sets aside from its time left, scaled as the runner
+ * scales its own waits: the runner's teardown and usagemux's shutdown
+ * grace, from one reading of the throttle factor. */
+export const usagemuxRecheckReserve = (bounds: BoundsReader = internalBoundsMs): { teardownMs: number; graceMs: number } => {
+  const [teardownMs, graceMs] = bounds(USAGEMUX_TEARDOWN_MS, USAGEMUX_SHUTDOWN_GRACE_MS);
+  return { teardownMs, graceMs };
+};
 export const usagemuxShutdownGraceMs = (): number => internalBoundMs(USAGEMUX_SHUTDOWN_GRACE_MS);
 
 const resolveUsagemux = (

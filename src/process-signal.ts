@@ -95,8 +95,10 @@ export interface SignalHost {
   report(line: string): void;
 }
 
-/** The second way to judge a refused group signal, for a table that could
- * not be read (a throttled `/bin/ps -A` runs past its bound). It reads the
+/** The second way to judge a refused group signal: for a table that could
+ * not be read (a throttled `/bin/ps -A` runs past its bound), and for one
+ * that listed a live member, which can have exited between that read and
+ * the send (common on a loaded machine). It reads the
  * states of the members of that one group (`ps -g`), which lists members
  * of every user and exited members that are not reaped. When every member
  * is a zombie, or the group has no member left, the EPERM is macOS's
@@ -107,8 +109,10 @@ export interface SignalHost {
  * credentials lives (a setuid helper) also answers EPERM, and that report
  * must stay. The remembered descendants are not enough either: they come
  * from earlier table reads, so on a host where every table read fails the
- * set is empty and shows nothing. A remembered descendant still keeps the
- * report, as before. Anything uncertain keeps it too: a failed read, a
+ * set is empty and shows nothing. Without a table (`tableWasRead` false) a
+ * remembered descendant keeps the report: its present group is unknown.
+ * With one, every descendant was signaled by its own pid after the refusal
+ * or before it, so only the group's own state counts. Anything uncertain keeps it too: a failed read, a
  * live member, a group id that now names another group.
  *
  * Returns false at once when no read can settle it, and otherwise a
@@ -116,10 +120,11 @@ export interface SignalHost {
 export function groupReadShowsOnlyExited(
   code: string | undefined,
   target: TerminationTarget,
-  host: Pick<SignalHost, "platform" | "readGroupStates">
+  host: Pick<SignalHost, "platform" | "readGroupStates">,
+  tableWasRead = false
 ): false | Promise<boolean> {
   if (code !== "EPERM" || host.platform !== "darwin" || host.readGroupStates === undefined) return false;
-  if (target.descendants.size > 0) return false;
+  if (!tableWasRead && target.descendants.size > 0) return false;
   let read: Promise<string[] | null>;
   try {
     read = host.readGroupStates(target.proc.pid);
@@ -203,9 +208,10 @@ export function signalProcess(
     `codemux: could not send ${signal} to process group ${target.proc.pid}: ` +
       (refusal instanceof Error ? refusal.message : String(refusal))
   );
-  // The table was unreadable: judge from a read of this one group. The
-  // read is not awaited here; its outcome prints or drops the report.
-  const onlyExited = table.size === 0 ? groupReadShowsOnlyExited(code, target, host) : false;
+  // The table was unreadable, or it listed a member that was live then:
+  // judge from a read of this one group, taken after the send. The read is
+  // not awaited here; its outcome prints or drops the report.
+  const onlyExited = groupReadShowsOnlyExited(code, target, host, table.size > 0);
   if (onlyExited === false) report();
   else deferReport(onlyExited, report);
 }

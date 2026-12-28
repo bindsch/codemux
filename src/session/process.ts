@@ -8,7 +8,7 @@ import type { SessionChildOutcome } from "./process-outcome.js";
 import { SessionWriter, type WriteLineResult } from "./process-outbound.js";
 import { excerptOf, type SessionFatal } from "./process-fatal.js";
 import { SessionStopSignals } from "./shutdown-kill.js";
-import { passStderrThrough } from "./stderr-watch.js";
+import { readSessionStderr } from "./stderr-watch.js";
 
 export { buildSessionEnded, harnessFailed, shutdownRequested, type SessionChildOutcome } from "./process-outcome.js";
 export {
@@ -194,7 +194,7 @@ export class SessionProcess {
         signal: this.proc.signalCode as string | null,
       };
     });
-    const stderrDone = options.onStderr && passStderrThrough(this.proc.stderr as ReadableStream<Uint8Array>, options.onStderr, giveUp);
+    const stderrDone = readSessionStderr(this.proc, options.onStderr, giveUp);
     this.settled = this.runEndPath(Promise.all([stdoutDone, stderrDone]).then(() => {})); // both reads end before `settled`
   }
 

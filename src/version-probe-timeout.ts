@@ -5,8 +5,9 @@ import { THROTTLE_FACTOR_ENV } from "./throttle.js";
  * harness and try again. */
 export const VERSION_PROBE_TIMEOUT_EXIT_CODE = 75 as const;
 
-/** A bound in seconds with one decimal, for a message. */
-export const boundSeconds = (ms: number): string => `${Math.round(ms / 100) / 10} s`;
+/** A bound in seconds, exact to the millisecond, for a message: the
+ * shortest bound, 1 ms, must not read as 0 s. */
+export const boundSeconds = (ms: number): string => `${Math.ceil(ms) / 1_000} s`;
 
 /** The version probe ran out of time twice. This says nothing about the
  * harness's release, so it is not a `HarnessVersionError`: no floor was

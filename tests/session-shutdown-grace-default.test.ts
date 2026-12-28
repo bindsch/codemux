@@ -7,5 +7,5 @@ import { DEFAULT_SHUTDOWN_GRACE_MS } from "../src/session/process.js";
 test("the session shutdown grace defaults to 30 s on every path", async () => {
   expect(DEFAULT_SHUTDOWN_GRACE_MS).toBe(30_000);
   const help = Bun.spawnSync([process.execPath, "src/index.ts", "session", "--help"], { cwd: process.cwd() }).stdout.toString();
-  expect(help.replace(/\s+/g, " ")).toMatch(/--shutdown-grace <seconds>.*\(default: "30"\)/);
+  expect(help.replace(/\s+/g, " ")).toMatch(/--shutdown-grace <seconds>.*\(default: 30, scaled at background priority\)/);
 });

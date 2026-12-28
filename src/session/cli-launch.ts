@@ -54,7 +54,7 @@ import type { SessionPrivateHome } from "./private-home-types.js";
 import { prepareSessionEnvironment } from "./cli-environment.js";
 import { openOpenCodeSessionHome } from "./opencode-home.js";
 import { opencodeRealDataDir, opencodeRealStateDir } from "../adapters/opencode-home.js";
-import { callerHarnessHomeApiKeyAuth, callerHarnessHomeEnvAssignments, callerHarnessHomeSharedLogins, openCallerHarnessHome, type CallerHarnessHome } from "./harness-home.js";
+import { callerHarnessHomeEnvAssignments, callerHarnessHomeSharedLogins, callerHarnessHomeWithoutLogin, openCallerHarnessHome, type CallerHarnessHome } from "./harness-home.js";
 import { applyHarnessHomeSandboxBlocks, harnessHomeBlockedPaths } from "../launch/harness-home-sandbox.js";
 
 export type { SessionEnvironmentBuilder } from "./cli-environment.js";
@@ -347,7 +347,7 @@ export async function prepareSessionLaunch({
     const sourceHome = agentId === "codex" ? codexHome()
       : agentId === "claude" || agentId === "zai" ? claudeLoginDirectory(process.env)
       : process.env.HOME || homedir();
-    const apiKeyAuth = override !== null || callerHarnessHomeApiKeyAuth(agentId, process.env);
+    const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, process.env, override !== null);
     if (sandboxOptions !== undefined) applyHarnessHomeSandboxBlocks(sandboxOptions, options.harnessHome, blockedPaths,
       callerHarnessHomeSharedLogins(agentId, sourceHome, process.env, workdir, apiKeyAuth));
     callerHome = openCallerHarnessHome({

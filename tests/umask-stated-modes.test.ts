@@ -11,9 +11,10 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openUnnamedInputFile } from "../src/process-stdin-file.js";
 import { readRegistry, recordSessionStart } from "../src/session/registry.js";
 import { writePrivateFile } from "../src/private-write.js";
 import { createCodexHermeticHome, prepareRunDirParent } from "../src/hermetic-home.js";
@@ -50,6 +51,24 @@ describe("stated modes survive an owner-stripping umask (round 401, item 1)", ()
     try {
       writePrivateFile(root, "secret.txt", "bytes");
       expect(statSync(join(root, "secret.txt")).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previous);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the stdin file opens under a umask that strips any owner bit (2.3.1 merge review, finding 4)", () => {
+    const root = mkdtempSync(join(tmpdir(), "cmx-stdin-umask-"));
+    const previous = process.umask();
+    try {
+      for (const umask of [0o277, 0o400, 0o700]) {
+        process.umask(umask);
+        const descriptor = openUnnamedInputFile("the prompt", root);
+        expect(fstatSync(descriptor).mode & 0o777).toBe(0o600);
+        expect(readFileSync(descriptor, "utf8")).toBe("the prompt");
+        closeSync(descriptor);
+      }
+      expect(readdirSync(root)).toEqual([]);
     } finally {
       process.umask(previous);
       rmSync(root, { recursive: true, force: true });

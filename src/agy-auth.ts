@@ -1,5 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readlinkSync,
+  realpathSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeSync,
+} from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { readFileBytesBounded } from "./file-io.js";
 import { NATIVE_LOGIN_PATHS, nativeLoginPaths } from "./native-login-paths.js";
 import { UsageRefusalError } from "./validation.js";
 
@@ -11,6 +15,13 @@ export const AGY_FILE_TOKEN = ".gemini/antigravity-cli/antigravity-oauth-token";
  * keychain. Without it agy 1.6.4 never reads that token; it logs "Unknown
  * auth method" and fails with "authentication required". */
 export const AGY_UNIFIED_SESSION_MARKER = ".gemini/antigravity-unified-session";
+/** In a caller-owned home, names the marker file codemux itself made there. */
+export const AGY_UNIFIED_SESSION_RECORD = ".gemini/.codemux-antigravity-unified-session";
+
+/** Who owns a private agy home: codemux (session, run and probe homes), or
+ * the caller (`--harness-home`), where codemux deletes only what it can
+ * show it made. */
+export type AgyHomeOwner = "codemux" | "caller";
 
 /** Create the directories between `home` and a link's place one level at a
  * time, never through a symlink. A persistent session home is writable by
@@ -27,7 +38,11 @@ export function ensureAgyLinkParent(home: string, relative: string): void {
     current = join(current, part);
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat === undefined) {
-      try { mkdirSync(current, { mode: 0o700 }); continue; }
+      try {
+        mkdirSync(current, { mode: 0o700 });
+        chmodSync(current, 0o700); // a umask can strip the owner's own bits
+        continue;
+      }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     }
     if (!lstatSync(current).isDirectory()) {
@@ -133,7 +148,7 @@ export function agyTokenGrantable(token: string): boolean {
  * agy remains the sole reader and writer of its own native login item.
  * An entry already at a link's place is never deleted or replaced: the
  * same link passes, anything else is a refusal that names the path. */
-export function linkAgyLogin(home: string, source: string, platform = process.platform): void {
+export function linkAgyLogin(home: string, source: string, platform = process.platform, owner: AgyHomeOwner = "codemux"): void {
   for (const relative of [...(platform === "darwin" ? AGY_NATIVE_PATHS : []), AGY_FILE_TOKEN]) {
     const from = join(source, relative);
     if (!existsSync(from)) {
@@ -160,7 +175,74 @@ export function linkAgyLogin(home: string, source: string, platform = process.pl
       }
     }
   }
-  mirrorAgyUnifiedSessionMarker(home, source);
+  mirrorAgyUnifiedSessionMarker(home, source, owner);
+}
+
+/** Identifies one file on disk: another file at the same path, or the same
+ * file written again, gives another value. */
+function fileIdentity(path: string): string {
+  const stat = lstatSync(path, { bigint: true });
+  return `${stat.dev}:${stat.ino}:${stat.mtimeNs}`;
+}
+
+/** Create a file that must not exist yet, readable by its owner under any
+ * umask: agy may open the marker, and a record codemux cannot read later
+ * would make its own marker look like the caller's. */
+function createOwnFile(path: string, content: string): void {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    writeSync(fd, content);
+  } finally { closeSync(fd); }
+}
+
+function readOwnMarkerRecord(home: string): string {
+  return readFileBytesBounded(join(home, AGY_UNIFIED_SESSION_RECORD), {
+    maxBytes: 256, label: "agy sign-in method record", noFollow: true }).toString("utf8");
+}
+
+/** What fileIdentity writes, or nothing (a launch that ended between the
+ * record's creation and its write). */
+const OWN_RECORD = /^(?:\d+:\d+:\d+)?$/;
+
+/** Record in a caller-owned home that codemux made the marker there. An
+ * earlier record is replaced; an entry at its path that is not a record is
+ * the caller's and stays. Best effort: without a record codemux only never
+ * removes that marker. */
+function recordOwnMarker(home: string, marker: string): void {
+  const record = join(home, AGY_UNIFIED_SESSION_RECORD);
+  try {
+    if (lstatSync(record, { throwIfNoEntry: false }) !== undefined) {
+      if (!OWN_RECORD.test(readOwnMarkerRecord(home))) return;
+      rmSync(record, { force: true });
+    }
+    createOwnFile(record, fileIdentity(marker));
+  } catch { /* the marker then counts as the home's own */ }
+}
+
+function madeByCodemux(home: string, marker: string): boolean {
+  try { return readOwnMarkerRecord(home) === fileIdentity(marker); }
+  catch { return false; }
+}
+
+/** The operator has no marker: nothing may stay at its place in the home,
+ * because an entry there selects a sign-in method the operator does not
+ * use. Codemux removes only an empty regular file that is its own: any in a
+ * home it manages, and in a caller-owned home one that its record names.
+ * Anything else refuses the launch and stays. */
+function clearUnifiedSessionMarker(home: string, from: string, owner: AgyHomeOwner): void {
+  const to = join(home, AGY_UNIFIED_SESSION_MARKER);
+  const left = lstatSync(to, { throwIfNoEntry: false });
+  if (left === undefined) return;
+  // Checked before the removal, so it never happens outside the home.
+  ensureAgyLinkParent(home, AGY_UNIFIED_SESSION_MARKER);
+  if (!left.isFile() || left.size !== 0 || (owner === "caller" && !madeByCodemux(home, to))) {
+    throw new UsageRefusalError(
+      `cannot use the agy home: the entry at ${to} selects a sign-in method the operator does not use (${from} is not there), ` +
+      "and codemux has no record of making it, so it never deletes it; remove it or use another home");
+  }
+  rmSync(to, { force: true });
+  if (owner === "caller") rmSync(join(home, AGY_UNIFIED_SESSION_RECORD), { force: true });
 }
 
 /** Give a private home the operator's sign-in method (see
@@ -171,11 +253,11 @@ export function linkAgyLogin(home: string, source: string, platform = process.pl
  * link, so the sandboxed child needs no grant outside the home and cannot
  * change the operator's file. A regular file already there (an earlier
  * launch's, or agy's own in a reused home) is kept while the operator has
- * the file, and removed when empty once the operator has none. With the
- * operator's file present, anything else at that place, a
+ * the file; once the operator has none, clearUnifiedSessionMarker decides.
+ * With the operator's file present, anything else at that place, a
  * link or a directory, would leave agy without a sign-in method: codemux
  * never writes through it or replaces it, and refuses the launch. */
-export function mirrorAgyUnifiedSessionMarker(home: string, source: string): void {
+export function mirrorAgyUnifiedSessionMarker(home: string, source: string, owner: AgyHomeOwner = "codemux"): void {
   const from = join(source, AGY_UNIFIED_SESSION_MARKER);
   let operator;
   try { operator = statSync(from, { throwIfNoEntry: false }); }
@@ -185,20 +267,10 @@ export function mirrorAgyUnifiedSessionMarker(home: string, source: string): voi
     throw new UsageRefusalError(
       `agy's sign-in method file ${from} cannot be examined (${(error as NodeJS.ErrnoException).code ?? "error"}); remove what is there or sign in to agy again`);
   }
+  if (operator?.isFile() !== true) return clearUnifiedSessionMarker(home, from, owner);
   const to = join(home, AGY_UNIFIED_SESSION_MARKER);
-  if (operator?.isFile() !== true) {
-    // The operator no longer signs in this way: an empty file left in a
-    // reused home would still select the old method. The parents are checked
-    // before the removal, so it never happens outside the home; a file with
-    // content, a link, or a directory is not codemux's and stays.
-    const left = lstatSync(to, { throwIfNoEntry: false });
-    if (left?.isFile() !== true || left.size !== 0) return;
-    ensureAgyLinkParent(home, AGY_UNIFIED_SESSION_MARKER);
-    rmSync(to, { force: true });
-    return;
-  }
   ensureAgyLinkParent(home, AGY_UNIFIED_SESSION_MARKER);
-  try { writeFileSync(to, "", { flag: "wx", mode: 0o600 }); }
+  try { createOwnFile(to, ""); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     if (lstatSync(to, { throwIfNoEntry: false })?.isFile() === true) return;
@@ -206,6 +278,7 @@ export function mirrorAgyUnifiedSessionMarker(home: string, source: string): voi
       `cannot use the agy home: ${to} is a symbolic link or a directory where agy's sign-in method file belongs; ` +
       "codemux never follows or replaces it; remove it or use another home");
   }
+  if (owner === "caller") recordOwnMarker(home, to);
 }
 
 /** Discover native paths; the sandbox grants preferences read-only. */

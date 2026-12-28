@@ -62,6 +62,20 @@ describe("the stderr stop scanner", () => {
     expect(shown).toEqual(["one\ntw", "two\nthree\n", "four", "four\n"]);
   });
 
+  test("a finished line past the bound is cut too, when its newline arrives in the same piece (2.3.1 merge review, finding 6)", () => {
+    const { rule, shown } = recording();
+    const long = `${"x".repeat(STDERR_STOP_LINE_CHARS)}past the bound`;
+    const cut = "x".repeat(STDERR_STOP_LINE_CHARS);
+    stderrStopScanner(rule)(`before\n${long}\nafter\n${long}`);
+    expect(shown).toEqual([`before\n${cut}\nafter\n${cut}`]);
+    // The same for a line whose start was kept from an earlier piece.
+    const split = recording();
+    const scan = stderrStopScanner(split.rule);
+    scan(long.slice(0, 100));
+    scan(`${long.slice(100)}\nnext\n`);
+    expect(split.shown.at(-1)).toBe(`${cut}\nnext\n`);
+  });
+
   test("the cost is linear: stderr in many small chunks is not scanned again on each chunk", () => {
     const { rule, shown } = recording();
     const observe = stderrStopObserver(rule);

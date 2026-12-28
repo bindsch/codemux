@@ -176,6 +176,21 @@ describe("runWithStderrStopRetry", () => {
     expect(value.stderr).toBe("Error: agent timed out after 60000ms\n");
   });
 
+  test("only the runner's own timeout line is rewritten, not the same phrase in the harness's output (2.3.1 merge review, finding 9)", async () => {
+    let harness = "";
+    const note = "Note: a process out of the runner's reach kept the input open after the child exited; it may still be running\n";
+    const { runner } = scripted([stopResult(), (options) => {
+      harness = `Error: agent timed out after ${options.timeoutMs}ms\nchild: agent timed out after ${options.timeoutMs}ms\n`;
+      return {
+        stdout: "", stderr: `${harness}Error: agent timed out after ${options.timeoutMs}ms\n${note}`,
+        exitCode: 124, success: false, timedOut: true,
+      };
+    }]);
+    const { value } = await quiet(() => runWithStderrStopRetry(["x"], base(), runner));
+    expect(harness).not.toContain("60000ms");
+    expect(value.stderr).toBe(`${harness}Error: agent timed out after 60000ms\n${note}`);
+  });
+
   test("no time left: the stop stands and nothing is started", async () => {
     const { seen, runner } = scripted([async () => { await Bun.sleep(60); return stopResult(); }, ok]);
     const { value, lines } = await quiet(() => runWithStderrStopRetry(["x"], base({ timeoutMs: 50 }), runner));

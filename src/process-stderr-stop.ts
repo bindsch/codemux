@@ -36,6 +36,11 @@ export const STDERR_STOP_EXIT_CODE = 64;
 /** The most of one stderr line a rule is shown: its first characters. */
 export const STDERR_STOP_LINE_CHARS = 64 * 1024;
 
+/** `text` with every line, finished or not, cut to that length. */
+const boundedLines = (text: string): string =>
+  text.length <= STDERR_STOP_LINE_CHARS ? text
+    : text.split("\n").map((line) => line.slice(0, STDERR_STOP_LINE_CHARS)).join("\n");
+
 /**
  * What a rule is shown, on the run path and the session path alike. The
  * returned function takes each newly decoded piece of stderr, in order,
@@ -68,7 +73,7 @@ export function stderrStopScanner(rule: StderrStopRule): (added: string) => stri
     const lineStart = text.lastIndexOf("\n") + 1;
     skippingLine = text.length - lineStart > STDERR_STOP_LINE_CHARS;
     pending = skippingLine ? "" : text.slice(lineStart);
-    return rule(skippingLine ? text.slice(0, lineStart + STDERR_STOP_LINE_CHARS) : text);
+    return rule(boundedLines(text));
   };
 }
 

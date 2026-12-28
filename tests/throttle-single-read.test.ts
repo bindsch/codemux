@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createThrottle, type ThrottleHost } from "../src/throttle.js";
 import { terminationBounds } from "../src/process-runner-exit.js";
-import { doctorUsageBudget, getUsagemuxProcessTimeout, scaledUsageTimeoutMs, MAX_USAGE_TIMEOUT_SECONDS } from "../src/usage.js";
+import { doctorUsageBudget, getUsagemuxProcessTimeout, scaledUsageTimeoutMs, usagemuxRecheckReserve, MAX_USAGE_TIMEOUT_SECONDS } from "../src/usage.js";
 import { outerAllowanceSeconds } from "../scripts/live-gate/outer-allowance.js";
 
 // Review round 3 of the timing change. Until background priority is first
@@ -82,6 +82,18 @@ describe("call sites under a move to background priority", () => {
     expect(doctorUsageBudget(null, 30, bounds)).toMatchObject({ configuredSeconds: null, launchBudgetSeconds: null, queryMs: 120_000 });
   });
 
+  test("a quota recheck's teardown and shutdown grace come from one reading (2.3.1 merge review, finding 7)", () => {
+    // Two reads returned the teardown unscaled (3 s) and the grace scaled (20 s).
+    const { bounds, reads } = throttleWith([31, 4]);
+    expect(usagemuxRecheckReserve(bounds)).toEqual({ teardownMs: 3_000, graceMs: 5_000 });
+    expect(reads()).toBe(1);
+    expect(usagemuxRecheckReserve(bounds)).toEqual({ teardownMs: 12_000, graceMs: 20_000 });
+    // The recheck sets aside these two and reads no bound of its own for them.
+    const gate = readFileSync(join(import.meta.dir, "../src/quota-gate.ts"), "utf8");
+    expect(gate.match(/usagemuxRecheckReserve\(\)/g)).toHaveLength(1);
+    expect(gate).not.toContain("usagemuxShutdownGraceMs");
+  });
+
   test("an unthrottled doctor query is the launch budget or the client's answer time, as before", () => {
     expect(doctorUsageBudget(60, 60)).toEqual({ configuredSeconds: 60, graceSeconds: 5, launchBudgetSeconds: 65, queryMs: 65_000, processMs: 70_000 });
     expect(doctorUsageBudget(60, 90).queryMs).toBe(90_000);
@@ -129,6 +141,7 @@ describe("no wait reads the same bound twice (finding 2)", () => {
   const ACCESSORS = [
     "forceKillDelayMs", "pipeGiveUpMs", "sessionPipeGiveUpMs", "processTableBoundMs",
     "usagemuxShutdownGraceMs", "usagemuxTeardownMs", "defaultShutdownGraceMs",
+    "usagemuxRecheckReserve",
   ];
   /** Two reads this close together belong to one wait. */
   const WINDOW = 12;

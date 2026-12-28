@@ -10,14 +10,15 @@
 // file serves both.
 //
 // The carrier writes the input to a file (mode 0600) in a directory of its
-// own (mode 0700), opens it for reading, and removes the directory before
+// own (mode 0700), both modes stated whatever the caller's umask is. It
+// opens the file for reading and removes the directory before
 // the child is spawned. The child's stdin is that open descriptor: a
 // regular file with no name left on disk. Nothing is left to remove on a
 // later exit path (a timeout, a signal, a kill of codemux), and a sandboxed
 // child needs no path grant, because it inherits the descriptor and opens
 // nothing. The input never appears in argv.
 
-import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, fchmodSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -37,9 +38,11 @@ export interface StdinCarrierOptions {
 export function openUnnamedInputFile(input: string, parent: string = tmpdir()): number {
   const directory = mkdtempSync(join(parent, "codemux-stdin-"));
   try {
+    chmodSync(directory, 0o700); // a umask can strip the owner's own bits
     const path = join(directory, "input");
     const writer = openSync(path, "wx", 0o600);
     try {
+      fchmodSync(writer, 0o600);
       const bytes = Buffer.from(input, "utf8");
       for (let written = 0; written < bytes.length;) written += writeSync(writer, bytes, written);
     } finally {

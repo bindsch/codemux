@@ -49,6 +49,9 @@ export const terminationBounds = (bounds: BoundsReader = internalBoundsMs): { fo
   const [forceKillMs, giveUpMs] = bounds(FORCE_KILL_DELAY_MS, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
   return { forceKillMs, giveUpMs };
 };
+/** The runner's own line for a timeout, as it stands in the run's stderr. */
+export const timeoutDiagnostic = (timeoutMs: number): string => `Error: agent timed out after ${timeoutMs}ms\n`;
+
 // 128 + SIGTERM: the child tree was terminated after a signal to codemux.
 export const SIGNAL_EXIT_CODE = 143;
 

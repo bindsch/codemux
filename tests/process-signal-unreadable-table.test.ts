@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { groupReadShowsOnlyExited, signalProcess, signalReportsSettled, type SignalHost } from "../src/process-signal.js";
-import { parseProcessGroupStates } from "../src/process-table.js";
+import { parseProcessGroupStates, type ProcessTable } from "../src/process-table.js";
 import type { TerminationTarget } from "../src/process-tree.js";
 
 const eperm = Object.assign(new Error("kill() failed: EPERM: Operation not permitted"), { code: "EPERM" });
@@ -14,6 +14,8 @@ interface Setup {
   childExited?: boolean;
   descendants?: number[];
   signal?: NodeJS.Signals;
+  /** The table read before the send; absent, that read failed. */
+  table?: ProcessTable;
 }
 
 async function scenario(setup: Setup) {
@@ -37,8 +39,8 @@ async function scenario(setup: Setup) {
       events.push("group-kill");
       throw eperm;
     },
-    // The table read failed: `/bin/ps -A` ran past its bound.
-    readTable: () => new Map(),
+    // Without a table of its own: `/bin/ps -A` ran past its bound.
+    readTable: () => setup.table ?? new Map(),
     ...("states" in setup
       ? { readGroupStates: async (pgid: number) => (events.push(`read-group ${pgid}`), setup.states ?? null) }
       : {}),
@@ -101,6 +103,29 @@ describe("a refused group signal when the process table could not be read", () =
     expect(await groupReadShowsOnlyExited("EPERM", target, host)).toBe(true);
     expect(groupReadShowsOnlyExited("EINVAL", target, host)).toBe(false);
     expect(groupReadShowsOnlyExited(undefined, target, host)).toBe(false);
+  });
+});
+
+// 2026-12-28: a loaded Mac printed "could not send SIGTERM ... EPERM" for
+// groups whose last member had exited after the table read.
+describe("a refused group signal after a table that listed a live member", () => {
+  const table = (): ProcessTable => new Map([[LEADER, { ppid: 1, pgid: LEADER, start: START }]]) as ProcessTable;
+
+  test("a member that exited between the table read and the send prints nothing", async () => {
+    for (const states of [["Z"], []]) {
+      const { events, reports } = await scenario({ table: table(), states });
+      expect(reports).toEqual([]);
+      expect(events.slice(-1)).toEqual([`read-group ${LEADER}`]);
+    }
+  });
+
+  test("a remembered descendant does not keep the report: it was signaled by its own pid", async () => {
+    expect((await scenario({ table: table(), states: ["Z"], descendants: [4_194_011] })).reports).toEqual([]);
+  });
+
+  test("a member that is still alive after the send keeps the report", async () => {
+    expect((await scenario({ table: table(), states: ["Z", "S"] })).reports).toEqual([REPORT]);
+    expect((await scenario({ table: table(), states: null })).reports).toEqual([REPORT]);
   });
 });
 

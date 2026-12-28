@@ -25,7 +25,7 @@ import { readProviderOverride } from "./provider-override.js";
 import type { AgentId, QuotaPolicy } from "./types.js";
 import { escapeForTerminal, formatResetTime } from "./usage-protocol.js";
 import type { UsageSnapshot, UsageWindow } from "./usage-protocol.js";
-import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxShutdownGraceMs, usagemuxTeardownMs, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
+import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxRecheckReserve, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
 import { UsageRefusalError } from "./validation.js";
 import { timestampMs } from "./calendar.js";
 
@@ -396,10 +396,11 @@ export const assertQuotaHeadroom = async (
   // the process cap, since its own setup and cleanup run outside that
   // timeout.
   let recheckBudget: number | undefined;
-  let recheckQueryMs = 0; // one read of the grace: the check and the query below agree
+  let recheckQueryMs = 0; // the check and the query below use one value
   if (recheck?.timeoutMs !== undefined) {
-    recheckBudget = Math.floor(recheck.timeoutMs) - usagemuxTeardownMs();
-    recheckQueryMs = recheckBudget - usagemuxShutdownGraceMs();
+    const { teardownMs, graceMs } = usagemuxRecheckReserve();
+    recheckBudget = Math.floor(recheck.timeoutMs) - teardownMs;
+    recheckQueryMs = recheckBudget - graceMs;
     if (recheckQueryMs < MIN_RECHECK_QUERY_MS) {
       warn("quota gate: too little time left to check usage again after the run-slot wait; launching on the earlier check");
       return;

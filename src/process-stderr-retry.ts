@@ -31,6 +31,7 @@ import {
   runCapturedCommand,
   type CapturedCommandOptions,
 } from "./process-runner.js";
+import { timeoutDiagnostic } from "./process-runner-exit.js";
 import { STDERR_STOP_EXIT_CODE } from "./process-stderr-stop.js";
 import type { RunResult } from "./types.js";
 
@@ -61,7 +62,11 @@ export async function runWithStderrStopRetry(
     });
     const stopped = stopReason !== null;
     if (result.timedOut && timeoutMs !== totalMs) {
-      result.stderr = result.stderr.replace(`agent timed out after ${timeoutMs}ms`, `agent timed out after ${totalMs}ms`);
+      // The last occurrence is the runner's own line: only its notes follow
+      // it (process-runner.ts). An earlier one is the harness's output.
+      const line = timeoutDiagnostic(timeoutMs);
+      const at = result.stderr.lastIndexOf(line);
+      if (at !== -1) result.stderr = result.stderr.slice(0, at) + timeoutDiagnostic(totalMs) + result.stderr.slice(at + line.length);
     }
     if (!stopped || result.exitCode !== STDERR_STOP_EXIT_CODE || attempt >= attempts) return result;
     if (retry.outputSeen(result.stdout)) return result;

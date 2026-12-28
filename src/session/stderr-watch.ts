@@ -5,6 +5,18 @@
  * it; the rule is shown the decoded text line by line (stderrStopScanner).
  */
 import { stderrStopScanner, type StderrStopRule } from "../process-stderr-stop.js";
+import { stderrDrainWait, writeToOwnStderr, type StderrChunkWriter, type StderrDrainWait } from "./stderr-drain.js";
+
+/** Reads a session child's piped stderr for the hook below. Resolves when
+ * the read ended; undefined without a hook, where stderr is inherited. */
+export function readSessionStderr(
+  proc: { stderr: unknown; exited: Promise<unknown> },
+  onStderr: ((added: string) => void) | undefined,
+  giveUp: Promise<unknown>
+): Promise<void> | undefined {
+  if (onStderr === undefined) return undefined;
+  return passStderrThrough(proc.stderr as ReadableStream<Uint8Array>, onStderr, giveUp, writeToOwnStderr, stderrDrainWait(proc.exited, giveUp));
+}
 
 /** The process hook for a rule; an absent rule keeps stderr inherited.
  * `onStderr` takes each newly decoded piece of stderr, in order. */
@@ -26,8 +38,6 @@ export function sessionStderrStop(
   };
 }
 
-const writeToOwnStderr = (bytes: Uint8Array): void => { process.stderr.write(bytes); };
-
 /**
  * Pass the stream through and hand each decoded piece to the watcher.
  *
@@ -38,18 +48,22 @@ const writeToOwnStderr = (bytes: Uint8Array): void => { process.stderr.write(byt
  * the tree was killed, and only then is the reader canceled, so a
  * descendant out of reach that keeps the pipe open cannot hold codemux.
  *
- * The read never stops while the child can still write. A watcher that
- * throws is not called again. After a write to codemux's stderr throws,
- * that chunk is lost and the next chunk's write is still attempted. In both
- * cases the stream is still drained, because a child whose stderr pipe is
- * full blocks. Each kind of failure is reported once on codemux's stderr.
- * Never rejects.
+ * A watcher that throws is not called again. After a write to codemux's
+ * stderr throws, that chunk is lost and the next chunk's write is still
+ * attempted. In both cases the stream is still drained, because a child
+ * whose stderr pipe is full blocks. Each kind of failure is reported once
+ * on codemux's stderr.
+ *
+ * After a write that returned false (codemux's stderr is a pipe whose
+ * reader is behind) the next chunk is read only once `drained` resolves
+ * (stderrDrainWait). The watcher has seen the chunk by then. Never rejects.
  */
 export async function passStderrThrough(
   stream: ReadableStream<Uint8Array>,
   watch: (added: string) => void,
   giveUp: Promise<unknown>,
-  write: (bytes: Uint8Array) => void = writeToOwnStderr
+  write: StderrChunkWriter = writeToOwnStderr,
+  drained: StderrDrainWait = stderrDrainWait(giveUp, giveUp)
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8");
@@ -66,17 +80,20 @@ export async function passStderrThrough(
     while (true) {
       const { done, value } = await reader.read();
       if (done) return;
-      try { write(value); }
+      let queued = false;
+      try { queued = write(value) === false; }
       catch (error) {
         if (!writeFailureReported) report("could not pass the harness's stderr through", error);
         writeFailureReported = true;
       }
-      if (!watching) continue;
-      try { watch(decoder.decode(value, { stream: true })); }
-      catch (error) {
-        watching = false;
-        report("internal error in the session's stderr stop rule, which is off from here on", error);
+      if (watching) {
+        try { watch(decoder.decode(value, { stream: true })); }
+        catch (error) {
+          watching = false;
+          report("internal error in the session's stderr stop rule, which is off from here on", error);
+        }
       }
+      if (queued) await drained(value.byteLength);
     }
   } catch {
     // The stream itself failed: nothing more can be read from it.

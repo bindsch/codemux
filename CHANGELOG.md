@@ -13,6 +13,30 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.3.3] - 2026-12-28
+
+### Fixed
+
+- On a loaded Mac, stopping a run could print `could not send SIGKILL to process group <n>: kill() failed: EPERM` although every process of the group had already exited. codemux now reads the group again after the refusal and prints the line only when a live process is left or the read fails.
+
+- `make live-gate` could stand still when `runSlots` was configured: its probes waited for a slot behind every other codemux run on the machine, and the wait counted against each probe's time limit. The gate's probes now skip the limit unless `CODEMUX_RUN_SLOTS` is set in its environment.
+
+- At macOS background priority, `codemux doctor` without `--timeout` still stopped a version probe after 10 s and `codemux session` without `--shutdown-grace` still stopped the harness after 30 s, although `docs/harnesses.md` says that both defaults are multiplied by 4 there. They now are. A value given on the command line is used as it is. `--help` names the two defaults.
+
+- With a umask that strips the owner's own permission bits (0400 or 0700, for example), every headless Cline run failed with a permission error, because codemux could not reopen the file that carries the prompt. The file and its directory now get their modes (0600, 0700) whatever the umask is.
+
+- A Cursor session with an auto-review stop rule whose harness writes a lot to stderr, with codemux's own stderr on a slow pipe, made codemux queue all of it in memory. Codemux now reads the harness's stderr only as fast as its own is taken, so the harness waits, as it does when it writes to that stderr directly. If the reader of codemux's stderr is gone, the harness is not held up.
+
+- A harness's stderr line longer than 64 KiB was checked in full against a stop rule (Cursor's auto-review fallback) when it arrived in one piece, so text past the documented limit could stop the run. Only the first 64 KiB of a line are checked now.
+
+- The usage check after a run-slot wait could reserve too little time for its own end when codemux moved to background priority during the check. Both of its reserves now come from one reading of the priority.
+
+- A version probe under a bound of less than 50 ms (`codemux doctor --timeout 0.001`) was reported as `timed out after 0 s`. The message now names the bound to the millisecond (`0.001 s`).
+
+- When a Cursor run timed out on a second start, codemux corrected the time in the first line that read `agent timed out after <n>ms`, also when the harness had printed it, and left its own last line with the shorter time. It now changes only its own line.
+
+- agy with `--harness-home <dir>`: when the operator's home had no `~/.gemini/antigravity-unified-session` (the file that selects agy's sign-in method), codemux deleted an empty file at that path in the caller's directory, also one that agy or the caller had made. Codemux now records the file it makes there and removes only that one. Any other entry stays, and the launch is refused with its path. A file with content, a link or a directory at that path, which was accepted without a message, now refuses too, also in the private homes codemux manages. A file that codemux 2.3.2 made in a `--harness-home` has no record: if you have changed agy's sign-in method since, remove it once.
+
 ## [2.3.2] - 2026-12-27
 
 ### Fixed

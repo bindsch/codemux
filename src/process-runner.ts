@@ -30,7 +30,7 @@ import {
   forceKillDelayMs,
   pipeGiveUpMs, terminationBounds,
   SIGNAL_EXIT_CODE,
-  signaledPeerWaitMs,
+  signaledPeerWaitMs, timeoutDiagnostic,
   exitSignaledRun,
 } from "./process-runner-exit.js";
 
@@ -402,7 +402,7 @@ export async function runCapturedCommand(
     const result = {
       stdout: stdoutResult.value ?? "",
       stderr: timedOut
-        ? `${separated}Error: agent timed out after ${timeoutMs}ms\n${abandonedNote}${stdinOrphanNote}`
+        ? `${separated}${timeoutDiagnostic(timeoutMs)}${abandonedNote}${stdinOrphanNote}`
         : signaled
           ? `${separated}Error: agent interrupted by a signal\n`
           : stopReason !== null ? `${separated}${stopReason}\n`

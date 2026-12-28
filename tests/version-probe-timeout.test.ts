@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { unexpectedErrorExitCode } from "../src/cli-runtime.js";
 import { probeEnvironment } from "../src/environment.js";
+import { boundSeconds } from "../src/version-probe-timeout.js";
 import {
   assertSupportedHarnessVersion,
   HarnessVersionError,
@@ -123,4 +124,10 @@ describe("a version probe that timed out is not an unreadable version", () => {
     expect(warnings.join("\n")).toContain("version probe timed out");
     expect(warnings.join("\n")).toContain("CODEMUX_ALLOW_UNTESTED_HARNESS=1");
   });
+});
+
+test("a bound is named to the millisecond, so the shortest one is not 0 s (2.3.1 merge review, finding 8)", () => {
+  // `doctor --timeout 0.001` is accepted and runs under a 1 ms bound.
+  expect([1, 49, 1_234, 1_500, 10_000].map(boundSeconds)).toEqual(["0.001 s", "0.049 s", "1.234 s", "1.5 s", "10 s"]);
+  expect(new VersionProbeTimeoutError("kimi", BINARY, 1, 3).message).toContain("within 0.001 s, nor within 0.003 s");
 });

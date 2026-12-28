@@ -175,10 +175,11 @@ export class ProbeRunner {
     try {
       proc = spawnGuarded(command, {
         cwd: ROOT, stdin: stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe", detached: true,
-        // No `env` key inherits this process's environment; a probe with
-        // its own variables gets them merged over that, never a stripped
-        // environment (the probes are codemux runs, which need PATH).
-        ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+        // This process's environment as it is now, with the probe's own
+        // variables over it. Without an `env` key Bun hands the child the
+        // environment from startup, without what the gate has set since
+        // (bypassRunSlots).
+        env: { ...process.env, ...env },
       });
     } catch {
       return failed("could not start the probe command");

@@ -81,6 +81,7 @@ command.
   comma-separated.
 - `--timeout <seconds>`: the per-probe bound for one version verdict,
   0.001 to 60 with at most three decimals (whole milliseconds), default 10.
+  The default is scaled on [throttled hosts](harnesses.md#throttled-hosts); a value given is used as it is.
 - `--strict`: warnings count as broken for the exit code.
 - `--capabilities`: print only the per-harness capabilities block.
 - `--format <format>`: `text` (default) or `json`.

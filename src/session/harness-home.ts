@@ -185,6 +185,18 @@ export function callerHarnessHomeApiKeyAuth(agent: AgentId, env: HomeEnvironment
   return Object.keys(callerHarnessHomeAuthEnvironment(agent, env)).length > 0;
 }
 
+/** Whether a provider override stands in for the native login. For agy it
+ * does not: the operator's sign-in is linked beside the override. */
+const overrideReplacesLogin = (agent: AgentId, providerOverride: boolean): boolean => providerOverride && agent !== "agy";
+
+/** Whether a caller-owned home authenticates without the native login, so
+ * that none is linked or granted: a provider override, or a credential in
+ * the environment. Never for agy: the operator's sign-in is always linked
+ * and granted there (sandbox-login-policy.ts usesOperatorLogin). */
+export function callerHarnessHomeWithoutLogin(agent: AgentId, env: HomeEnvironment, providerOverride: boolean): boolean {
+  return overrideReplacesLogin(agent, providerOverride) || callerHarnessHomeApiKeyAuth(agent, env);
+}
+
 function redirectedRoot(env: HomeEnvironment, name: string, fallback: string, cwd: string): string {
   const value = env[name];
   if (!value) return fallback;
@@ -351,7 +363,7 @@ export function openCallerHarnessHome(input: {
 }): CallerHarnessHome {
   const dir = validateHarnessHome(input.dir, input.cwd, input.blockedPaths);
   const sourceEnv = { ...(input.sourceEnv ?? process.env) };
-  const apiKeyAuth = input.apiKeyAuth || input.providerOverride === true;
+  const apiKeyAuth = input.apiKeyAuth || overrideReplacesLogin(input.agent, input.providerOverride === true);
   const recipe = homeRecipe(input.agent, dir, input.sourceHome, sourceEnv, input.cwd, !apiKeyAuth && !input.printOnly);
   if (recipe.needsOverride && !input.providerOverride) {
     refuse(`for '${input.agent}' requires a provider override; ${recipe.needsOverride}`);
@@ -383,7 +395,7 @@ export function openCallerHarnessHome(input: {
     if (!apiKeyAuth) {
       // An API-key session never links the native login: the caller's own
       // files at those paths stay untouched and cannot refuse the launch.
-      if (input.agent === "agy") linkAgyLogin(dir, input.sourceHome);
+      if (input.agent === "agy") linkAgyLogin(dir, input.sourceHome, process.platform, "caller");
       if (recipe.sharedStore) {
         verifySharedStore(recipe.sharedStore);
         // The brand home as configured, never the store's resolved parent:

@@ -339,7 +339,7 @@ export function registerInfoCommands(
     .option("--spend-unreadable", "Spend on harnesses whose usage row is unreadable too")
     .option("--only <agents>", "Check only these agents (comma-separated)")
     .option("--skip <agents>", "Skip these agents (comma-separated)")
-    .option("--timeout <seconds>", "Per-probe bound in seconds for one version verdict", "10")
+    .option("--timeout <seconds>", "Per-probe bound in seconds for one version verdict (default: 10, scaled at background priority)")
     .option("--strict", "Treat warnings as broken for the exit code")
     .option("--capabilities", "Print only the per-harness capabilities block (the pre-2.0 output)")
     .action(async (options) => {
@@ -371,7 +371,9 @@ export function registerInfoCommands(
           spendUnreadable: Boolean(options.spendUnreadable),
           only: options.only !== undefined ? [options.only] : undefined,
           skip: options.skip !== undefined ? [options.skip] : undefined,
-          timeoutSeconds: Number(options.timeout),
+          // No Commander default: runMachineCheck scales its own default,
+          // and a value given here is used as it is.
+          timeoutSeconds: options.timeout !== undefined ? Number(options.timeout) : undefined,
           strict: Boolean(options.strict),
         });
       } catch (error) {

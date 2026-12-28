@@ -148,3 +148,12 @@ export function providerOverridePreflight(
     }
   }
 }
+
+/** The gate's probes never wait for a run slot (`runSlots` in the
+ * configuration): --jobs already bounds how many run at once, and a wait
+ * behind other work on the machine counts against a probe's own time
+ * limit. A value the caller set in the environment is kept; a blank one
+ * means unset, as resolveRunSlots reads it. */
+export function bypassRunSlots(env: Record<string, string | undefined>): void {
+  if (!env.CODEMUX_RUN_SLOTS?.trim()) env.CODEMUX_RUN_SLOTS = "0";
+}

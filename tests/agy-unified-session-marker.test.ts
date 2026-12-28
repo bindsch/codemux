@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UsageRefusalError } from "../src/validation.js";
 import { setup, cleanupAgyIsolation } from "./helpers/agy-isolation-setup.js";
-import { AGY_UNIFIED_SESSION_MARKER, linkAgyLogin, mirrorAgyUnifiedSessionMarker } from "../src/agy-auth.js";
+import { AGY_UNIFIED_SESSION_MARKER, AGY_UNIFIED_SESSION_RECORD, linkAgyLogin, mirrorAgyUnifiedSessionMarker } from "../src/agy-auth.js";
 import { agySharedStateEntries } from "../src/adapters/agy-shared-state.js";
 import { populateAgySessionPrivateHome, verifyAgySessionPrivateHome } from "../src/session/agy-private-home.js";
+import { openCallerHarnessHome } from "../src/session/harness-home.js";
 
 afterEach(cleanupAgyIsolation);
 
@@ -150,12 +151,25 @@ test("a resumed home drops the empty marker once the operator has none", () => {
   expect(existsSync(to)).toBe(false);
 });
 
-test("without an operator marker, a file with content stays and nothing outside the home is removed", () => {
-  const { source, privateHome, to } = homes(null);
-  mkdirSync(join(privateHome, ".gemini"));
-  writeFileSync(to, "the home's own");
-  mirrorAgyUnifiedSessionMarker(privateHome, source);
-  expect(readFileSync(to, "utf8")).toBe("the home's own");
+for (const owner of ["codemux", "caller"] as const) {
+  test(`without an operator marker, a file with content, a link or a directory refuses and stays (${owner} home)`, () => {
+    for (const plant of [
+      (to: string) => writeFileSync(to, "the home's own"),
+      (to: string) => symlinkSync("nowhere", to),
+      (to: string) => mkdirSync(to),
+    ]) {
+      const { source, privateHome, to } = homes(null);
+      mkdirSync(join(privateHome, ".gemini"));
+      plant(to);
+      const before = lstatSync(to);
+      expect(() => mirrorAgyUnifiedSessionMarker(privateHome, source, owner)).toThrow(UsageRefusalError);
+      expect(() => mirrorAgyUnifiedSessionMarker(privateHome, source, owner)).toThrow(to);
+      expect(lstatSync(to).ino).toBe(before.ino);
+    }
+  });
+}
+
+test("without an operator marker, nothing outside the home is removed", () => {
   const linked = homes(null);
   const elsewhere = join(linked.privateHome, "..", "elsewhere");
   mkdirSync(elsewhere);
@@ -163,4 +177,118 @@ test("without an operator marker, a file with content stays and nothing outside 
   symlinkSync(elsewhere, join(linked.privateHome, ".gemini"));
   expect(() => mirrorAgyUnifiedSessionMarker(linked.privateHome, linked.source)).toThrow(UsageRefusalError);
   expect(existsSync(join(elsewhere, "antigravity-unified-session"))).toBe(true);
+});
+
+/** Opens a caller-owned `--harness-home` the way a session does. */
+function callerHome(marker: string | null) {
+  const made = homes(marker);
+  // A caller-owned home must be a canonical path; macOS's tmpdir is a link.
+  const source = realpathSync(made.source);
+  const dir = realpathSync(made.privateHome);
+  const to = join(dir, AGY_UNIFIED_SESSION_MARKER);
+  const cwd = join(dir, "..", "work");
+  mkdirSync(cwd);
+  const open = () => openCallerHarnessHome({
+    agent: "agy", dir, cwd, sourceHome: source, blockedPaths: [source], sourceEnv: { HOME: source }, apiKeyAuth: false });
+  return { source, dir, to, open };
+}
+
+test("a caller-owned home: an empty marker codemux did not make refuses the launch and is never deleted", () => {
+  const { dir, to, open } = callerHome(null);
+  mkdirSync(join(dir, ".gemini"));
+  writeFileSync(to, "");
+  expect(open).toThrow(UsageRefusalError);
+  expect(open).toThrow(to);
+  expect(lstatSync(to).isFile()).toBe(true);
+});
+
+test("a caller-owned home codemux used before still opens after the operator changed the sign-in method", () => {
+  const { source, dir, to, open } = callerHome("");
+  open().verify();
+  expect(statSync(to).size).toBe(0);
+  unlinkSync(join(source, AGY_UNIFIED_SESSION_MARKER));
+  open().verify();
+  expect(existsSync(to)).toBe(false);
+  expect(existsSync(join(dir, AGY_UNIFIED_SESSION_RECORD))).toBe(false);
+});
+
+test("a caller-owned home: a marker that replaced or rewrote codemux's own is not covered by the record", () => {
+  for (const change of [
+    (to: string) => { writeFileSync(`${to}.new`, ""); renameSync(`${to}.new`, to); },
+    (to: string) => utimesSync(to, new Date(), new Date(Date.now() + 5_000)),
+  ]) {
+    const { source, to, open } = callerHome("");
+    open();
+    change(to);
+    open(); // the operator still has the marker: any regular file serves
+    unlinkSync(join(source, AGY_UNIFIED_SESSION_MARKER));
+    expect(open).toThrow(to);
+    expect(existsSync(to)).toBe(true);
+  }
+});
+
+test("a caller-owned home: a link or a directory at the record's place is not followed, and only costs the removal", () => {
+  const linked = callerHome("");
+  const outside = join(linked.dir, "..", "outside");
+  writeFileSync(outside, "kept");
+  mkdirSync(join(linked.dir, ".gemini"));
+  symlinkSync(outside, join(linked.dir, AGY_UNIFIED_SESSION_RECORD));
+  linked.open();
+  expect(readFileSync(outside, "utf8")).toBe("kept");
+  const directory = callerHome("");
+  mkdirSync(join(directory.dir, AGY_UNIFIED_SESSION_RECORD), { recursive: true });
+  directory.open();
+  unlinkSync(join(directory.source, AGY_UNIFIED_SESSION_MARKER));
+  expect(directory.open).toThrow(directory.to);
+  expect(existsSync(directory.to)).toBe(true);
+});
+
+// Review of 2.3.3: under a umask that strips the owner's read bit the record
+// could not be read back, so codemux refused a home over its own file.
+test("a caller home's record stays readable under a umask that strips the owner's read bit", () => {
+  const { source, privateHome, to } = homes("");
+  const before = process.umask(0o400);
+  try { mirrorAgyUnifiedSessionMarker(privateHome, source, "caller"); }
+  finally { process.umask(before); }
+  expect(statSync(join(privateHome, ".gemini")).mode & 0o777).toBe(0o700);
+  expect(statSync(join(privateHome, AGY_UNIFIED_SESSION_RECORD)).mode & 0o777).toBe(0o600);
+  expect(statSync(to).mode & 0o777).toBe(0o600);
+  unlinkSync(join(source, AGY_UNIFIED_SESSION_MARKER));
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  expect(existsSync(to)).toBe(false);
+});
+
+// Review of 2.3.3: the record's path was cleared before anything had shown
+// that codemux wrote the entry there.
+test("a caller's own entry at the record's path is never removed or followed", () => {
+  const file = homes("");
+  const record = join(file.privateHome, AGY_UNIFIED_SESSION_RECORD);
+  mkdirSync(join(file.privateHome, ".gemini"));
+  writeFileSync(record, "the caller's data\n");
+  mirrorAgyUnifiedSessionMarker(file.privateHome, file.source, "caller");
+  expect(lstatSync(file.to).isFile()).toBe(true);
+  expect(readFileSync(record, "utf8")).toBe("the caller's data\n");
+  // Without a record the marker counts as the caller's: refused, not removed.
+  unlinkSync(join(file.source, AGY_UNIFIED_SESSION_MARKER));
+  expect(() => mirrorAgyUnifiedSessionMarker(file.privateHome, file.source, "caller")).toThrow(UsageRefusalError);
+  expect(existsSync(file.to)).toBe(true);
+
+  const link = homes("");
+  const outside = join(link.privateHome, "..", "outside");
+  writeFileSync(outside, "1:2:3");
+  mkdirSync(join(link.privateHome, ".gemini"));
+  symlinkSync(outside, join(link.privateHome, AGY_UNIFIED_SESSION_RECORD));
+  mirrorAgyUnifiedSessionMarker(link.privateHome, link.source, "caller");
+  expect(lstatSync(join(link.privateHome, AGY_UNIFIED_SESSION_RECORD)).isSymbolicLink()).toBe(true);
+  expect(readFileSync(outside, "utf8")).toBe("1:2:3");
+});
+
+test("an earlier record of codemux's own is replaced when it makes the marker again", () => {
+  const { source, privateHome, to } = homes("");
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  unlinkSync(to);
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  unlinkSync(join(source, AGY_UNIFIED_SESSION_MARKER));
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  expect(existsSync(to)).toBe(false);
 });
