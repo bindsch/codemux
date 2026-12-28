@@ -13,6 +13,12 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.3.4] - 2026-12-28
+
+### Security
+
+- On macOS, codemux 2.3.0 through 2.3.3 loaded and ran a file named `libSystem.B.dylib` from the directory it was started in. A project that contains such a file could run its own code as you, outside the sandbox, whatever `--sandbox`, `--sandbox-trust` or `--hermetic` said. codemux read its own scheduling priority through a system library that it named without a path, and macOS also looks for such a name in the working directory. The library is now loaded by its full path. Linux is not affected. Upgrade before you start codemux in a project you do not trust.
+
 ## [2.3.3] - 2026-12-28
 
 ### Fixed

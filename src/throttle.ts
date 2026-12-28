@@ -71,7 +71,9 @@ export function readOwnPriority(platform: NodeJS.Platform = process.platform): n
   if (platform !== "darwin") return null;
   try {
     if (procPidInfo === undefined) {
-      procPidInfo = dlopen("libSystem.B.dylib", {
+      // By absolute path: a bare name is also searched in the working
+      // directory, so a project could supply the library codemux runs.
+      procPidInfo = dlopen("/usr/lib/libSystem.B.dylib", {
         proc_pidinfo: {
           args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
           returns: FFIType.i32,
