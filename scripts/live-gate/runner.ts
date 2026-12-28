@@ -134,6 +134,9 @@ export class ProbeRunner {
   private readonly active = new Map<TerminationTarget, (reason: string) => void>();
   interrupted: NodeJS.Signals | undefined;
 
+  /** `environment` is what every probe child gets, under the probe's own variables. */
+  constructor(private readonly environment: Record<string, string | undefined> = process.env) {}
+
   interrupt(signal: NodeJS.Signals): void {
     const repeated = this.interrupted !== undefined;
     this.interrupted ??= signal;
@@ -175,11 +178,9 @@ export class ProbeRunner {
     try {
       proc = spawnGuarded(command, {
         cwd: ROOT, stdin: stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe", detached: true,
-        // This process's environment as it is now, with the probe's own
-        // variables over it. Without an `env` key Bun hands the child the
-        // environment from startup, without what the gate has set since
-        // (bypassRunSlots).
-        env: { ...process.env, ...env },
+        // Always stated: without an `env` key Bun hands the child the
+        // environment this process started with.
+        env: { ...this.environment, ...env },
       });
     } catch {
       return failed("could not start the probe command");

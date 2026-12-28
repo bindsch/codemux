@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveScodeExecutable } from "../src/cli-runtime.js";
 import { signalProcess } from "../src/process-runner.js";
+import { signalReportsSettled } from "../src/process-signal.js";
 import { createTerminationTarget } from "../src/process-tree.js";
 import * as processTable from "../src/process-table.js";
 import { buildClaudeSessionCommand } from "../src/session/claude-session.js";
@@ -298,6 +299,9 @@ describe("SessionProcess signal delivery", () => {
         process.kill = refuses("ESRCH");
         handleKill.mockImplementation(() => { throw Object.assign(new Error("kill refused: ESRCH"), { code: "ESRCH" }); });
         signalProcess(target, "SIGTERM", "process");
+        // On macOS the group send's report waits for a second read of the
+        // group; it must end while the child lives and errs still records.
+        await signalReportsSettled();
       } finally {
         process.kill = realKill;
         handleKill.mockRestore();

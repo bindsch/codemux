@@ -153,7 +153,8 @@ export function providerOverridePreflight(
  * configuration): --jobs already bounds how many run at once, and a wait
  * behind other work on the machine counts against a probe's own time
  * limit. A value the caller set in the environment is kept; a blank one
- * means unset, as resolveRunSlots reads it. */
-export function bypassRunSlots(env: Record<string, string | undefined>): void {
-  if (!env.CODEMUX_RUN_SLOTS?.trim()) env.CODEMUX_RUN_SLOTS = "0";
+ * means unset, as resolveRunSlots reads it. Returns a copy: main() also
+ * runs inside the test process, whose own environment must not change. */
+export function withoutRunSlotLimit(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return env.CODEMUX_RUN_SLOTS?.trim() ? { ...env } : { ...env, CODEMUX_RUN_SLOTS: "0" };
 }
