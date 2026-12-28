@@ -76,12 +76,20 @@ Before it launches, a run takes one of that many slot files under an
 exclusive `flock` and holds it until the launch ends. The files live in
 `~/Library/Application Support/codemux/run-slots/` on macOS, under the
 account's home from the user database. On Linux they live in
-`codemux-run-slots/` under the user's runtime directory (`/run/user/<uid>`)
-when it exists and is the user's own, and in `/tmp/codemux-run-slots-<uid>`
-otherwise; both are on local disk. Neither follows `$HOME`, so runs with a private HOME
-share the same pool, and on Linux a home directory shared over NFS never
-joins several hosts into one pool. (A macOS account whose home is on a
-network volume would share it; that setup is not supported for the cap.)
+`codemux-run-slots/` in the user's runtime directory (`/run/user/<uid>`, on
+local disk) when it exists and is the user's own. Otherwise they live in
+`~/.local/state/codemux/run-slots/<host name>/`, under the account's home from
+`/etc/passwd` or, for a user who is not listed there, from `getent passwd`.
+With neither, a capped run warns and launches without the cap. No other user
+can create either directory first. The location does not follow `$HOME` or an
+XDG variable, so runs with a private HOME share the same pool. The host name
+keeps a home directory shared over NFS from joining several hosts into one
+pool. systemd removes the runtime directory when the user's last login
+session ends, so runs that continue after it no longer count toward the cap;
+where that matters, or where the home directory is slow or full, name a
+directory on local disk with `CODEMUX_RUN_SLOT_DIR` (below) in every caller.
+(A macOS account whose home is on a network volume would share the pool; that
+setup is not supported for the cap.)
 On Linux the lock comes from glibc's `libc.so.6` or, on musl systems such
 as Alpine, from `libc.so`. Windows has no `flock`: there every capped run warns that slots are
 unavailable and launches without the cap. The cap itself comes from the
@@ -120,7 +128,7 @@ earlier check. A run
 whose slot files failed also checks again, since the failure may have come
 after a wait.
 `--print-sandbox` takes
-no slot. `session`, `tui`, and `check` are not capped.
+no slot and prints the command of a run that holds one. `session`, `tui`, and `check` are not capped.
 
 While a run holds a slot, it exports `CODEMUX_RUN_SLOTS=0` to its agent, so
 a `codemux run` the agent starts is not capped and cannot wait for the slot

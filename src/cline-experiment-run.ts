@@ -110,6 +110,9 @@ export class ClineExperimentRun implements StdoutSink {
     if (text && !text.endsWith("\n")) throw new ExperimentFailure(Code.HarnessLogMissing, "Cline plugin evidence is truncated");
     return text.split("\n").filter(Boolean).map((line) => clineObject(JSON.parse(line)));
   }
+  /** The prompt is in a file Cline reads from its first moment, so a relay
+   * that has already failed ends the run before Cline starts. */
+  beforeFileInput(): void { if (this.relay.failureError) throw this.relay.failureError; }
   start(write: (text: string) => void, end: () => void, abort: () => void): void {
     this.closeProtocol(); this.removeFailureListener = this.relay.onFailure(abort);
     if (this.relay.failureError) { abort(); return; }

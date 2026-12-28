@@ -8,6 +8,7 @@ import {
   resolveSandboxOptionsForAgent,
   type SandboxPolicyOverrides,
 } from "./sandbox-policy.js";
+import { internalBoundMs } from "./throttle.js";
 import { verifiedScodeCommand, type VerifiedScodeFeatures } from "./verify-scode.js";
 import {
   AUTONOMY_LEVELS,
@@ -36,7 +37,7 @@ function platformTempRoot(): string {
     const proc = Bun.spawnSync(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], {
       stdout: "pipe",
       stderr: "ignore",
-      timeout: 2000,
+      timeout: internalBoundMs(2_000),
     });
     if (proc.exitCode === 0) {
       const dir = proc.stdout.toString().trim();
@@ -446,7 +447,7 @@ export function buildEffectiveScodeCommands(
         !TUI_EFFORT_NEEDS_MODEL.has(agentId)
         ? "low"
         : undefined;
-      const sandboxOptions = resolveSandboxOptionsForAgent(agentId, autonomy, overrides);
+      const sandboxOptions = resolveSandboxOptionsForAgent(agentId, autonomy, overrides, adapter.providerOverride() !== null);
 
       const runRequest: RunRequest = {
         agent: agentId,

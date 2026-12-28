@@ -12,9 +12,7 @@ import { foldedSinkUsage } from "./plain-unwrap.js";
 import { ExperimentFailure, experimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { assertExperimentLoopbackPolicy } from "./experiment-mcp.js";
-import {
-  CapturedRunFailure,
-} from "./process-runner.js";
+import { CapturedRunFailure } from "./process-runner.js";
 import { appendFailedLaunchReceipt, appendInterruptedLaunchReceipt, launchProvider, recordCompletedLaunch } from "./launch/receipts.js";
 import {
   armExperimentFailure,
@@ -27,6 +25,7 @@ import {
   retainedExperimentFailure as retainedFailureOf,
 } from "./launch/experiment-arms.js";
 import { registerRunExitCleanup } from "./run-exit-cleanup.js";
+import { VersionProbeTimeoutError } from "./version-probe-timeout.js";
 import { runDirect } from "./launch/direct.js";
 import { collectCodexNativeCost, type CodexCostBinding } from "./codex-native-cost.js";
 import {
@@ -268,7 +267,7 @@ export async function launchRunRequest(
       return processed;
     }
     let sandboxOptions = withProviderNetTargets(resolveSandboxOptionsForAgent(
-      request.agent, options.requestedAutonomy, options.sandboxPolicyOverrides), adapter.providerOverride()?.baseUrl);
+      request.agent, options.requestedAutonomy, options.sandboxPolicyOverrides, adapter.providerOverride() !== null), adapter.providerOverride()?.baseUrl);
     adapter.validateRunRequest(request, { printOnly: options.printSandbox === true });
     if (!options.printSandbox) adapter.beforeLaunch();
     // The resolved trust rides into prepareRun so per-run scratch can be
@@ -474,12 +473,14 @@ export async function launchRunRequest(
     try { await cleanup(); }
     catch (cleanupError) {
       cleanupFailure = cleanupError;
-      if (cleanupError !== error) {
+      // The recording's own copy of a probe timeout is not a second failure.
+      if (cleanupError !== error && !(error instanceof VersionProbeTimeoutError && cleanupError === retainedExperimentFailure())) {
         failure = new AggregateError([error, cleanupError],
-          `${error instanceof Error ? error.message : String(error)}; cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+          `${error instanceof Error ? error.message : String(error)}; cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`, { cause: error });
       }
     }
-    if (request.experimentMcp && (context?.experimentRecording || context?.experimentCodex || error instanceof ExperimentFailure)) {
+    // A version probe that timed out is a slow machine, not an experiment failure: it is thrown (exit 75).
+    if (request.experimentMcp && !(error instanceof VersionProbeTimeoutError) && (context?.experimentRecording || context?.experimentCodex || error instanceof ExperimentFailure)) {
       const primary = retainedExperimentFailure() ?? experimentFailure(error instanceof CapturedRunFailure ? error.cause : error);
       const diagnostic = cleanupFailure && cleanupFailure !== primary && cleanupFailure !== error
         ? new ExperimentFailure(primary.code, `${primary.message}; cleanup failed: ${cleanupFailure instanceof Error ? cleanupFailure.message : String(cleanupFailure)}`)

@@ -246,6 +246,8 @@ export class ExperimentServer {
       if (!complete) {
         this.abandoned = true;
         this.giveUp();
+        // A server SIGKILL did not end must not keep codemux from exiting.
+        this.proc?.unref?.();
         await drained;
         this.fail(new ExperimentFailure(ExperimentFailureCode.ServerError, "experiment MCP server did not finish termination and output draining; readers abandoned"));
       }

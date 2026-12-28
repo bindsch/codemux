@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { parseKimiConfig } from "../kimi-hermetic.js";
 import { KIMI_OAUTH_DIRECTORY } from "../kimi-oauth-link.js";
+import { readBoundedKimiFile } from "../kimi-wire-log.js";
 import { assertNoCallerBlockOverStateDirs, scodeAccountHomeBlock, type SandboxOptions } from "../sandbox.js";
 
 /**
@@ -58,6 +60,25 @@ function accountStore(home: string, name: string): string | null {
   try { return realpathSync(join(home, ".kimi-code", name)); } catch { return null; }
 }
 
+/** Whether a Kimi started on this brand home can use the login: its
+ * config.toml names an `oauth` credential for a provider, a model or a
+ * service. Kimi 2.6.0 authenticates each of these by what config.toml
+ * declares for it (`api_key`, `api_key_env` or `oauth`, resolveModelAuthMaterial
+ * in its bundle). A `KIMI_API_KEY` or `OPENAI_API_KEY` in the environment
+ * counts only where the config names it, and never beside `oauth`, which Kimi
+ * refuses as a conflict. So the variable alone does not replace the login:
+ * a session on a signed-in home needs the login although it is set. A config
+ * that is absent or cannot be read says nothing, and counts as using it. */
+export function kimiConfigUsesLogin(brandHome: string): boolean {
+  try { return namesOauth(parseKimiConfig(readBoundedKimiFile(join(brandHome, "config.toml"), 1024 * 1024))); }
+  catch { return true; }
+}
+
+function namesOauth(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(([key, inner]) => key === "oauth" || namesOauth(inner));
+}
+
 /** Adds the grants to the options every child of the session inherits;
  * nothing without a sandbox. A caller's own --sandbox-block over one of them
  * is refused, as for every other state directory. */
@@ -67,7 +88,10 @@ export function grantKimiSessionLogin(
   brandHome: string,
   blocked?: readonly string[]
 ): void {
-  if (options === undefined) return;
+  // A launch on a provider override does not use the login.
+  if (options === undefined || options.providerOverride === true) return;
+  // Nor does a home whose config authenticates by a key alone.
+  if (!kimiConfigUsesLogin(brandHome)) return;
   const grants = kimiAccountHomeGrants(environment, brandHome, blocked)
     .filter((path) => !(options.harnessStateDirs ?? []).includes(path));
   if (grants.length === 0) return;

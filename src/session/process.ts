@@ -1,6 +1,7 @@
 import { createTerminationTarget, rememberDescendants, waitForDescendantsGrace, type TerminationTarget } from "../process-tree.js";
 import { readProcessTable } from "../process-table.js";
 import { signalProcess } from "../process-runner.js";
+import { boundedExit, type BoundedExit } from "../bounded-exit.js";
 import { assertExecutablesUnchanged } from "../executable-security.js";
 import { spawnGuarded } from "../guarded-spawn.js";
 import { precheckChildKeychainHomes } from "../darwin-keychain-home.js";
@@ -124,6 +125,7 @@ export class SessionProcess {
   private captureTimer: ReturnType<typeof setInterval> | null = null;
   private stopSampleTimer: ReturnType<typeof setTimeout> | null = null;
   private childExited = false;
+  private leader: BoundedExit<SessionChildOutcome>;
 
   /** Resolved when the child has exited, the grace has run its course, the
    * tree has been SIGKILLed, and stdout and a piped stderr are drained or abandoned. */
@@ -141,8 +143,7 @@ export class SessionProcess {
       throw new Error("command must contain non-NUL string arguments");
     }
     this.graceMs = options.graceMs ?? defaultShutdownGraceMs();
-    this.onLine = options.onLine;
-    this.onBytes = options.onBytes;
+    this.onLine = options.onLine; this.onBytes = options.onBytes;
     this.onStdoutEnd = options.onStdoutEnd;
     this.onFatal = options.onFatal;
     const useProcessGroup = process.platform !== "win32";
@@ -187,13 +188,10 @@ export class SessionProcess {
     ).catch((error: unknown) => {
       this.reportFatal({ kind: "read-error", error, bytes: 0 });
     });
-    this.exited = this.proc.exited.then(() => {
-      this.childExited = true;
-      return {
-        code: this.proc.exitCode,
-        signal: this.proc.signalCode as string | null,
-      };
-    });
+    // Bounded once the SIGKILL is sent: every end path awaits this.
+    this.leader = boundedExit(this.proc.exited.then(() => ({ code: this.proc.exitCode, signal: this.proc.signalCode as string | null })),
+      () => ({ code: null, signal: "SIGKILL" }), this.proc);
+    this.exited = this.leader.exited.then((outcome) => { this.childExited = true; return outcome; });
     const stderrDone = readSessionStderr(this.proc, options.onStderr, giveUp);
     this.settled = this.runEndPath(Promise.all([stdoutDone, stderrDone]).then(() => {})); // both reads end before `settled`
   }
@@ -261,6 +259,7 @@ export class SessionProcess {
     this.killTimer = setTimeout(() => {
       this.stopSignals.record("SIGKILL", this.proc);
       signalProcess(this.target, "SIGKILL", "tree");
+      this.leader.killed();
     }, this.graceMs);
   }
 
@@ -278,6 +277,7 @@ export class SessionProcess {
     this.escalatedChild = true;
     this.stopSignals.record("SIGKILL", this.proc);
     signalProcess(this.target, "SIGKILL", "tree");
+    this.leader.killed();
   }
 
   /**

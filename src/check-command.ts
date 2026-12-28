@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { launchNeedsVersion } from "./launch/version-required.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import { existsSync } from "node:fs";
 import { assertAgyProbeMode, runAgyCanaryChecks, runAgyIsolationProbe } from "./agy-isolation-probe.js";
@@ -314,7 +315,7 @@ export function registerCheckCommand(
           // is not — the same environment the run gates decide against.
           agentId, adapter.binaryName, options.cwd,
           adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) }),
-          autonomy, Boolean(options.sandbox), passthroughEnv
+          autonomy, Boolean(options.sandbox), passthroughEnv, undefined, undefined, launchNeedsVersion(baseRequest)
         );
         launch.harnessVersion = harnessVersion;
         if (managedPlan) {

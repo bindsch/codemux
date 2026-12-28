@@ -28,6 +28,7 @@ import type { UsageSnapshot, UsageWindow } from "./usage-protocol.js";
 import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxRecheckReserve, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
 import { UsageRefusalError } from "./validation.js";
 import { timestampMs } from "./calendar.js";
+import { withOneThrottleReading } from "./throttle.js";
 
 /** A fetched snapshot is reused inside this window, so a batch or a
  * resumed session does not pay the usagemux query per call. */
@@ -357,11 +358,14 @@ const MIN_RECHECK_QUERY_MS = 1_000;
 /** The gate every launch command calls. Never rejects with anything but a
  * UsageRefusalError (exit 64); every unreadable-snapshot path warns on
  * stderr and returns so the launch proceeds. */
-export const assertQuotaHeadroom = async (
-  agent: AgentId,
-  policy: QuotaPolicy,
-  environment: Record<string, string> = process.env as Record<string, string>,
-  recheck?: QuotaRecheck
+export const assertQuotaHeadroom = (
+  agent: AgentId, policy: QuotaPolicy, environment = process.env as Record<string, string>, recheck?: QuotaRecheck
+): Promise<void> =>
+  // One throttle reading: the query reads for itself the waits a recheck sets aside.
+  withOneThrottleReading(() => judgeQuotaHeadroom(agent, policy, environment, recheck));
+
+const judgeQuotaHeadroom = async (
+  agent: AgentId, policy: QuotaPolicy, environment: Record<string, string>, recheck: QuotaRecheck | undefined
 ): Promise<void> => {
   // The in-process TEST hermeticity seam. The name says TEST: nothing in
   // the operator environment or the docs disables the gate — the flag
@@ -390,11 +394,9 @@ export const assertQuotaHeadroom = async (
   // client measures a different spend, or nothing (audit round 2, B4).
   // Messages still name the harness; the numbers come from the mapped
   // client.
-  // A recheck's query, teardown included, must end within the run's time
-  // left; with too little left for that, the pre-wait decision stands.
-  // usagemux's provider timeout leaves its usual shutdown grace inside
-  // the process cap, since its own setup and cleanup run outside that
-  // timeout.
+  // A recheck's query, teardown included, must end within the run's time left,
+  // or the pre-wait decision stands. usagemux's provider timeout leaves its
+  // shutdown grace, which its setup and cleanup use, inside the process cap.
   let recheckBudget: number | undefined;
   let recheckQueryMs = 0; // the check and the query below use one value
   if (recheck?.timeoutMs !== undefined) {

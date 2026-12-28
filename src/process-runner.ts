@@ -30,8 +30,7 @@ import {
   forceKillDelayMs,
   pipeGiveUpMs, terminationBounds,
   SIGNAL_EXIT_CODE,
-  signaledPeerWaitMs, timeoutDiagnostic,
-  exitSignaledRun,
+  signaledPeerWaitMs, timeoutDiagnostic, exitSignaledRun,
 } from "./process-runner-exit.js";
 
 export const TIMEOUT_EXIT_CODE = 124;
@@ -62,6 +61,7 @@ export interface StdoutSink {
   /** Optional duplex protocol. The runner retains timeout and signal ownership.
    * `cwd` is the directory the child was spawned in, as the caller resolved it. */
   start?(write: (line: string) => void, end: () => void, abort: () => void, cwd?: string): void;
+  beforeFileInput?(): void; // throws when the input must be withheld (withSpawnStdin, process-stdin-file.ts)
   closeProtocol?(): void | Promise<void>;
   /** Stop an external protocol process immediately on timeout or signal. */
   terminateProtocol?(options?: { timedOut: boolean }): void;
@@ -198,7 +198,7 @@ export async function runCapturedCommand(
         giveUpTimer = setTimeout(() => {
           pipesAbandoned = true;
           giveUpReads();
-          giveUpExit();
+          giveUpExit(); tree.proc.unref?.(); // a child still there must not keep codemux running
         }, giveUpMs);
       }
     }

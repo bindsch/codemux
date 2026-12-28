@@ -3,7 +3,7 @@
 // account home then lost its tokens and its refresh lock (the hermetic
 // session check on macOS, live gate of 2026-12-24).
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { grantKimiSessionLogin, kimiAccountHomeGrants } from "../src/session/kimi-account-home-grants.js";
 import type { SandboxOptions } from "../src/sandbox.js";
@@ -54,6 +54,33 @@ test("the grants join the session's state directories once", () => {
   grantKimiSessionLogin(options, { HOME: f.standIn }, f.brand, [f.account]);
   grantKimiSessionLogin(options, { HOME: f.standIn }, f.brand, [f.account]);
   expect(options.harnessStateDirs).toEqual(["/state", join(f.real, "credentials"), join(f.real, "oauth")]);
+});
+
+// Review of 2026-12-28, round 6: a session that authenticates by a key was
+// granted the operator's credential and refresh-lock directories.
+test("a session whose config authenticates by a key alone gets no login grant", () => {
+  const f = fixture();
+  const model = 'default_model = "m"\n[models.m]\nprovider = "p"\nmodel = "m"\n';
+  const key = `${model}[providers.p]\ntype = "kimi"\napi_key_env = "KIMI_API_KEY"\n`;
+  const signedIn = `${model}[providers.p]\ntype = "kimi"\n[providers.p.oauth]\nstorage = "file"\nkey = "kimi-code"\n`;
+  const service = `${key}[services.moonshot_search.oauth]\nstorage = "file"\nkey = "kimi-code"\n`;
+  const both = [join(f.real, "credentials"), join(f.real, "oauth")];
+  for (const [config, granted] of [
+    [key, []],
+    [key.replace('api_key_env = "KIMI_API_KEY"', 'api_key = "synthetic"'), []],
+    [signedIn, both],
+    [service, both],
+    ["not toml [", both],
+  ] as const) {
+    writeFileSync(join(f.brand, "config.toml"), config);
+    // The variable alone does not replace a login the config names: Kimi reads
+    // it only where the config declares it.
+    for (const env of [{}, { KIMI_API_KEY: "synthetic-key", OPENAI_API_KEY: "synthetic-key" }]) {
+      const options: SandboxOptions = {};
+      grantKimiSessionLogin(options, { HOME: f.standIn, ...env }, f.brand, [f.account]);
+      expect(options.harnessStateDirs ?? []).toEqual([...granted]);
+    }
+  }
 });
 
 test("a launch without a sandbox is left alone", () => {

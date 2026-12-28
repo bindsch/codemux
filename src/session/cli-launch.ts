@@ -12,6 +12,7 @@ import {
 } from "../claude-project-config.js";
 import { assertHarnessSupported } from "../cli-runtime.js";
 import { assertClineToolVersion } from "../cline-experiment-policy.js";
+import { launchNeedsVersion } from "../launch/version-required.js";
 import {
   createCodexSessionProviderHome,
   openCodexSessionProviderHome,
@@ -199,7 +200,7 @@ export async function prepareSessionLaunch({
     autonomy,
     Boolean(options.sandbox),
     passthroughEnv,
-    sessionSupport.floor
+    sessionSupport.floor, undefined, launchNeedsVersion(runLike)
   );
   if (codexCatalogBinary !== null) assertCodexNoToolsCatalogVersion(harnessVersion);
   if (agentId === "cline" && runLike.tools === "none") assertClineToolVersion(harnessVersion);

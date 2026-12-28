@@ -23,8 +23,12 @@ test("no source file loads a macOS library by a bare name", () => {
   expect(bare).toEqual([]);
 });
 
+// `/usr/bin/cc` exists on every Mac; without the developer tools it opens an
+// install dialog. `xcode-select -p` fails there and opens nothing.
 const cc = "/usr/bin/cc";
-test.skipIf(process.platform !== "darwin" || !existsSync(cc))("a libSystem.B.dylib in the working directory is not run", async () => {
+const hasCompiler = process.platform === "darwin" && existsSync(cc) &&
+  Bun.spawnSync(["/usr/bin/xcode-select", "-p"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+test.skipIf(!hasCompiler)("a libSystem.B.dylib in the working directory is not run", async () => {
   const project = mkdtempSync(join(tmpdir(), "codemux-planted-library-"));
   try {
     writeFileSync(join(project, "p.c"), '#include <stdio.h>\n__attribute__((constructor)) static void ran(void) { fputs("PLANTED\\n", stderr); }\n' +

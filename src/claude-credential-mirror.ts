@@ -33,6 +33,16 @@ function removeStaleCredentialCopy(configDir: string): void {
   }
 }
 
+/** Whether `text` is a copy copyClaudeCredentialMirror wrote: the one key,
+ * with an empty refresh token. Claude itself stores a refresh token. */
+export function isClaudeCredentialMirror(text: string): boolean {
+  try {
+    const value = JSON.parse(text) as Record<string, unknown> | null;
+    return value !== null && typeof value === "object" && Object.keys(value).join() === "claudeAiOauth" &&
+      (value.claudeAiOauth as { refreshToken?: unknown } | null)?.refreshToken === "";
+  } catch { return false; }
+}
+
 /**
  * On non-macOS platforms, read once and copy only claudeAiOauth without
  * refresh capability or co-stored MCP credentials. Bound the read and reject

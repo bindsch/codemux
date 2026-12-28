@@ -178,7 +178,9 @@ prints one row per harness × probe. A row is `PASS`, `FAIL`, `SKIP`, or
   usage limit`. The runner checks later stderr lines even after the
   report's warning limit is full; only the last non-Warning stderr line decides (blank lines and
   `Running with` banners are not counted), so a refusal followed by other
-  output stays a FAIL. Quota warnings that allow
+  output stays a FAIL. The exceptions are fixed lines about the refused run
+  itself, such as the `Error: command failed unexpectedly.` that Cursor prints
+  on the line after its usage-limit refusal. Quota warnings that allow
   execution and unrelated harness failures do not qualify. A skip is not a passing probe;
   rerun after quota resets before claiming coverage of that probe.
 - Harness `Warning:` stderr lines are kept in the row's note. A stale-version

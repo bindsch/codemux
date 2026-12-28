@@ -36,6 +36,12 @@ export function usesOperatorLogin(options: SandboxOptions | undefined, env: Node
   // then uses a key is its own business inside the home it is given. No
   // settings file, marker or environment variable changes this (2.3.0).
   if (options?.agentId === "agy") return true;
+  // A provider override replaces the login: the launch sends its requests to
+  // the override's endpoint with the override's key, so nothing of the
+  // operator's sign-in is granted. The flag comes from codemux's own
+  // environment, which a sandboxed agent cannot write. (agy above has no
+  // override.)
+  if (options?.providerOverride === true) return false;
   return options?.agentId === "claude" && !env.ANTHROPIC_BASE_URL?.trim() &&
     !["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
       .some((name) => deliveredCredential(options, env, name));

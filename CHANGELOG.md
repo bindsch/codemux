@@ -13,6 +13,42 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.3.5] - 2026-12-28
+
+### Fixed
+
+- `session --harness-home`: a directory used first with the operator's login and then with a provider override kept the login that the first session linked, so the second one could still reach it. This held for Kimi, Codex, Cursor, Droid, Gemini, OpenCode, Pi and Aider, and for the access-token copies of Qwen and, on Linux, Claude. codemux now records each link and copy it makes, removes the recorded ones when such a session starts, and makes them again for the next session on the login. It removes nothing that it did not record. An unrecorded entry that leads to the operator's login, or that has the form of codemux's own copy, refuses the session with its path. Links and copies that 2.3.4 and older made have no record, so delete them by hand once. A link from those versions is not recognized when the operator's login file was replaced or moved since; see [caller-owned session homes](https://github.com/bindsch/codemux/blob/main/docs/isolation.md#caller-owned-session-homes).
+
+- On Linux without a runtime directory the run slots were in `/tmp/codemux-run-slots-<uid>`. Another local user could create that name first, and this user's runs then launched without the cap. The slots are in `~/.local/state/codemux/run-slots/<host name>/` there now, under the account's home from the user database. The runtime directory (`/run/user/<uid>`) still comes first, and `CODEMUX_RUN_SLOT_DIR` still names another one.
+
+- A sandboxed Kimi session on a provider override was granted the operator's Kimi credential and refresh-lock directories when `HOME` was not the account home and its Kimi directory linked them there. The override's key authenticates such a session, so it no longer gets them. The same holds for a session whose Kimi `config.toml` authenticates by a key (`api_key` or `api_key_env`) and names no `oauth` credential. A `KIMI_API_KEY` in the environment does not count alone, because Kimi reads it only where the config names it.
+
+- Every Gemini `--experiment-mcp` run was refused as "pinned to installed version 0.60.0", also with 0.60.0 installed, because codemux never read the installed version on that path. It reads it now as the launch check of other harnesses does, with one retry after a timeout, and the refusal of another release names the version found.
+
+- A Cline `--experiment-mcp` run whose experiment server had already failed could still send the prompt to the model, because the prompt was in a file that Cline could read from its first moment. codemux now checks the server right before it starts Cline, and does not start it after a failure.
+
+- An experiment run on Kimi accepted a session log without any message record as complete, also one that Kimi 2.5.2 or older wrote and that was cut off before its first message. Such a log is accepted only when its metadata line holds the two protocol versions that Kimi 2.6.0 and newer write; those releases write no message records. Any other fails with `harness_log_missing`.
+
+- A stop could wait forever for a child that SIGKILL does not end, for example one blocked in the kernel. The macOS process-group read, the interactive wait of `run` and `tui`, the end of a session, and the close of the Pi experiment server now give up a few seconds after the SIGKILL. After such a wait gave up, codemux (or Pi) still did not exit while the child, or a process that had inherited its output pipe, stayed alive. It exits now, also after a captured command, the experiment MCP server, the session check and a live-gate probe.
+
+- codemux took a file at `.gemini/.codemux-antigravity-unified-session` in a `--harness-home` directory for its own record when the file was empty or held three numbers, and could replace it. The record now starts with a line that names codemux, and nothing else is replaced. A record of version 2.3.3 still counts when it names the sign-in method file exactly.
+
+- When codemux creates a directory in an agy home, an OpenHands session home, a `--harness-home` directory, or a home that gets the keychain link, or Kimi's refresh-lock directory, the mode now comes from the `mkdir` itself. A `chmod` by path followed it, so a link put in the directory's place in between had its target's mode changed.
+
+- An `--experiment-mcp` run whose version probe timed out twice (an overloaded machine) ended as an experiment failure with exit 1. Codex with `--tools none` at writable autonomy, and Cline with `--tools none` under `CODEMUX_ALLOW_UNTESTED_HARNESS=1`, refused such a timeout as an unverified harness. All of them exit 75 now, as other launches that need a known version do, also when the cleanup after the timeout fails. The recording of such a run names the timeout with the new failure code `version_probe_timeout`, not `protocol`.
+
+- `doctor` gave usagemux 5 s more than a launch does (65 s at the default quota timeout), so it could call a usage reading healthy that a launch times out on. It gives the launch's own timeout now. Where doctor waits longer because the provider is known to be slow, an answer after the launch's timeout is reported as one a launch may not get. It also says that `usagemux --version` did not answer in time, where it named an exit code.
+
+- At macOS background priority these reads still had their unscaled time limits: `usagemux --version` (10 s, which now also gets one retry), `doctor`'s sandbox test command and its spend check, the usage read after a Cline session, the cost read after a Codex run, and the wait of Codex and Kimi experiments for the native call ID. They are multiplied by 4 there now, as `docs/harnesses.md` says of internal limits.
+
+- The refusal of an agy home whose sign-in method file is not codemux's now gives the reason that applies: the file is not the empty one codemux makes, or codemux has no record of making it. Before, it named a missing record in both cases.
+
+- The usage check after a run-slot wait could still run past the run's time limit when codemux moved to background priority between setting time aside and the query. One reading of the priority now covers the whole check.
+
+- `--print-sandbox` left out `--keep-env CODEMUX_RUN_SLOTS` in a scrubbed sandbox when `CODEMUX_RUN_SLOTS=0` was set or `runSlots` was configured, although the real run passes it. The preview now shows it.
+
+- `make live-gate` reported a Cursor run that was refused for a used-up limit as FAIL, because Cursor 2026.12.23 prints `Error: command failed unexpectedly.` after the refusal. That line, directly after that refusal, now keeps the SKIP.
+
 ## [2.3.4] - 2026-12-28
 
 ### Security

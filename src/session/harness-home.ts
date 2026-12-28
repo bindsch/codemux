@@ -1,16 +1,18 @@
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
-import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, symlinkSync, type Stats } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { linkSync, lstatSync, readdirSync, readlinkSync, realpathSync, symlinkSync, type Stats } from "node:fs";
+import { makePrivateDirectory, tightenOwnDirectory } from "../own-directory.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { UsageRefusalError } from "../validation.js";
 import type { AgentId } from "../types.js";
 import type { SessionPrivateHome } from "./private-home-types.js";
 import { settledPrivateHomePath } from "./private-home-key.js";
 import { scodeDefaultBlockedPaths } from "../launch/scode-default-blocks.js";
 import { canonicalSandboxBlockPath } from "./registry/format.js";
-import { copyClaudeCredentialMirror } from "../claude-credential-mirror.js";
+import { copyClaudeCredentialMirror, isClaudeCredentialMirror } from "../claude-credential-mirror.js";
 import { claudeSecureStorageEnv } from "../claude-login.js";
-import { qwenLoginPath, writeQwenAccessOnlyLogin } from "../qwen-access-login.js";
+import { isQwenAccessOnlyLogin, qwenLoginPath, writeQwenAccessOnlyLogin } from "../qwen-access-login.js";
 import { linkAgyLogin } from "../agy-auth.js";
+import { recordLogin, withdrawLogin } from "../home-login-withdraw.js";
 import { copyKimiAuthState, registerKimiPrivateHome } from "../kimi-auth-state.js";
 import { linkKimiOauthDirectory, KIMI_OAUTH_DIRECTORY } from "../kimi-oauth-link.js";
 import { seedKimiCallerConfig } from "./kimi-caller-config.js";
@@ -81,13 +83,13 @@ export function validateHarnessHome(path: string, cwd: string, blockedPaths: rea
 function privateDirectory(path: string): void {
   checkedPath(path);
   const before = info(path);
-  if (before === null) mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (before === null) makePrivateDirectory(path, true);
   const stat = info(path);
   if (stat === null || !stat.isDirectory() || !owned(stat)) {
     refuse("requires an owned directory without symlinks");
   }
   checkedPath(path);
-  chmodSync(path, 0o700);
+  tightenOwnDirectory(path);
 }
 
 /** No symlink fallback: the sandbox must never reopen the real login path. */
@@ -145,7 +147,9 @@ type HomeEnvironment = Readonly<Record<string, string | undefined>>;
 type HomeAgent = AgentId;
 type Login = { source: string; destination: string; required: boolean };
 /** An access-token-only login codemux rebuilds from `source` on every launch. */
-type Mirror = { source: string; directory: string; write: (source: string, directory: string) => void };
+type Mirror = { source: string; directory: string; write: (source: string, directory: string) => void;
+  /** Whether a file's text is one `write` made. */
+  wrote: (text: string) => boolean };
 type Recipe = {
   environment: Record<string, string>; omissions?: readonly string[]; logins: Login[];
   needsKey?: boolean; flags?: Record<string, string>;
@@ -217,7 +221,7 @@ function homeRecipe(agent: HomeAgent, dir: string, source: string, env: HomeEnvi
       return { environment: { CLAUDE_CONFIG_DIR: dir,
         ...(agent === "claude" && process.platform !== "darwin" ? { CLAUDE_SECURESTORAGE_CONFIG_DIR: dir } : {}) }, logins: [],
         mirrors: agent === "zai" || process.platform === "darwin" ? [] : [{ source: join(source, ".credentials.json"), directory: dir,
-          write: (from, to) => copyClaudeCredentialMirror(to, from, "--harness-home session") }] };
+          write: (from, to) => copyClaudeCredentialMirror(to, from, "--harness-home session"), wrote: isClaudeCredentialMirror }] };
     // Codex 0.166.0 bin/codex: "CODEX_HOME", "auth.json", 'cli_auth_credentials_store = "file"'.
     case "codex":
       return { environment: { CODEX_HOME: join(dir, ".codex") }, logins: same(source, join(dir, ".codex"), ["auth.json"]) };
@@ -295,7 +299,7 @@ function homeRecipe(agent: HomeAgent, dir: string, source: string, env: HomeEnvi
     case "qwen": return { environment: { QWEN_HOME: join(dir, ".qwen"), QWEN_RUNTIME_DIR: join(dir, ".qwen", "runtime") },
       omissions: ["QWEN_CODE_SYSTEM_SETTINGS_PATH", "QWEN_CODE_SYSTEM_DEFAULTS_PATH"], logins: [],
       mirrors: [{ source: qwenLoginPath(root("QWEN_HOME", join(source, ".qwen"))), directory: join(dir, ".qwen"),
-        write: (from, to) => writeQwenAccessOnlyLogin(from, to) }] };
+        write: (from, to) => writeQwenAccessOnlyLogin(from, to), wrote: isQwenAccessOnlyLogin }] };
   }
 }
 
@@ -354,6 +358,27 @@ function writeMirror(mirror: Mirror): void {
   mirror.write(mirror.source, mirror.directory);
 }
 
+const mirrorPath = (mirror: Mirror): string => join(mirror.directory, basename(mirror.source));
+
+/** A launch on a provider override in a home an earlier launch put the
+ * operator's login into: the links and copies that codemux recorded are
+ * removed, and the next launch with the login makes them again. A key in the
+ * environment alone removes nothing: whether the harness uses it instead of
+ * the login is up to the harness's own configuration (Kimi reads one only
+ * where config.toml names it), so the home keeps a login it may still need. Any other entry stays, and refuses the launch when
+ * it is, or can be, the operator's login (home-login-withdraw.ts). Never
+ * called for agy: no agy launch does without the operator's sign-in
+ * (callerHarnessHomeWithoutLogin). */
+function withdrawLogins(dir: string, recipe: Recipe): void {
+  if (recipe.sharedStore) {
+    const { source, destination } = recipe.sharedStore;
+    withdrawLogin(dir, relative(dir, destination), source, "symlink");
+    withdrawLogin(dir, relative(dir, join(dirname(destination), KIMI_OAUTH_DIRECTORY)), join(dirname(source), KIMI_OAUTH_DIRECTORY), "symlink");
+  }
+  for (const mirror of recipe.mirrors ?? []) withdrawLogin(dir, relative(dir, mirrorPath(mirror)), mirror.source, "copy", mirror.wrote);
+  for (const login of recipe.logins) withdrawLogin(dir, relative(dir, login.destination), login.source, "hardlink");
+}
+
 /** Caller homes never settle to a session key and never belong to cleanup. */
 export function openCallerHarnessHome(input: {
   agent: AgentId; dir: string; cwd: string; blockedPaths: readonly string[];
@@ -363,7 +388,8 @@ export function openCallerHarnessHome(input: {
 }): CallerHarnessHome {
   const dir = validateHarnessHome(input.dir, input.cwd, input.blockedPaths);
   const sourceEnv = { ...(input.sourceEnv ?? process.env) };
-  const apiKeyAuth = input.apiKeyAuth || overrideReplacesLogin(input.agent, input.providerOverride === true);
+  const replaced = overrideReplacesLogin(input.agent, input.providerOverride === true);
+  const apiKeyAuth = input.apiKeyAuth || replaced;
   const recipe = homeRecipe(input.agent, dir, input.sourceHome, sourceEnv, input.cwd, !apiKeyAuth && !input.printOnly);
   if (recipe.needsOverride && !input.providerOverride) {
     refuse(`for '${input.agent}' requires a provider override; ${recipe.needsOverride}`);
@@ -394,14 +420,16 @@ export function openCallerHarnessHome(input: {
     for (const path of directories) privateDirectory(path);
     if (!apiKeyAuth) {
       // An API-key session never links the native login: the caller's own
-      // files at those paths stay untouched and cannot refuse the launch.
+      // files at those paths, and a login an earlier session linked, stay.
+      // Under a provider override they are withdrawn (withdrawLogins).
       if (input.agent === "agy") linkAgyLogin(dir, input.sourceHome, process.platform, "caller");
       if (recipe.sharedStore) {
-        verifySharedStore(recipe.sharedStore);
+        const { sharedStore } = recipe;
+        recordLogin(dir, relative(dir, sharedStore.destination), () => verifySharedStore(sharedStore));
         // The brand home as configured, never the store's resolved parent:
         // `credentials` may itself be a symlink to another directory.
         const operator = dirname(recipe.sharedStore.source), brand = dirname(recipe.sharedStore.destination);
-        linkKimiOauthDirectory(operator, brand);
+        recordLogin(dir, relative(dir, join(brand, KIMI_OAUTH_DIRECTORY)), () => linkKimiOauthDirectory(operator, brand));
         // Held for the process lifetime: the exit write-back resolves the
         // operator home through this registration.
         registerKimiPrivateHome(brand, operator);
@@ -409,9 +437,11 @@ export function openCallerHarnessHome(input: {
         // The signed-in provider and its models, when the caller wrote no config.
         seedKimiCallerConfig(operator, brand);
       }
-      for (const mirror of recipe.mirrors ?? []) writeMirror(mirror);
-      for (const login of recipe.logins) linkHarnessLogin(login.source, login.destination, login.required);
-    }
+      for (const mirror of recipe.mirrors ?? []) recordLogin(dir, relative(dir, mirrorPath(mirror)), () => writeMirror(mirror), true);
+      for (const login of recipe.logins) {
+        recordLogin(dir, relative(dir, login.destination), () => linkHarnessLogin(login.source, login.destination, login.required));
+      }
+    } else if (replaced) withdrawLogins(dir, recipe);
     // After agy's own link: the child's HOME must resolve a default keychain.
     linkAccountKeychain(environment.HOME!);
     prepared = true;

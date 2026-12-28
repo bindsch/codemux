@@ -234,7 +234,7 @@ export function resolveSessionRequest(
     })
   );
   const sandboxOptions = options.sandbox
-    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, sandboxPolicyOverrides), override?.baseUrl))
+    ? asUsage(() => withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, requestedAutonomy, sandboxPolicyOverrides, override !== null), override?.baseUrl))
     : undefined;
   const sandboxTrust = sandboxOptions?.trust ?? "standard";
   // The containment flags the registry records and the resume guard

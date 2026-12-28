@@ -228,11 +228,14 @@ export interface VersionProbeOptions {
   run?: typeof runOutputProbe;
 }
 
+/** The part of a contract the version probe reads. */
+export type VersionProbeSpec = Pick<HarnessContract, "versionArgs" | "pattern" | "versionTimeoutMs" | "versionArgsFor">;
+
 /** The probe with the bound it ran under: what the launch gate reads. Every
  * call starts the binary; no reading is kept between launches. */
 export const probeHarnessVersionBounded = async (
   binary: string,
-  contract: HarnessContract,
+  contract: VersionProbeSpec,
   workdir: string,
   environment: ProbeEnvironment,
   entryName: string,
@@ -272,7 +275,7 @@ export const probeHarnessVersionBounded = async (
 /** The same probe reduced to the version and whether it timed out. */
 export const probeHarnessVersionDetailed = async (
   binary: string,
-  contract: HarnessContract,
+  contract: VersionProbeSpec,
   workdir: string,
   environment: ProbeEnvironment,
   entryName: string,
@@ -287,13 +290,54 @@ export const probeHarnessVersionDetailed = async (
  * and an unparseable answer are both null there). */
 export const probeHarnessVersion = async (
   binary: string,
-  contract: HarnessContract,
+  contract: VersionProbeSpec,
   workdir: string,
   environment: ProbeEnvironment,
   entryName: string
 ): Promise<string | null> =>
   (await probeHarnessVersionDetailed(binary, contract, workdir, environment, entryName))
     .version;
+
+/** What a launch learned about the version of the binary it is about to run. */
+export interface LaunchVersionReading {
+  /** Null when it is unknown: the binary printed none, or was replaced meanwhile. */
+  version: string | null;
+  /** Set when the probe and its retry both timed out. */
+  timeout: VersionProbeTimeoutError | null;
+}
+
+/** The version read of every launch: the gate below, and an experiment that
+ * pins a harness without a run contract (launch/experiment-version.ts). A
+ * probe that did not finish says nothing about the release, so it gets one
+ * more attempt under a longer bound. A binary that was replaced while it
+ * was probed has no known version. */
+export const readLaunchVersion = async (request: {
+  agent: AgentId; binary: string; binaryName: string; workdir: string;
+  contract: VersionProbeSpec; probeEnvironment: ProbeEnvironment; probe?: Pick<VersionProbeOptions, "run">;
+}): Promise<LaunchVersionReading> => {
+  const { agent, binary } = request;
+  const identityBefore = readBinaryIdentity(binary);
+  const probe = (boundFactor?: number) =>
+    probeHarnessVersionBounded(binary, request.contract, request.workdir, request.probeEnvironment, request.binaryName, {
+      ...request.probe,
+      boundFactor,
+    });
+  let reading = await probe();
+  const firstBoundMs = reading.boundMs;
+  if (reading.timedOut) reading = await probe(VERSION_PROBE_RETRY_FACTOR);
+  if (reading.timedOut) {
+    return { version: null, timeout: new VersionProbeTimeoutError(agent, binary, firstBoundMs, reading.boundMs) };
+  }
+  if (binaryChanged(identityBefore, readBinaryIdentity(binary))) {
+    console.warn(
+      `Warning: the ${agent} binary changed while Codemux was reading its version, ` +
+        `so ${reading.version ?? "the reported version"} may not be what runs. scode still ` +
+        `supplies the boundary for autonomy below high.`
+    );
+    return { version: null, timeout: null };
+  }
+  return { version: reading.version, timeout: null };
+};
 
 /** Everything the version gate needs, named rather than positional.
  *
@@ -324,6 +368,11 @@ export interface VersionGateRequest {
    * (design §4.3) enforces floors above the run contracts; `run` never
    * sets this. */
   minimumOverride?: string;
+  /** The launch refuses an unknown version by a rule of its own, after the
+   * gate (launch/version-required.ts). A timeout then fails here with its
+   * own error, whatever `override` says: the later refusal would call the
+   * harness unverified when the machine was only slow. */
+  versionRequired?: boolean;
   /** Replaces the probe's process spawn; tests only. */
   probe?: Pick<VersionProbeOptions, "run">;
 }
@@ -343,37 +392,19 @@ export const assertSupportedHarnessVersion = async (
   const contract = HARNESS_CONTRACTS[agent];
   if (!contract) return null;
 
-  const identityBefore = readBinaryIdentity(binary);
-  const probe = (boundFactor?: number) =>
-    probeHarnessVersionBounded(binary, contract, workdir, request.probeEnvironment, binaryName, {
-      ...request.probe,
-      boundFactor,
-    });
-  let reading = await probe();
-  // A probe that did not finish says nothing about the release: it gets one
-  // more attempt under a longer bound before anything is concluded.
-  const firstBoundMs = reading.boundMs;
-  if (reading.timedOut) reading = await probe(VERSION_PROBE_RETRY_FACTOR);
-  let version = reading.version;
-  if (reading.timedOut) {
-    const timeout = new VersionProbeTimeoutError(agent, binary, firstBoundMs, reading.boundMs);
+  const { version, timeout } = await readLaunchVersion({
+    agent, binary, binaryName, workdir, contract, probeEnvironment: request.probeEnvironment, probe: request.probe,
+  });
+  if (timeout !== null) {
     // Where an unreadable version is refused, a timeout fails with its own
     // exit code; where it only warns (a plain run), so does a timeout.
     const refused = contract.unknownVersion === "refuse" || minimumOverride !== undefined;
-    if (refused && !override) throw timeout;
+    if ((refused && !override) || request.versionRequired === true) throw timeout;
     console.warn(
       `Warning: ${timeout.summary} Codemux cannot confirm its autonomy ` +
         `contract${refused ? ` (${ALLOW_UNTESTED_ENV}=1)` : ""}. Autonomy may not behave as documented.`
     );
     return null;
-  }
-  if (binaryChanged(identityBefore, readBinaryIdentity(binary))) {
-    console.warn(
-      `Warning: the ${agent} binary changed while Codemux was reading its version, ` +
-        `so ${version ?? "the reported version"} may not be what runs. scode still ` +
-        `supplies the boundary for autonomy below high.`
-    );
-    version = null;
   }
 
   if (version === null) {

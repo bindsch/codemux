@@ -184,7 +184,7 @@ export const probeScodeNamespace = async (
       // 162, finding 4): an ambient SCODE_ACCOUNT_FILE must not turn a
       // diagnostic probe into a write to the path it names.
       env: withoutAmbientScodeEnv(process.env as unknown as Record<string, string>),
-      timeoutMs: 10_000,
+      timeoutMs: internalBoundMs(10_000),
     });
     if (result.success) return "pass";
     const output = `${result.stdout}\n${result.stderr}`;

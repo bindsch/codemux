@@ -1,10 +1,10 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
-import { accountHome } from "./account-home.js";
 import { isAbsolute, join } from "node:path";
 import type { BaseAdapter } from "./adapters/base.js";
 import { binaryChanged, readBinaryIdentity } from "./harness-compatibility.js";
 import { MAX_RUN_SLOTS } from "./config.js";
 import { tryExclusiveFlock } from "./flock.js";
+import { runSlotDirectory } from "./run-slot-directory.js";
 import { launchRunRequest, type LaunchOptions } from "./launch.js";
 import { TIMEOUT_EXIT_CODE } from "./process-runner.js";
 import { emptyUsage } from "./result-envelope/common.js";
@@ -25,7 +25,7 @@ export const RUN_SLOTS_ENV = "CODEMUX_RUN_SLOTS";
 /** An absolute directory for the slot files instead of the default: a
  * separate pool (tests, a second set of runs with its own cap). */
 export const RUN_SLOT_DIR_ENV = "CODEMUX_RUN_SLOT_DIR";
-export { MAX_RUN_SLOTS };
+export { MAX_RUN_SLOTS, runSlotDirectory };
 const POLL_MS = 500;
 
 /** The effective slot count: `CODEMUX_RUN_SLOTS` when set and not empty
@@ -49,37 +49,6 @@ export function resolveRunSlots(
     return value;
   }
   return typeof configured === "number" ? configured : null;
-}
-
-/** The slot directory: one per user and machine, never under `$HOME`, so
- * a run with a private HOME (hermetic homes, wrappers) shares the user's
- * one pool. On macOS it sits under the account's home from the user
- * database. Elsewhere it sits on local disk in /tmp, not in the home
- * directory: a home shared over NFS would turn the cap into one pool for
- * every host, and a host that lost its mount would keep its slots locked
- * on the server. */
-export function runSlotDirectory(
-  // From the user database, never from HOME: Bun's os.userInfo().homedir
-  // returns HOME, so private homes would each get their own pool.
-  home: string | null = process.platform === "darwin" ? accountHome() : null,
-  platform: NodeJS.Platform = process.platform,
-  uid: number = process.getuid?.() ?? -1,
-  runtimeDirectory = `/run/user/${uid}`
-): string {
-  if (platform === "darwin") {
-    if (home === null) throw new Error("the account home could not be read from the user database");
-    return join(home, "Library", "Application Support", "codemux", "run-slots");
-  }
-  // The per-user runtime directory (systemd's, on local tmpfs) when it is
-  // ours: no other user can create a name inside it first, as one can in
-  // /tmp to deny the cap.
-  try {
-    const info = lstatSync(runtimeDirectory);
-    if (info.isDirectory() && info.uid === uid) return join(runtimeDirectory, "codemux-run-slots");
-  } catch {
-    // None: /tmp below.
-  }
-  return `/tmp/codemux-run-slots-${uid}`;
 }
 
 /** `CODEMUX_RUN_SLOT_DIR` when it is set to an absolute path, else
@@ -362,8 +331,9 @@ export async function launchInRunSlot(
   if (slots === null) {
     // An exempt run (CODEMUX_RUN_SLOTS=0 inherited from a parent holding a
     // slot) passes the exemption on, so a scrubbing sandbox keeps it for
-    // the next level too.
-    const exempt = !options.printSandbox && resolved === null && isExemptValue(environment[RUN_SLOTS_ENV]);
+    // the next level too. A preview under a cap takes no slot, but prints
+    // the command of a run that holds one.
+    const exempt = resolved !== null || isExemptValue(environment[RUN_SLOTS_ENV]);
     return launch(adapter, request, { ...options, ...(await preflight({ waited: false, timeoutMs: options.timeoutMs })), runSlotHeld: exempt });
   }
   const startedAt = now();

@@ -28,8 +28,17 @@ export function createPiMcpStdioTransport(
     for (const waiter of pending.values()) { waiter.cleanup(); waiter.reject(new Error("pi MCP transport closed")); }
     pending.clear();
     canceled.clear();
-    const timer = setTimeout(() => { child.kill("SIGKILL"); }, 1000);
-    child.once("close", () => { clearTimeout(timer); resolve(); });
+    // The close ends 5 s after the SIGKILL even when the server does not,
+    // and then neither the server nor its pipes keep Pi from exiting.
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const abandon = (): void => {
+      input.destroy();
+      child.stdout!.destroy();
+      child.unref();
+      resolve();
+    };
+    const timer = setTimeout(() => { child.kill("SIGKILL"); giveUp = setTimeout(abandon, 5000); }, 1000);
+    child.once("close", () => { clearTimeout(timer); clearTimeout(giveUp); resolve(); });
     input.end();
     child.kill("SIGTERM");
   });

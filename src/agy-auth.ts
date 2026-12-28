@@ -1,10 +1,11 @@
 import {
-  chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readlinkSync,
+  closeSync, existsSync, fchmodSync, lstatSync, openSync, readlinkSync,
   realpathSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { readFileBytesBounded } from "./file-io.js";
 import { NATIVE_LOGIN_PATHS, nativeLoginPaths } from "./native-login-paths.js";
+import { makePrivateDirectory } from "./own-directory.js";
 import { UsageRefusalError } from "./validation.js";
 
 export const AGY_NATIVE_PATHS = NATIVE_LOGIN_PATHS;
@@ -32,15 +33,14 @@ export type AgyHomeOwner = "codemux" | "caller";
 export function ensureAgyLinkParent(home: string, relative: string): void {
   // The home itself is the caller's trusted root; only what lies under it
   // can have been replaced by the child.
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+  makePrivateDirectory(home, true);
   let current = home;
   for (const part of dirname(relative).split(sep).filter((name) => name !== "" && name !== ".")) {
     current = join(current, part);
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat === undefined) {
       try {
-        mkdirSync(current, { mode: 0o700 });
-        chmodSync(current, 0o700); // a umask can strip the owner's own bits
+        makePrivateDirectory(current);
         continue;
       }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
@@ -59,7 +59,7 @@ function replaceEmptyDirectory(to: string, from: string): boolean {
   try { symlinkSync(from, to); return true; }
   catch {
     // Put the empty directory back: the home is left as it was found.
-    try { mkdirSync(to, { mode: 0o700 }); } catch { /* the caller reports the missing entry */ }
+    try { makePrivateDirectory(to); } catch { /* the caller reports the missing entry */ }
     return false;
   }
 }
@@ -201,9 +201,13 @@ function readOwnMarkerRecord(home: string): string {
     maxBytes: 256, label: "agy sign-in method record", noFollow: true }).toString("utf8");
 }
 
-/** What fileIdentity writes, or nothing (a launch that ended between the
- * record's creation and its write). */
-const OWN_RECORD = /^(?:\d+:\d+:\d+)?$/;
+/** The first line of a record. Codemux takes an entry for its own record
+ * only when it starts with this line: an empty file, or one that merely
+ * looks like three numbers, can be the caller's. */
+const RECORD_HEADER = "codemux wrote this file: it names the empty antigravity-unified-session file codemux made beside it, so that codemux may remove that file later";
+/** The rest of a record: what fileIdentity writes, or a part of it when a launch ended during the write. */
+const RECORD_REST = /^[\d:]*\n?$/;
+const isOwnRecord = (text: string): boolean => text.startsWith(`${RECORD_HEADER}\n`) && RECORD_REST.test(text.slice(RECORD_HEADER.length + 1));
 
 /** Record in a caller-owned home that codemux made the marker there. An
  * earlier record is replaced; an entry at its path that is not a record is
@@ -213,15 +217,20 @@ function recordOwnMarker(home: string, marker: string): void {
   const record = join(home, AGY_UNIFIED_SESSION_RECORD);
   try {
     if (lstatSync(record, { throwIfNoEntry: false }) !== undefined) {
-      if (!OWN_RECORD.test(readOwnMarkerRecord(home))) return;
+      if (!isOwnRecord(readOwnMarkerRecord(home))) return;
       rmSync(record, { force: true });
     }
-    createOwnFile(record, fileIdentity(marker));
+    createOwnFile(record, `${RECORD_HEADER}\n${fileIdentity(marker)}\n`);
   } catch { /* the marker then counts as the home's own */ }
 }
 
 function madeByCodemux(home: string, marker: string): boolean {
-  try { return readOwnMarkerRecord(home) === fileIdentity(marker); }
+  try {
+    const record = readOwnMarkerRecord(home), identity = fileIdentity(marker);
+    // Version 2.3.3 wrote the identity alone. Such a record counts only when
+    // it names this very file; then it is codemux's beyond doubt.
+    return record === `${RECORD_HEADER}\n${identity}\n` || record === identity;
+  }
   catch { return false; }
 }
 
@@ -237,9 +246,10 @@ function clearUnifiedSessionMarker(home: string, from: string, owner: AgyHomeOwn
   // Checked before the removal, so it never happens outside the home.
   ensureAgyLinkParent(home, AGY_UNIFIED_SESSION_MARKER);
   if (!left.isFile() || left.size !== 0 || (owner === "caller" && !madeByCodemux(home, to))) {
+    const why = !left.isFile() || left.size !== 0 ? "it is not the empty file codemux makes there" : "codemux has no record of making it";
     throw new UsageRefusalError(
       `cannot use the agy home: the entry at ${to} selects a sign-in method the operator does not use (${from} is not there), ` +
-      "and codemux has no record of making it, so it never deletes it; remove it or use another home");
+      `and ${why}, so codemux never deletes it; remove it or use another home`);
   }
   rmSync(to, { force: true });
   if (owner === "caller") rmSync(join(home, AGY_UNIFIED_SESSION_RECORD), { force: true });

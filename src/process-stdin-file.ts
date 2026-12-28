@@ -30,7 +30,9 @@ export interface StdinCarrierOptions {
   /** The adapter's `stdinFromFile`: the child's stdin is a regular file
    * that holds `stdinInput`, not a pipe codemux writes to. */
   stdinFile?: boolean;
-  stdoutSink?: { start?: unknown };
+  /** `beforeFileInput` is a protocol sink's own check that the input may be
+   * delivered; it throws when it may not. */
+  stdoutSink?: { start?: unknown; beforeFileInput?(): void };
 }
 
 /** An open read-only descriptor on an unnamed regular file that holds
@@ -62,12 +64,20 @@ export function openUnnamedInputFile(input: string, parent: string = tmpdir()): 
  * With the file carrier nothing is written to the child after the spawn,
  * so the runner's protocol writer has no pipe (a protocol sink whose only
  * write is this same input, Cline's experiment run, is served by the file).
+ * The child can read the file from its first moment, so such a sink cannot
+ * withhold the input in its `start`. It decides here, before the file exists,
+ * and a refusal ends the run without a child. No other code of this process
+ * runs between that check and `start`: the spawn is synchronous.
  */
 export function withSpawnStdin<T>(options: StdinCarrierOptions, spawn: (stdin: SpawnStdin) => T): T {
   if (options.stdinFile !== true || options.stdinInput == null) {
     return spawn(options.stdinInput != null || Boolean(options.stdoutSink?.start) ? "pipe" : "ignore");
   }
   if (options.stdinRepeats === true) throw new Error("a repeating stdin block cannot ride the file carrier");
+  if (options.stdoutSink?.start) {
+    if (!options.stdoutSink.beforeFileInput) throw new Error("the file carrier needs the protocol sink's check of its input");
+    options.stdoutSink.beforeFileInput();
+  }
   const descriptor = openUnnamedInputFile(options.stdinInput);
   try {
     return spawn(descriptor);

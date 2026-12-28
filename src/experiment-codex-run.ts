@@ -54,6 +54,8 @@ export class ExperimentCodexRun implements StdoutSink {
   get hasEvidence(): boolean { return this.state?.evidence.hasThread ?? false; }
   get failureError(): ExperimentFailure | null { return this.state?.relay.failureError ?? null; }
   get model(): string | undefined { return this.selection?.model; }
+  /** prepare() refuses an unknown version when it serves a catalog. */
+  get needsVersion(): boolean { return this.selection !== undefined; }
   get capturedOutput(): string { return this.resultJson ? this.capture : this.wireStarted ? this.fold.finish() : ""; }
 
   start(write: (text: string) => void, end: () => void, abort: () => void): void {

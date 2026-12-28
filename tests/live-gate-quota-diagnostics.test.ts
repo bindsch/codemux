@@ -173,3 +173,28 @@ test("a refused Cursor run keeps its quota refusal through the result parser's n
     "codemux: could not send SIGKILL to child 38440: kill() failed: EPERM: Operation not permitted",
   ]) expect(isQuotaRefusalTrailer(line), line).toBe(false);
 });
+
+test("Cursor's own failure line directly after its usage-limit refusal keeps the SKIP, and nowhere else (Cursor 2026.12.23)", async () => {
+  const cursorRefusal = "ActionRequiredError: You've hit your usage limit You've saved $350 on API model usage this month.";
+  const failed = "Error: command failed unexpectedly.";
+  const runner = new ProbeRunner();
+  const probe = async (agent: string, lines: string[]) => quotaRefusalIn(await runner.run([process.execPath, "-e",
+    `for (const line of ${JSON.stringify(lines)}) console.error(line); process.exit(1);`, "--", "-a", agent], "OK", 5));
+  const label = "the provider refused the run: usage limit reached";
+  expect(await probe("cursor", [cursorRefusal, failed])).toBe(label);
+  expect(await probe("cursor", [cursorRefusal, failed,
+    "codemux: cursor printed no result line, so this --result-json run carries no codemux block"])).toBe(label);
+  for (const [agent, lines] of [
+    // Another harness, or another refusal.
+    ["claude", [cursorRefusal, failed]],
+    ["cursor", [refusal, failed]],
+    // Not directly after the refusal, or without one.
+    ["cursor", [cursorRefusal, "Warning: slow", failed]],
+    ["cursor", [cursorRefusal, failed, failed]],
+    ["cursor", [failed]],
+    // Not the exact line, or followed by a failure.
+    ["cursor", [cursorRefusal, `${failed} Exit code 2`]],
+    ["cursor", [cursorRefusal, failed, "panic: runtime error"]],
+  ] as [string, string[]][]) expect(await probe(agent, lines), JSON.stringify([agent, lines])).toBeNull();
+  expect(isQuotaRefusalTrailer(failed)).toBe(false);
+}, 60_000);

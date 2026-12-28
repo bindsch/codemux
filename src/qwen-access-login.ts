@@ -56,6 +56,12 @@ export function writeQwenAccessOnlyLogin(source: string, directory: string, now:
   writePrivateFile(directory, QWEN_LOGIN_FILE, `${JSON.stringify(login)}\n`);
 }
 
+/** Whether `text` is a login writeQwenAccessOnlyLogin wrote. */
+export function isQwenAccessOnlyLogin(text: string): boolean {
+  try { return (JSON.parse(text) as { refresh_token?: unknown } | null)?.refresh_token === QWEN_ACCESS_ONLY_REFRESH_TOKEN; }
+  catch { return false; }
+}
+
 export function qwenLoginPath(brandHome: string): string {
   return join(brandHome, QWEN_LOGIN_FILE);
 }

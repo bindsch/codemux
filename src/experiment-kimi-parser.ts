@@ -28,6 +28,17 @@ interface Step {
   lateContent?: boolean;
 }
 
+/** Kimi 2.6.0 and newer, seen up to 2.11.0, write both versions as
+ * `<major>.<minor>`, from 1.5 on. A value of another form, a protocol below
+ * 1.5, or a minimum above the protocol is no metadata line of theirs. */
+function metadataOfMessageFreeLog(line: JsonObject): boolean {
+  const [protocol, minimum] = [line.protocol_version, line.min_protocol_version].map((value) => {
+    const parts = typeof value === "string" ? /^(\d{1,4})\.(\d{1,4})$/.exec(value) : null;
+    return parts === null ? null : Number(parts[1]) * 10_000 + Number(parts[2]);
+  });
+  return protocol != null && minimum != null && protocol >= 10_005 && minimum <= protocol;
+}
+
 export class KimiWireParser {
   readonly calls: KimiNativeCall[] = [];
   private byId = new Map<string, KimiNativeCall>();
@@ -37,9 +48,13 @@ export class KimiWireParser {
   private assistants: JsonObject[] = [];
   private inventorySeen = false;
   /** `agent.message.appended` records seen, of any role. Kimi 2.6.0 stopped
-   * writing them; a log with none is verified from its loop events alone
-   * (the `messageRecords === 0` branch of `finish`, with `loopOnlyCall`). */
+   * writing them; such a log is verified from its loop events alone (the
+   * `messageRecords === 0` branch of `finish`, with `loopOnlyCall`). */
   private messageRecords = 0;
+  /** Whether the log's metadata line is one Kimi 2.6.0 or newer writes: it
+   * carries `min_protocol_version`, which 2.5.2 and older never wrote. The
+   * `protocol_version` alone does not tell them apart: both write "1.5". */
+  private writtenWithoutMessages = false;
 
   constructor(private readonly server: string, private readonly toolNames: () => ReadonlySet<string>,
     private readonly record: ExperimentRecord, private readonly toolDefinitions: () => readonly JsonObject[] | undefined,
@@ -72,7 +87,9 @@ export class KimiWireParser {
 
   accept(line: JsonObject): void {
     if (line.agentId !== undefined && line.agentId !== "main") throw new ExperimentFailure(Code.Protocol, "Unexpected Kimi subagent wire evidence");
-    if (line.type === "llm.tools_snapshot") {
+    if (line.type === "metadata") {
+      this.writtenWithoutMessages = metadataOfMessageFreeLog(line);
+    } else if (line.type === "llm.tools_snapshot") {
       const expected = this.names();
       const actual = Array.isArray(line.tools) ? line.tools.map((tool: unknown) => kimiObject(tool)?.name) : [];
       if (!expected.size || actual.length !== expected.size || new Set(actual).size !== actual.length || actual.some((name: unknown) => typeof name !== "string" || !expected.has(name))) {
@@ -268,12 +285,13 @@ export class KimiWireParser {
         (step.usageRecords !== 1 && !(isTimedOutFinal(step) && step.usage === undefined))))) {
       throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi wire log requires a completed step and exactly one usage record per turn");
     }
-    // The wire log names no Kimi version, so the log's own shape decides.
-    // A log from Kimi 2.5.2 or older that was cut off before its first
-    // message record takes this path too and gets the loop-only checks.
-    // A run that crashed fails on the harness's exit status; a run cut off
-    // by its timeout is accepted on what its loop events show.
+    // Only a log whose metadata line is one of Kimi 2.6.0 or newer may hold no
+    // message record. An older log without them was cut off, and a log without
+    // that line states nothing: neither is evidence.
     if (this.messageRecords === 0) {
+      if (!this.writtenWithoutMessages) {
+        throw new ExperimentFailure(Code.HarnessLogMissing, "Kimi wire log holds no message record, and its metadata line is not one of Kimi 2.6.0 or newer, which writes none");
+      }
       for (const step of completed) for (const call of step.calls) loopOnlyCall(call, this.record);
       this.verified = completed;
       return;

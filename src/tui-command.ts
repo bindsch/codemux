@@ -181,7 +181,7 @@ export function registerTuiCommand(
             ? undefined
             : resolvedEffort;
         const sandboxOptions = options.sandbox
-          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, sandboxPolicyOverrides), adapter.providerOverride()?.baseUrl)
+          ? withProviderNetTargets(resolveSandboxOptionsForAgent(agentId, sandboxAutonomy, sandboxPolicyOverrides, adapter.providerOverride() !== null), adapter.providerOverride()?.baseUrl)
           : undefined;
 
         // The whole request validates before any availability check, the

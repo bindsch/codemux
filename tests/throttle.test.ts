@@ -169,6 +169,10 @@ describe("no call site reads a raw internal bound", () => {
     SIGNALED_PEER_WAIT_MS: ["process-runner-exit.ts"],
     USAGEMUX_SHUTDOWN_GRACE_MS: ["usage.ts"],
     USAGEMUX_TEARDOWN_MS: ["usage.ts"],
+    USAGEMUX_VERSION_TIMEOUT_MS: ["usage.ts"],
+    CLINE_HISTORY_TIMEOUT_MS: ["session/cline-history.ts"],
+    COST_READ_TIMEOUT_MS: ["codex-native-cost.ts"],
+    CALL_ID_TIMEOUT_MS: ["experiment-codex.ts", "experiment-kimi.ts"],
   };
   const root = join(import.meta.dir, "../src");
   const files = (readdirSync(root, { recursive: true }) as string[]).filter((name) => name.endsWith(".ts"));
@@ -185,6 +189,17 @@ describe("no call site reads a raw internal bound", () => {
       expect(users.map((file) => file.replaceAll("\\", "/")).sort()).toEqual([...allowed].sort());
     });
   }
+
+  test("no external command runs under a bound written as a number", () => {
+    // Linux only, where nothing is scaled; and a field of OpenHands' own file.
+    const known = ["src/run-slot-directory.ts", "src/session/openhands-home.ts"];
+    const repository = join(root, "..");
+    const users = ["src", "scripts"].flatMap((folder) =>
+      (readdirSync(join(repository, folder), { recursive: true }) as string[]).filter((name) => name.endsWith(".ts"))
+        .map((name) => `${folder}/${name.replaceAll("\\", "/")}`))
+      .filter((file) => /\b(timeout|timeoutMs)(: | = |: [\w.]+ \?\? )[1-9]/.test(readFileSync(join(repository, file), "utf8")));
+    expect(users.sort()).toEqual(known);
+  });
 
   test("every allowed file passes the constant to the bound helper or only declares it", () => {
     for (const [name, allowed] of Object.entries(RAW)) {

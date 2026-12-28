@@ -292,3 +292,58 @@ test("an earlier record of codemux's own is replaced when it makes the marker ag
   mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
   expect(existsSync(to)).toBe(false);
 });
+
+// Review of 2026-12-28, edges 3: an empty file, or one that looks like
+// "1:2:3", was taken for codemux's own record and replaced.
+test.each(["", "1:2:3", "notes of the caller", "codemux"])("a caller's file at the record's path is kept: %p", (content) => {
+  const { source, privateHome, to } = homes("");
+  mkdirSync(join(privateHome, ".gemini"));
+  const record = join(privateHome, AGY_UNIFIED_SESSION_RECORD);
+  writeFileSync(record, content);
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  expect(readFileSync(record, "utf8")).toBe(content);
+  // Without a record the marker counts as the home's own: refused, not removed.
+  unlinkSync(join(source, AGY_UNIFIED_SESSION_MARKER));
+  expect(() => mirrorAgyUnifiedSessionMarker(privateHome, source, "caller")).toThrow("codemux has no record of making it");
+  expect(existsSync(to)).toBe(true);
+  expect(readFileSync(record, "utf8")).toBe(content);
+});
+
+test("a record names codemux and its purpose, and one from an earlier marker is replaced", () => {
+  const { source, privateHome, to } = homes("");
+  const record = join(privateHome, AGY_UNIFIED_SESSION_RECORD);
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  const first = readFileSync(record, "utf8");
+  expect(first).toStartWith("codemux wrote this file: ");
+  unlinkSync(to);
+  writeFileSync(join(privateHome, "other"), ""); // so the new marker is another file
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  unlinkSync(join(source, AGY_UNIFIED_SESSION_MARKER));
+  mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+  expect(existsSync(to)).toBe(false);
+  expect(existsSync(record)).toBe(false);
+});
+
+test("a record in the form of version 2.3.3 counts only when it names this marker exactly", () => {
+  for (const exact of [true, false]) {
+    const { source, privateHome, to } = homes(null);
+    mkdirSync(join(privateHome, ".gemini"));
+    writeFileSync(to, "", { mode: 0o600 });
+    const stat = lstatSync(to, { bigint: true });
+    writeFileSync(join(privateHome, AGY_UNIFIED_SESSION_RECORD), `${stat.dev}:${stat.ino}:${stat.mtimeNs + (exact ? 0n : 1n)}`);
+    if (exact) mirrorAgyUnifiedSessionMarker(privateHome, source, "caller");
+    else expect(() => mirrorAgyUnifiedSessionMarker(privateHome, source, "caller")).toThrow("no record of making it");
+    expect(existsSync(to)).toBe(!exact);
+  }
+});
+
+test("in a home codemux manages, the refusal says what the entry is, not that a record is missing", () => {
+  const { source, privateHome, to } = homes(null);
+  mkdirSync(join(privateHome, ".gemini"));
+  writeFileSync(to, "content");
+  let message = "";
+  try { mirrorAgyUnifiedSessionMarker(privateHome, source); } catch (error) { message = (error as Error).message; }
+  expect(message).toContain("it is not the empty file codemux makes there");
+  expect(message).not.toContain("no record");
+  expect(readFileSync(to, "utf8")).toBe("content");
+});

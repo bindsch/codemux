@@ -57,20 +57,28 @@ describe("run slot count", () => {
     }
   });
 
-  test("the slot directory is per user and machine: the account's home on macOS, local /tmp elsewhere", () => {
+  test("the slot directory is per user and machine: the runtime directory or the account's home, never a shared directory", () => {
     expect(runSlotDirectory("/h", "darwin")).toBe("/h/Library/Application Support/codemux/run-slots");
     // Regression (review round 8): on Linux the pool sat in the home
     // directory, which an NFS home shares across hosts.
-    expect(runSlotDirectory("/h", "linux", 1234, "/nonexistent-runtime")).toBe("/tmp/codemux-run-slots-1234");
-    // Regression (review round 11): another user could create the /tmp
-    // name first and deny the cap; the user's own runtime directory wins.
+    expect(runSlotDirectory("/h", "linux", 1234, "/nonexistent-runtime", "host-a")).toBe("/h/.local/state/codemux/run-slots/host-a");
+    expect(runSlotDirectory("/h", "linux", 1234, "/nonexistent-runtime", "host-b")).toBe("/h/.local/state/codemux/run-slots/host-b");
+    for (const [name, part] of [["a/../b", "a_.._b"], ["..", "localhost"], ["", "localhost"]] as const) {
+      expect(runSlotDirectory("/h", "linux", 1234, "/nonexistent-runtime", name)).toBe(`/h/.local/state/codemux/run-slots/${part}`);
+    }
+    // Regression (review of 2026-12-28, round 5): without a runtime
+    // directory the pool had a predictable name in /tmp, which another user
+    // could create first, and the run then launched without the cap.
+    // The runtime directory is on local disk and comes first.
     // A directory this user owns stands in for /run/user/<uid>: tmpdir()
     // itself is root's /tmp on Linux CI.
     const uid = userInfo().uid;
     const runtime = mkdtempSync(join(tmpdir(), "codemux-runtime-"));
     try {
+      expect(runSlotDirectory("/h", "linux", uid + 1, runtime, "m")).toBe("/h/.local/state/codemux/run-slots/m");
       expect(runSlotDirectory("/h", "linux", uid, runtime)).toBe(join(runtime, "codemux-run-slots"));
-      expect(runSlotDirectory("/h", "linux", uid + 1, runtime)).toBe(`/tmp/codemux-run-slots-${uid + 1}`);
+      expect(() => runSlotDirectory(null, "linux", uid + 1, runtime)).toThrow("no runtime directory");
+      expect(() => runSlotDirectory(null, "darwin", uid, runtime)).toThrow("user database");
     } finally {
       rmSync(runtime, { recursive: true, force: true });
     }

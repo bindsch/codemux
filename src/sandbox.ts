@@ -25,6 +25,9 @@ export type ScodeTrustLevel = (typeof SCODE_TRUST_LEVELS)[number];
 export interface SandboxOptions {
   /** Adapter identity, preserved independently of resolved executable paths. */
   agentId?: AgentId;
+  /** The launch authenticates with a provider override, so it does not use
+   * the operator's login and is granted none (sandbox-login-policy.ts). */
+  providerOverride?: boolean;
   /** Deny-default filesystem access while retaining detected and explicit grants. */
   strict?: boolean;
   trust?: ScodeTrustLevel;

@@ -194,7 +194,7 @@ const usageOutcome = async (
   // whose window it reads.
   const client = (policy?.spendsFrom?.[agent] ?? agent) as AgentId;
   const prefix = client === agent ? "" : `spends from ${client}: `;
-  // The query waits the longer of the gate's configured budget and the
+  // The query waits the longer of the gate's configured timeout and the
   // client's known answer time, so the numbers are read; the verdict then
   // says what a launch would do: an answer that arrived after the
   // configured budget is a timeout at launch, so the gate warns and
@@ -203,9 +203,12 @@ const usageOutcome = async (
   // launch keys on the agent, not the mapped client; review round 45).
   // A launch accepts an answer that lands inside its shutdown grace after
   // the policy timeout (src/usage.ts), so the row's budget is the same sum
-  // (review round 54). The timeout usagemux is given stays at or under its
-  // 300 s maximum; the process bound is that plus the grace, as at launch
-  // (doctorUsageBudget in src/usage.ts).
+  // (review round 54). The grace is for usagemux to end, not for the
+  // provider to answer: at launch usagemux itself gives up on the provider
+  // at the configured timeout. A query that ran under the client's longer
+  // time cannot tell the two apart, so an answer inside the grace is then
+  // reported as one a launch may not get. The process bound is the query's
+  // timeout plus the grace, as at launch (doctorUsageBudget in src/usage.ts).
   const budget = doctorUsageBudget(
     policy === null ? null : quotaTimeoutSecondsFor(policy, agent),
     usageClientTimeoutSeconds(client)
@@ -224,6 +227,16 @@ const usageOutcome = async (
         verdict: "warn",
         readable: false,
         detail: [remedy],
+        accountFingerprint: null,
+        accountPresent: false,
+      };
+    }
+    if (configuredSeconds !== null && elapsed > configuredSeconds && budget.queryMs > configuredSeconds * 1_000) {
+      return {
+        line: `${prefix}read in ${seconds} s, past the ${configuredSeconds} s a launch gives usagemux: a launch may proceed ungated [${seconds} s]`,
+        verdict: "warn",
+        readable: false,
+        detail: [`raise quota.timeoutSeconds for ${agent} above ${Math.ceil(elapsed)} s in the configuration`],
         accountFingerprint: null,
         accountPresent: false,
       };

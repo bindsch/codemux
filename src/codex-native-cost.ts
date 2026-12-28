@@ -10,6 +10,7 @@ import { sandboxRestrictsNetwork } from "./sandbox.js";
 import { boundResultEnvelope } from "./result-envelope/common.js";
 import { beginCapturedCommand, endCapturedCommand, noteSignaledRun } from "./process-runner-signals.js";
 import { exitSignaledRun, signaledPeerWaitMs } from "./process-runner-exit.js";
+import { internalBoundMs } from "./throttle.js";
 
 // Native evidence read 2026-11-09, Codex rust-v0.166.0:
 // https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1349
@@ -101,7 +102,7 @@ export function codexCostCommand(command: readonly string[], harnessVersion?: st
  * replies leave cost unknown. A termination signal still stops the launch. */
 export async function readCodexNativeCost(
   binding: CodexCostBinding, threadId: string, spawn: CostSpawn = spawnSessionChild,
-  timeoutMs = COST_READ_TIMEOUT_MS
+  timeoutMs = internalBoundMs(COST_READ_TIMEOUT_MS)
 ): Promise<number | null> {
   if (!THREAD_ID.test(threadId)) return null;
   let child: CostChild | undefined;

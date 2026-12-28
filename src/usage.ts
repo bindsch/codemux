@@ -1,10 +1,11 @@
 import { executableCheck, resolveTrustedExecutable } from "./executable-security.js";
-import { compareVersions } from "./harness-compatibility.js";
+import { compareVersions, VERSION_PROBE_RETRY_FACTOR } from "./harness-compatibility.js";
 import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
 import { OUTPUT_LIMIT_EXIT_CODE, runCapturedCommand, validateTimeout } from "./process-runner.js";
 import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS } from "./process-runner-exit.js";
 import { runOutputProbe, versionAnswer } from "./output-probe.js";
 import type { AgentId } from "./types.js";
+import { boundSeconds } from "./version-probe-timeout.js";
 import { escapeForTerminal, parseUsageSnapshot, type UsageSnapshot } from "./usage-protocol.js";
 import { UsageRefusalError } from "./validation.js";
 
@@ -93,9 +94,10 @@ export interface DoctorUsageBudget {
   /** The longest answer a launch accepts: its usagemux timeout plus the
    * grace. This is a bound on the process, so it can pass 300 s. */
   launchBudgetSeconds: number | null;
-  /** The timeout `doctor` gives usagemux: the launch budget or the client's
-   * known answer time, whichever is longer, at most the 300 s usagemux
-   * accepts as its own timeout. */
+  /** The timeout `doctor` gives usagemux: a launch's own timeout or the
+   * client's known answer time, whichever is longer, at most the 300 s
+   * usagemux accepts. When the two are equal, doctor's query is the
+   * launch's: the same `--timeout` and the same process bound. */
   queryMs: number;
   /** The bound on doctor's usagemux process: the query timeout plus the
    * grace, the same sum a launch allows its own query. */
@@ -120,7 +122,7 @@ export const doctorUsageBudget = (
   const launchBudgetMs = configuredMs === null ? null : configuredMs + graceMs;
   const queryMs = Math.min(
     MAX_USAGE_TIMEOUT_SECONDS * 1_000,
-    Math.max(launchBudgetMs ?? 0, cappedUsageTimeoutMs(clientSeconds * 1_000, scaledClientMs))
+    Math.max(configuredMs ?? 0, cappedUsageTimeoutMs(clientSeconds * 1_000, scaledClientMs))
   );
   return {
     configuredSeconds: configuredMs === null ? null : configuredMs / 1_000,
@@ -155,6 +157,9 @@ export const usagemuxRecheckReserve = (bounds: BoundsReader = internalBoundsMs):
   return { teardownMs, graceMs };
 };
 export const usagemuxShutdownGraceMs = (): number => internalBoundMs(USAGEMUX_SHUTDOWN_GRACE_MS);
+
+/** The bound on `usagemux --version`, scaled where it is read. */
+const USAGEMUX_VERSION_TIMEOUT_MS = 10_000;
 
 const resolveUsagemux = (
   workdir: string,
@@ -215,11 +220,17 @@ export const readUsagemuxVersion = async (
     return { version: null, belowMinimum: false, issue: "usagemux is not installed" };
   }
   try {
-    const result = await runOutputProbe([binary, "--version"], {
-      cwd: workdir,
-      env: environment,
-      timeoutMs: 10_000,
-    }, versionAnswer(/usagemux\s+(\d+\.\d+\.\d+)/));
+    // As the launch gate reads a harness version: a probe that did not finish
+    // gets one more attempt, whose bound comes from the first one.
+    const probe = (timeoutMs: number) => runOutputProbe([binary, "--version"], { cwd: workdir, env: environment, timeoutMs },
+      versionAnswer(/usagemux\s+(\d+\.\d+\.\d+)/));
+    const boundMs = internalBoundMs(USAGEMUX_VERSION_TIMEOUT_MS), retryMs = boundMs * VERSION_PROBE_RETRY_FACTOR;
+    let result = await probe(boundMs);
+    if (result.timedOut === true) result = await probe(retryMs);
+    if (result.timedOut === true) {
+      return { version: null, belowMinimum: false,
+        issue: `usagemux --version did not answer within ${boundSeconds(boundMs)}, nor within ${boundSeconds(retryMs)} on the retry` };
+    }
     if (result.exitCode !== 0) {
       return { version: null, belowMinimum: false, issue: `usagemux --version exited ${result.exitCode}` };
     }

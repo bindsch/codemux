@@ -12,6 +12,7 @@ import { join } from "node:path";
  */
 
 import { runCapturedCommand } from "./process-runner.js";
+import { internalBoundMs } from "./throttle.js";
 import { remedyFor } from "./doctor-remedies.js";
 import type { HarnessRow, MachineCheckFlags } from "./doctor-model.js";
 import type { AgentId } from "./types.js";
@@ -64,7 +65,7 @@ export const runSpendProbe = async (agent: AgentId, isoDate: string): Promise<Sp
     const result = await runCapturedCommand([...spendProbe.command(), ...spendProbeArgv(agent, isoDate)], {
       cwd: process.cwd(),
       env: process.env as unknown as Record<string, string>,
-      timeoutMs: 150_000,
+      timeoutMs: internalBoundMs(150_000),
     });
     // The stamp in the ok detail is the query recipe: the label value is
     // not predictable from the clock alone (pid and serial ride it), so

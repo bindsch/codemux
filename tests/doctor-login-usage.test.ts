@@ -381,16 +381,17 @@ describe("doctor usage rows over a fake usagemux", () => {
           },
           homes
         ),
+        env: { CODEMUX_THROTTLE_FACTOR: "off" }, // the timeouts below are the unscaled ones
       });
       expect(result.exitCode).toBe(0);
       const calls = readPathMarker(fake.env, "usagemux-calls.log");
-      // The budget is the gate's 60 s plus its 5 s shutdown grace (65), or
-      // the client's longer known answer time (agy 90; review rounds 44, 54).
-      expect(calls).toContain("client=claude timeout=65");
+      // usagemux gets what a launch gives it, 60 s, or the client's longer
+      // known answer time (agy 90; review rounds 44, 54).
+      expect(calls).toContain("client=claude timeout=60");
       expect(calls).toContain("client=agy timeout=90");
       // The budget is the longer of the gate's configured 60 s and the
       // client's known answer time (review round 44), so codex waits 60 s here.
-      expect(calls).toContain("client=codex timeout=65");
+      expect(calls).toContain("client=codex timeout=60");
       expect(result.output).toMatch(/\[\d+\.\d s\]/);
     } finally {
       fake.cleanup();

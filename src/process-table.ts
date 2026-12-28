@@ -1,3 +1,4 @@
+import { readBoundedOutput, type OutputChild } from "./bounded-exit.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { internalBoundMs } from "./throttle.js";
 
@@ -108,26 +109,12 @@ export async function readProcessGroupStates(pgid: number): Promise<string[] | n
 }
 
 /** The part of the read that `readProcessGroupStates` runs on the spawned
- * `ps`: its output and exit, bounded. A `ps` that outlives the bound is
- * killed and the read is null. Separate so that it is testable on every
- * platform with a stand-in process. */
-export async function collectProcessGroupStates(
-  ps: { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(signal: "SIGKILL"): void },
-  boundMs: number
-): Promise<string[] | null> {
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    ps.kill("SIGKILL");
-  }, boundMs);
-  try {
-    const [stdout, exitCode] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
-    return timedOut ? null : parseProcessGroupStates(exitCode, stdout);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+ * `ps`: its output and exit, bounded. At the bound `ps` is killed and the
+ * read is null, whether or not `ps` then exits (src/bounded-exit.ts).
+ * Separate so that it is testable on every platform with a stand-in process. */
+export async function collectProcessGroupStates(ps: OutputChild, boundMs: number): Promise<string[] | null> {
+  const read = await readBoundedOutput(ps, boundMs);
+  return read === null ? null : parseProcessGroupStates(read.exitCode, read.stdout);
 }
 
 let processTableWarned = false;

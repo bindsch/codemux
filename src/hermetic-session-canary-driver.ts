@@ -320,6 +320,8 @@ export async function runCanarySession(
   if (run.exitCode === null || run.stopped) {
     signalProcess(target, "SIGKILL", "tree");
   }
+  // Given up on: a child still there must not keep codemux from exiting.
+  if (run.exitCode === null) proc.unref();
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   const drained = await Promise.race([
     Promise.allSettled([drainStdout, drainStderr]).then(() => true),

@@ -61,10 +61,14 @@ test("a deferred experiment server still fails the exact-inventory check", () =>
 const USAGE = { inputOther: 10, output: 2, inputCacheRead: 3, inputCacheCreation: 1 };
 const QUALIFIED = "mcp__experiment__lookup";
 
-function synthetic() {
+/** The metadata line of Kimi 2.6.0 and newer; 2.5.2 and older wrote no `min_protocol_version`. */
+const METADATA = { type: "metadata", protocol_version: "1.5", min_protocol_version: "1.5" };
+
+function synthetic(metadata: Entry | null = METADATA) {
   const records: Entry[] = [];
   const parser = new KimiWireParser("experiment", () => new Set(["lookup"]),
     (kind, fields) => records.push({ kind, ...fields }), () => [{ name: "lookup", description: "test", inputSchema: {} }]);
+  if (metadata !== null) parser.accept(metadata);
   parser.accept({ type: "llm.tools_snapshot", tools: [{ name: QUALIFIED, description: "test", parameters: {} }] });
   const accept = (event: Entry, time: number) => parser.accept({ type: "context.append_loop_event", event, time });
   const call = (extra: Entry = {}) => accept({ type: "tool.call", stepUuid: "step-1", uuid: "tool-1", toolCallId: "call-1",
@@ -138,4 +142,32 @@ test("one message record puts the whole log under the message rules", () => {
   const thrown = failure(() => f.parser.finish());
   expect(thrown.code).toBe(Code.HarnessLogMissing);
   expect(thrown.message).toContain("assistant message count");
+});
+
+// Kimi 2.5.2 and older repeated every message in a record of its own, so a
+// log of theirs without one was cut off (review of 2026-12-28).
+test.each([
+  { type: "metadata", protocol_version: "1.4" }, { type: "metadata", protocol_version: "1.5" },
+  { type: "metadata", protocol_version: "garbage" }, null,
+  // Any string counted as the minimum (review of 2026-12-28, round 4).
+  ...[["1.5", ""], ["1.5", "garbage"], ["1.5", "1.6"], ["1.4", "1.4"], ["1.5x", "1.5"], ["1.5", 1.5], ["1.5", 1]]
+    .map(([protocol, minimum]) => ({ type: "metadata", protocol_version: protocol, min_protocol_version: minimum })),
+])("an older or unstated log (%j) without message records is no evidence", (metadata) => {
+  const f = synthetic(metadata as Entry | null);
+  f.call({ argsRaw: '{"query":"a"}' });
+  f.result();
+  f.end();
+  const thrown = failure(() => f.parser.finish());
+  expect(thrown.code).toBe(Code.HarnessLogMissing);
+  expect(thrown.message).toContain("holds no message record");
+  expect(f.byKind("model_tool_result")).toEqual([]);
+});
+
+test("a later protocol with its minimum is accepted without message records", () => {
+  const f = synthetic({ type: "metadata", protocol_version: "1.10", min_protocol_version: "1.5" });
+  f.call({ argsRaw: '{"query":"a"}' });
+  f.result();
+  f.end();
+  f.parser.finish();
+  expect(f.parser.calls).toHaveLength(1);
 });

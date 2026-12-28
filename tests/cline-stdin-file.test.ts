@@ -96,6 +96,14 @@ describe("the unnamed input file", () => {
     expect(seen({ stdinFile: true, stdoutSink: { start: () => {} } })).toBe("pipe");
     expect(typeof seen({ stdinFile: true, stdinInput: "x" })).toBe("number");
     expect(() => seen({ stdinFile: true, stdinInput: "x", stdinRepeats: true })).toThrow("cannot ride the file carrier");
+    expect(() => seen({ stdinFile: true, stdinInput: "x", stdoutSink: { start: () => {} } })).toThrow("needs the protocol sink's check");
+  });
+
+  test("a protocol sink that withholds the input ends the launch before a file or a child exists", () => {
+    let spawned = false;
+    expect(() => withSpawnStdin({ stdinFile: true, stdinInput: "x", stdoutSink: {
+      start: () => {}, beforeFileInput: () => { throw new Error("relay failed"); } } }, () => { spawned = true; })).toThrow("relay failed");
+    expect(spawned).toBe(false);
   });
 
   test("the descriptor is closed when the spawn returns and when it throws", () => {
@@ -125,6 +133,7 @@ describe("the runner's file carrier", () => {
     let pushed = "";
     const calls: string[] = [];
     const sink: StdoutSink = {
+      beforeFileInput: () => { calls.push("check"); },
       start: (write, end) => { calls.push("start"); write("the prompt\n"); end(); },
       push: (chunk) => { pushed += chunk; },
       finish: () => pushed,
@@ -134,7 +143,7 @@ describe("the runner's file carrier", () => {
       cwd: root, env: { PATH: "/usr/bin:/bin" }, timeoutMs: 60_000, stdinInput: "the prompt\n", stdinFile: true,
       stdoutSink: sink,
     });
-    expect(calls).toEqual(["start"]);
+    expect(calls).toEqual(["check", "start"]);
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stdout).toBe("file:the prompt\n");
   });

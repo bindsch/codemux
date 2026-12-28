@@ -63,11 +63,14 @@ export function isScodeAvailable(): boolean {
 /** The exit code a failed launch rejects with: a usage refusal is EX_USAGE
  * (64), everything else 1 (review D10, security). One rule for the CLI's
  * error handler and the ledger's failure receipt, so the record's
- * exit_code is the code the process actually exits with (review ul8). */
+ * exit_code is the code the process actually exits with (review ul8).
+ * A launch whose cleanup also failed throws an AggregateError whose `cause`
+ * is the launch's own error: the code is that error's. */
 export function unexpectedErrorExitCode(error: unknown): 64 | 75 | 1 {
+  const primary = error instanceof AggregateError && error.cause !== undefined ? error.cause : error;
   // 75: the version probe timed out twice (a slow machine, not a refusal).
-  if (error instanceof VersionProbeTimeoutError) return error.exitCode;
-  return error instanceof UsageRefusalError ? 64 : 1;
+  if (primary instanceof VersionProbeTimeoutError) return primary.exitCode;
+  return primary instanceof UsageRefusalError ? 64 : 1;
 }
 
 export function handleUnexpectedError(error: unknown): never {
@@ -156,7 +159,8 @@ export async function assertHarnessSupported(
   minimumOverride?: string,
   /** Receives the executables the verdict covers (the PATH entry and the
    * binary probed), so a caller can tell later whether they changed. */
-  checked?: string[]
+  checked?: string[],
+  versionRequired = false
 ): Promise<string | null> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   const environment = extraEnv ?? process.env as Record<string, string>;
@@ -220,7 +224,7 @@ export async function assertHarnessSupported(
     override: process.env[ALLOW_UNTESTED_ENV] === "1",
     autonomy,
     sandboxed,
-    minimumOverride,
+    minimumOverride, versionRequired,
   });
 }
 

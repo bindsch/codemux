@@ -23,7 +23,7 @@
  * to close that.
  */
 
-import { closeSync, lstatSync, renameSync, rmSync } from "node:fs";
+import { closeSync, lstatSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { assertTrustedDirectory } from "./hermetic-sweep.js";
@@ -112,5 +112,27 @@ export function writePrivateFile(
     // directory itself — no rename into the replacement ever happened.
     rmSync(temp, { force: true });
     throw error;
+  }
+}
+
+/**
+ * Removes `<directory>/<name>` when the directory is still a real
+ * directory of this user. A sandboxed child that can write the parent
+ * can replace `directory` with a link, and a removal by path would then
+ * delete the file of that name in the link's target. A missing
+ * directory or a missing entry is the expected state. The entry itself is
+ * unlinked, never followed. The residual of writePrivateFile applies: a
+ * swap between the check and the unlink is not closed.
+ */
+export function removePrivateFile(directory: string, name: string): void {
+  if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) {
+    throw new Error("private file name must be one path component");
+  }
+  if (lstatSync(directory, { throwIfNoEntry: false }) === undefined) return;
+  assertTrustedDirectory(directory);
+  try {
+    unlinkSync(join(directory, name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }

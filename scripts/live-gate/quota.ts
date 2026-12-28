@@ -29,6 +29,9 @@ export function quotaRefusalIn(result: ProbeResult): string | null {
   return result.quotaRefusal !== undefined ? result.quotaRefusal : providerQuotaRefusal(result.stderr);
 }
 
+/** Cursor's usage-limit refusal; the wording is Cursor's own. */
+const CURSOR_USAGE_LIMIT = /ActionRequiredError: You've hit your usage limit/;
+
 /** Match diagnostics before the runner truncates them for the report. */
 export function providerQuotaRefusal(stderr: string): string | null {
   if (/^warning:/i.test(stderr.trim())) return null;
@@ -37,7 +40,7 @@ export function providerQuotaRefusal(stderr: string): string | null {
     [/Individual quota reached\b/, "the provider refused the run: individual quota reached"],
     [/RESOURCE_EXHAUSTED\s*\(code 429\)/, "the provider refused the run: RESOURCE_EXHAUSTED (code 429)"],
     [/reached your weekly \(7-day\) usage limit/, "the provider refused the run: weekly usage limit reached"],
-    [/ActionRequiredError: You've hit your usage limit/, "the provider refused the run: usage limit reached"],
+    [CURSOR_USAGE_LIMIT, "the provider refused the run: usage limit reached"],
   ];
   for (const [pattern, label] of patterns) {
     if (pattern.test(stderr)) return label;
@@ -58,12 +61,19 @@ export function providerQuotaRefusal(stderr: string): string | null {
  * - the result parser's note that a `--result-json` run printed no result
  *   line (Cursor, Droid): a refused run prints none (live gate of
  *   2026-12-25, Cursor rows C and I).
+ * - Cursor's own `Error: command failed unexpectedly.`, which Cursor
+ *   2026.12.23 prints on the line after its usage-limit refusal. It counts
+ *   only in a Cursor probe and only when that refusal is the line directly
+ *   before it (`context`); anywhere else it is a failure of its own.
  * The teardown's report that a signal to the run's process group was
  * refused is NOT a trailer: it can mean processes of the run are still
  * alive, which is a failure of its own (review of 2.3.1).
  * Any other line after a refusal makes the run a behavior failure.
  */
-export function isQuotaRefusalTrailer(line: string): boolean {
+export function isQuotaRefusalTrailer(line: string, context: { agent?: string; previousLine?: string } = {}): boolean {
+  if (line === "Error: command failed unexpectedly.") {
+    return context.agent === "cursor" && CURSOR_USAGE_LIMIT.test(context.previousLine ?? "");
+  }
   if (/^codemux: (?:cursor|droid) printed no result line, so this --result-json run carries no codemux block$/.test(line)) return true;
   if (line === `codemux: agy ${agyToolsNoneRefusal(["error_message"])}`) return true;
   if (/^(?:HERMETIC|TOOLS) agy: FAIL \(probe failed, control failed\)$/.test(line)) return true;

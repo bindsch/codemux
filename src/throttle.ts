@@ -25,6 +25,7 @@
  * would still read as throttled; `CODEMUX_THROTTLE_FACTOR=off` covers it.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
 /** Sets the factor (a number from 1 to 100), or turns scaling off (`off`,
@@ -140,13 +141,12 @@ export function createThrottle(host: ThrottleHost): Throttle {
     }
     return configured;
   };
-  const scaled = (ms: number, scale: number): number => (scale === 1 ? ms : Math.ceil(ms * scale));
   return {
     factor,
-    boundMs: (ms) => scaled(ms, factor()),
+    boundMs: (ms) => scaleBound(ms, factor()),
     boundsMs: (...ms) => {
       const scale = factor();
-      return ms.map((value) => scaled(value, scale)) as never;
+      return ms.map((value) => scaleBound(value, scale)) as never;
     },
   };
 }
@@ -162,16 +162,32 @@ export const throttleHost: ThrottleHost = {
 
 const processThrottle = createThrottle(throttleHost);
 
+/** The reading an operation holds (`withOneThrottleReading`). It follows the
+ * operation through its awaits and into the timers it starts. */
+const heldReading = new AsyncLocalStorage<number>();
+const factorNow = (): number => heldReading.getStore() ?? processThrottle.factor();
+const scaleBound = (ms: number, factor: number): number => (factor === 1 ? ms : Math.ceil(ms * factor));
+
+/** Runs `operation` on one reading of the factor: every bound read inside it,
+ * at any depth and after any await, is scaled the same. For an operation
+ * whose own bound must cover waits that other modules read for themselves
+ * (the quota recheck's reserve and the query it sets the reserve aside for).
+ * An operation inside another keeps the outer one's reading. Not for a run:
+ * a run outlives the reading's use, and its waits read afresh. */
+export const withOneThrottleReading = <T>(operation: () => T): T => heldReading.run(factorNow(), operation);
+
 /** An internal bound in milliseconds: unchanged for a normal process,
  * multiplied by the factor for a throttled one. The one way a call site
  * reads an internal time bound. */
-export const internalBoundMs = (ms: number): number => processThrottle.boundMs(ms);
+export const internalBoundMs = (ms: number): number => scaleBound(ms, factorNow());
 
 /** The bounds one wait uses together, scaled by one reading of the factor.
  * Two separate `internalBoundMs` calls can straddle the move to background
  * priority and return one bound scaled and the other not. */
-export const internalBoundsMs = <T extends readonly number[]>(...ms: T): { [K in keyof T]: number } =>
-  processThrottle.boundsMs(...ms);
+export const internalBoundsMs = <T extends readonly number[]>(...ms: T): { [K in keyof T]: number } => {
+  const factor = factorNow();
+  return ms.map((value) => scaleBound(value, factor)) as never;
+};
 
 /** What a function that scales several bounds takes in place of
  * `internalBoundsMs`; tests pass the `boundsMs` of their own throttle. */
@@ -179,9 +195,9 @@ export type BoundsReader = Throttle["boundsMs"];
 
 /** The same for a bound kept in seconds. */
 export const internalBoundSeconds = (seconds: number): number => {
-  const scale = processThrottle.factor();
+  const scale = factorNow();
   return scale === 1 ? seconds : Math.ceil(seconds * scale);
 };
 
 /** The multiplier in force now, for a message that names a scaled bound. */
-export const throttleFactor = (): number => processThrottle.factor();
+export const throttleFactor = (): number => factorNow();

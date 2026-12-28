@@ -210,6 +210,7 @@ export class ProbeRunner {
         void stdoutReader.cancel().catch(ignoreRejection);
         void stderrReader.cancel().catch(ignoreRejection);
         giveUpExit();
+        proc.unref(); // a child still there must not keep the gate running
       }, giveUpMs);
       signalProcess(target, "SIGTERM", "tree");
     };
@@ -308,6 +309,8 @@ export class ProbeRunner {
     }, stdoutPath);
     let stderr = "";
     let pendingLine = "";
+    const agent = command[command.indexOf("-a") + 1]; // the probed harness, in every gate command
+    let previousLine = "";
     const finishLine = (): void => {
       const line = pendingLine;
       pendingLine = "";
@@ -320,8 +323,9 @@ export class ProbeRunner {
       if (!/^Warning:/i.test(trimmed)) {
         const refusal = providerQuotaRefusal(trimmed);
         if (refusal !== null) quotaRefusal = refusal;
-        else if (quotaRefusal !== null && !isQuotaRefusalTrailer(trimmed)) quotaRefusal = null;
+        else if (quotaRefusal !== null && !isQuotaRefusalTrailer(trimmed, { agent, previousLine })) quotaRefusal = null;
       }
+      previousLine = trimmed;
       if (/^Warning:/.test(trimmed)) {
         if (warnings.length < STDERR_WARNING_CAP) warnings.push(escapeControls(trimmed).slice(0, STDERR_LIMIT));
       } else if (!stderr) {

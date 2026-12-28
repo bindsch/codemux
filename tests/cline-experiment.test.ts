@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertClineExperimentResult, clineObject, verifyClineExperimentEvidence, verifyClineToolsNoneCaptures, verifyClineWireRequest } from "../src/cline-experiment-content.js";
@@ -7,6 +7,7 @@ import { CLINE_DISABLED_NATIVE_TOOLS, assertClineToolIsolation, assertClineToolV
 import { createClineExperimentPlugin, clineExperimentPluginSource, clineExperimentCaptureEnv } from "../src/cline-experiment-plugin.js";
 import { ClineExperimentRun, installClineToolsNone, readClineCaptures, type ClineExperimentRelay } from "../src/cline-experiment-run.js";
 import { experimentFailure, ExperimentRecording, type ExperimentRecord } from "../src/experiment-records.js";
+import { runCapturedCommand } from "../src/process-runner.js";
 import type { JsonObject } from "../src/experiment-server.js";
 import type { ExperimentRelayCall } from "../src/experiment-relay.js";
 
@@ -291,6 +292,18 @@ describe("Cline owned carrier", () => {
     const child = join(home, "child"); mkdirSync(child); const g = host(child); await g.run.prepare();
     let aborted = false; g.run.start(() => {}, () => {}, () => { aborted = true; }); g.relay.fail(new Error("server ended"));
     expect(aborted).toBe(true); await g.run.close();
+  }));
+  // The prompt rides a file Cline can read from its first moment, so the
+  // check in start() came too late: Cline could send the paid request.
+  test("a relay that failed before the spawn starts no child, so none can read the prompt", async () => rig(async (home) => {
+    const h = host(home); await h.run.prepare();
+    h.relay.fail(new Error("server ended"));
+    const got = join(home, "got");
+    await expect(runCapturedCommand(["/bin/sh", "-c", `trap '' TERM; cat > "$1"`, "sh", got], {
+      cwd: home, env: { PATH: "/usr/bin:/bin" }, timeoutMs: 60_000, stdinInput: "literal prompt", stdinFile: true, stdoutSink: h.run,
+    })).rejects.toThrow("server ended");
+    expect(existsSync(got)).toBe(false);
+    await h.run.close();
   }));
   test("installs tools-none, verifies final capture, and rejects missing custom provider", async () => rig((home) => {
     expect(() => installClineToolsNone(home, "openai")).toThrow("override");

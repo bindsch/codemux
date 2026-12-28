@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createThrottle, type ThrottleHost } from "../src/throttle.js";
+import { createThrottle, internalBoundMs, internalBoundsMs, throttleHost, withOneThrottleReading, type ThrottleHost } from "../src/throttle.js";
 import { terminationBounds } from "../src/process-runner-exit.js";
 import { doctorUsageBudget, getUsagemuxProcessTimeout, scaledUsageTimeoutMs, usagemuxRecheckReserve, MAX_USAGE_TIMEOUT_SECONDS } from "../src/usage.js";
 import { outerAllowanceSeconds } from "../scripts/live-gate/outer-allowance.js";
@@ -74,7 +74,7 @@ describe("call sites under a move to background priority", () => {
     expect(310).toBeLessThanOrEqual(budget.launchBudgetSeconds!);
     expect(budget).toMatchObject({ configuredSeconds: 300, graceSeconds: 20 });
 
-    // Below the cap the row waits for the launch budget or the client's
+    // Below the cap the row waits for the launch's timeout or the client's
     // known answer time, whichever is longer, and never less than a launch
     // (40 s scaled timeout plus the 20 s grace).
     const small = doctorUsageBudget(10, 30, bounds);
@@ -94,8 +94,10 @@ describe("call sites under a move to background priority", () => {
     expect(gate).not.toContain("usagemuxShutdownGraceMs");
   });
 
-  test("an unthrottled doctor query is the launch budget or the client's answer time, as before", () => {
-    expect(doctorUsageBudget(60, 60)).toEqual({ configuredSeconds: 60, graceSeconds: 5, launchBudgetSeconds: 65, queryMs: 65_000, processMs: 70_000 });
+  test("an unthrottled doctor query is the launch's own query or the client's longer answer time", () => {
+    // Review of 2026-12-28, round 5: doctor gave usagemux 65 s, so it could
+    // call a reading healthy that a launch, which gives 60 s, times out on.
+    expect(doctorUsageBudget(60, 60)).toEqual({ configuredSeconds: 60, graceSeconds: 5, launchBudgetSeconds: 65, queryMs: 60_000, processMs: 65_000 });
     expect(doctorUsageBudget(60, 90).queryMs).toBe(90_000);
     // The unscaled launch: usagemux gets 60 s, its process 65 s.
     expect(getUsagemuxProcessTimeout(scaledUsageTimeoutMs(60_000))).toBe(65_000);
@@ -134,6 +136,38 @@ describe("call sites under a move to background priority", () => {
     const helper = readFileSync(join(import.meta.dir, "../src/harness-compatibility.ts"), "utf8")
       .split("export const versionGateAllowanceWith = ")[1]!.split("\n};")[0]!;
     expect(helper.match(/\bbounds\(/g)).toHaveLength(1);
+  });
+});
+
+describe("one reading held over an operation", () => {
+  // The move is a change of the factor from off to 4 at background priority.
+  // The held reading is never taken again, so the process-wide throttle does
+  // not see the move and stays unscaled for later tests.
+  test("a quota recheck's reserve covers the query and the teardown read later", async () => {
+    const saved = { factor: process.env.CODEMUX_THROTTLE_FACTOR, readPriority: throttleHost.readPriority, report: throttleHost.report };
+    process.env.CODEMUX_THROTTLE_FACTOR = "off";
+    throttleHost.report = () => {};
+    try {
+      const seen = await withOneThrottleReading(async () => {
+        const { teardownMs } = usagemuxRecheckReserve();
+        process.env.CODEMUX_THROTTLE_FACTOR = "4";
+        throttleHost.readPriority = () => 4;
+        await Bun.sleep(1);
+        const inTimer = await new Promise<number>((resolve) => { setTimeout(() => resolve(internalBoundMs(1_000)), 1); });
+        const nested = withOneThrottleReading(() => internalBoundsMs(1_000, 2_000));
+        return { teardownMs, giveUpMs: terminationBounds().giveUpMs, queryMs: scaledUsageTimeoutMs(10_000), inTimer, nested };
+      });
+      expect(seen).toEqual({ teardownMs: 3_000, giveUpMs: 3_000, queryMs: 10_000, inTimer: 1_000, nested: [1_000, 2_000] });
+    } finally {
+      throttleHost.readPriority = saved.readPriority;
+      throttleHost.report = saved.report;
+      if (saved.factor === undefined) delete process.env.CODEMUX_THROTTLE_FACTOR;
+      else process.env.CODEMUX_THROTTLE_FACTOR = saved.factor;
+    }
+    const gate = readFileSync(join(import.meta.dir, "../src/quota-gate.ts"), "utf8");
+    expect(gate).toContain("withOneThrottleReading(() => judgeQuotaHeadroom(agent, policy, environment, recheck))");
+    // Nothing else enters the gate, so no path goes around the held reading.
+    expect(gate.match(/judgeQuotaHeadroom\b/g)).toHaveLength(2);
   });
 });
 

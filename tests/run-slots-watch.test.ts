@@ -61,7 +61,7 @@ describe("the slot pool's directory (review round 13)", () => {
     // private home had its own pool and its own N slots.
     const script = `import { runSlotDirectory } from ${JSON.stringify(join(import.meta.dir, "../src/run-slots.ts"))}; console.log(runSlotDirectory());`;
     const seen = ["/tmp/codemux-home-a", "/tmp/codemux-home-b"].map((home) => {
-      const child = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+      const child = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env, HOME: home, XDG_STATE_HOME: `${home}/state`, XDG_RUNTIME_DIR: `${home}/run` }, stdout: "pipe", stderr: "pipe" });
       expect(child.exitCode).toBe(0);
       return child.stdout.toString().trim();
     });

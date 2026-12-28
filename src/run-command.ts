@@ -1,4 +1,5 @@
 import { validateProjectSettingsRequest } from "./claude-project-settings.js";
+import { launchNeedsVersion } from "./launch/version-required.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import {
   handleUnexpectedError,
@@ -458,7 +459,7 @@ export function registerRunCommand(
           request.autonomy,
           Boolean(options.sandbox),
           // The names the launch keeps; one may choose the executable (OPENCODE_BIN_PATH).
-          passthroughEnv, undefined, checked
+          passthroughEnv, undefined, checked, launchNeedsVersion(request)
         );
         const binaryChangedSince = watchBinaries(checked, onPath(adapter.binaryName, probeEnv.PATH ?? ""));
         const preflight = postWaitChecks(agentId, binaryChangedSince, options.printSandbox ? null : quotaRecheckFor(adapter, quotaPolicy));
