@@ -1,10 +1,16 @@
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { NATIVE_LOGIN_PATHS, nativeLoginPaths } from "./native-login-paths.js";
 import { UsageRefusalError } from "./validation.js";
 
 export const AGY_NATIVE_PATHS = NATIVE_LOGIN_PATHS;
 export const AGY_FILE_TOKEN = ".gemini/antigravity-cli/antigravity-oauth-token";
+/** The file agy 1.6 looks for to select its sign-in method. It is empty:
+ * its presence alone says the account is signed in through the session
+ * agy shares with the Antigravity desktop app, whose token is in the login
+ * keychain. Without it agy 1.6.4 never reads that token; it logs "Unknown
+ * auth method" and fails with "authentication required". */
+export const AGY_UNIFIED_SESSION_MARKER = ".gemini/antigravity-unified-session";
 
 /** Create the directories between `home` and a link's place one level at a
  * time, never through a symlink. A persistent session home is writable by
@@ -153,6 +159,52 @@ export function linkAgyLogin(home: string, source: string, platform = process.pl
           `cannot link the agy login: ${to} already links somewhere other than ${from}; codemux never replaces it; remove that link or use another home`);
       }
     }
+  }
+  mirrorAgyUnifiedSessionMarker(home, source);
+}
+
+/** Give a private home the operator's sign-in method (see
+ * AGY_UNIFIED_SESSION_MARKER): an empty file of the home's own at the
+ * marker's place when the operator's home has one. Only the presence is
+ * carried over. The operator's file is never opened, so nothing it may
+ * hold in a later agy version is copied, and the home's file is not a
+ * link, so the sandboxed child needs no grant outside the home and cannot
+ * change the operator's file. A regular file already there (an earlier
+ * launch's, or agy's own in a reused home) is kept while the operator has
+ * the file, and removed when empty once the operator has none. With the
+ * operator's file present, anything else at that place, a
+ * link or a directory, would leave agy without a sign-in method: codemux
+ * never writes through it or replaces it, and refuses the launch. */
+export function mirrorAgyUnifiedSessionMarker(home: string, source: string): void {
+  const from = join(source, AGY_UNIFIED_SESSION_MARKER);
+  let operator;
+  try { operator = statSync(from, { throwIfNoEntry: false }); }
+  catch (error) {
+    // A link that loops or a parent that cannot be searched: a refusal with
+    // the path, not a raw Node error (as agyTokenGrantable).
+    throw new UsageRefusalError(
+      `agy's sign-in method file ${from} cannot be examined (${(error as NodeJS.ErrnoException).code ?? "error"}); remove what is there or sign in to agy again`);
+  }
+  const to = join(home, AGY_UNIFIED_SESSION_MARKER);
+  if (operator?.isFile() !== true) {
+    // The operator no longer signs in this way: an empty file left in a
+    // reused home would still select the old method. The parents are checked
+    // before the removal, so it never happens outside the home; a file with
+    // content, a link, or a directory is not codemux's and stays.
+    const left = lstatSync(to, { throwIfNoEntry: false });
+    if (left?.isFile() !== true || left.size !== 0) return;
+    ensureAgyLinkParent(home, AGY_UNIFIED_SESSION_MARKER);
+    rmSync(to, { force: true });
+    return;
+  }
+  ensureAgyLinkParent(home, AGY_UNIFIED_SESSION_MARKER);
+  try { writeFileSync(to, "", { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (lstatSync(to, { throwIfNoEntry: false })?.isFile() === true) return;
+    throw new UsageRefusalError(
+      `cannot use the agy home: ${to} is a symbolic link or a directory where agy's sign-in method file belongs; ` +
+      "codemux never follows or replaces it; remove it or use another home");
   }
 }
 

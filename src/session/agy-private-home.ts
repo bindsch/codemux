@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, rmdirSync, symlinkSync,
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { AGY_SESSION_HOME_PREFIX, markAgyPrivateHome } from "../adapters/agy-homes.js";
-import { AGY_FILE_TOKEN, AGY_NATIVE_PATHS, assertNoForeignAgyToken, agyLoginPaths, ensureAgyLinkParent, linkAgyLogin } from "../agy-auth.js";
+import { AGY_FILE_TOKEN, AGY_NATIVE_PATHS, assertNoForeignAgyToken, agyLoginPaths, ensureAgyLinkParent, linkAgyLogin, mirrorAgyUnifiedSessionMarker } from "../agy-auth.js";
 import { UsageRefusalError } from "../validation.js";
 import { AGY_LOGIN_MARKER, LEGACY_AGY_LOGIN_MARKERS, migrateLegacyAgyHome, readAgyLoginMarker } from "./agy-legacy-home.js";
 
@@ -110,5 +110,8 @@ export function verifyAgySessionPrivateHome(
   }
   // With no operator token the loop above never looked at the token's place.
   if (!operatorHasToken) assertNoForeignAgyToken(dir, source);
+  // A home made before 2.3.2 has no sign-in method file; one the operator
+  // gained since the last turn is added like a login link.
+  mirrorAgyUnifiedSessionMarker(dir, source);
   return "native";
 }

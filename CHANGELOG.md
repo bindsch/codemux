@@ -13,6 +13,12 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-27
+
+### Fixed
+
+- Every `--hermetic` and `--harness-home` agy run and session failed with "Error: authentication required. Run 'agy' to log in, then retry." on agy 1.6.4, while the same account worked without those options. agy 1.6 selects its sign-in method from an empty file, `~/.gemini/antigravity-unified-session`, and reads the token in the login keychain only when that file exists; codemux's private home linked the token file and the keychain but had no such file, so agy logged "Unknown auth method" and never looked at the login. A private agy home now gets its own empty file at that path whenever the operator's home has one. Only the presence is carried over: the operator's file is never opened, the home's file is not a link, and the sandbox needs no new grant.
+
 ## [2.3.1] - 2026-12-25
 
 ### Fixed
