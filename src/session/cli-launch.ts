@@ -27,6 +27,7 @@ import { populateKimiHermeticSessionHome, relinkKimiSessionHome } from "../kimi-
 import { populateKimiPolicySessionHome } from "../kimi-run-policy.js";
 import { applyAgyIsolationSandboxBlocks } from "../launch/agy-isolation-sandbox.js";
 import { attachPlaywrightSocketDir, usesPlaywrightSandboxDirs } from "../playwright-sandbox.js";
+import { announceLaunch, type ModelSelection } from "../model-selection.js";
 import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "../quota-gate.js";
 import {
   assertNoCallerBlockOverStateDirs,
@@ -70,6 +71,7 @@ export async function prepareSessionLaunch({
   autonomy,
   effort,
   model,
+  selection,
   workdir,
   passthroughEnv,
   enablePlaywrightMcp,
@@ -92,6 +94,7 @@ export async function prepareSessionLaunch({
   autonomy: AutonomyLevel;
   effort: ReasoningEffort | undefined;
   model: string | undefined;
+  selection: ModelSelection;
   workdir: string;
   passthroughEnv: string[];
   enablePlaywrightMcp: boolean;
@@ -187,6 +190,7 @@ export async function prepareSessionLaunch({
     disabled: options.quotaGate === false,
   });
   if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
+  announceLaunch("Starting a session with", agentId, selection, Boolean(options.sandbox));
 
   // Pin before probing; app-server argv and spawn keep this executable identity.
   const harnessEnvironment = adapter.buildExecutionEnv(adapter.getEnv(), passthroughEnv);

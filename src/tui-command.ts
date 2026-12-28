@@ -13,7 +13,7 @@ import {
 } from "./cli-runtime.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import { getAdapter, AGENT_IDS } from "./adapters/index.js";
-import { resolveModel } from "./config.js";
+import { announceLaunch, selectModel } from "./model-selection.js";
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig } from "./types.js";
 import { resolveSandboxOptionsForAgent } from "./sandbox-policy.js";
@@ -141,12 +141,9 @@ export function registerTuiCommand(
         const adapter = getAdapter(agentId);
 
         const caps = adapter.capabilities();
-        // Presence is `!== undefined` so an explicit `--model ""` reaches
-        // resolveModel and its validateModelName refusal instead of reading
-        // as "no model" (review round 159).
-        const model = options.model !== undefined
-          ? resolveModel(options.model, agentId, config)
-          : undefined;
+        const selection = selectModel({ adapter, config, option: options.model, selectable: adapter.supportsTuiModel(),
+          cwd: options.cwd, passthroughEnv, ignoreProject: false });
+        const { model } = selection;
         if (model !== undefined && !adapter.supportsTuiModel()) {
           throw new UsageRefusalError(`${agentId} does not support model selection in TUI mode`);
         }
@@ -234,6 +231,8 @@ export function registerTuiCommand(
         // force skips the native gate (assertQuotaHeadroomForLaunch).
         // A print-only launch spends nothing (review round 56).
         if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
+
+        announceLaunch("Starting", agentId, selection, Boolean(options.sandbox));
 
         // The environment the gate probes in is the one the launch will
         // use, built from the adapter's own view (review round 338, item

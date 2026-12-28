@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { runSessionCommand } from "./helpers/session-command.js";
 import { HERMETIC_AGENTS, hermeticFixture, refusingCall } from "./helpers/session-cli-hermetic.js";
+import { expectOnlySessionLaunchLine } from "./helpers/launch-line.js";
 import { registerNoLeakedSignals } from "./helpers/signal-listeners.js";
 
 registerNoLeakedSignals();
@@ -14,7 +15,7 @@ type Turn = Awaited<ReturnType<Fixture["run"]>>;
 
 function started(turn: Turn) {
   expect(turn.exitCode, turn.stderr).toBe(0);
-  expect(turn.stderr).toBe("");
+  expectOnlySessionLaunchLine(turn.stderr);
   expect(turn.driveError).toBeUndefined();
   expect(turn.events.find((event) => event.type === "turn_completed")?.finish).toBe("end");
   expect(turn.events.at(-1)?.type).toBe("session_ended");

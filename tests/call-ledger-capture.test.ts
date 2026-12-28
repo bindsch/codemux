@@ -207,7 +207,11 @@ describe("the launched call ledger capture paths", () => {
         cached_input_tokens: 4,
         total_tokens: 16,
         cost_usd: null,
+        // The default model is known, so the call is priced: 6 input tokens
+        // at $10, 4 cached at $1, and 6 output at $50, each per million.
+        cost_estimate_usd: expect.closeTo(364 / 1_000_000, 12),
       });
+      expect(record.model).toBe("gpt-6-astra");
     } finally {
       fake.cleanup();
       ledger.cleanup();

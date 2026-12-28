@@ -13,6 +13,30 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.3.6] - 2026-12-28
+
+### Changed
+
+- `run`, `tui`, `session`, and `check` without `-m` now pass an explicit model. Before, each harness used its own default, which could change without notice. The defaults are claude-opus-5-6 (Claude), gpt-6-astra (Codex), kimi-code/k3.1-pro (Kimi), glm-5.3 (Z.AI, before `opus`), gemini-4-neon (agy), and gpt-5.6-sol (Droid). They outrank a model set in the harness's own settings or in a variable such as `ANTHROPIC_MODEL`. The other harnesses have no shipped default, because the login or their settings decide which models exist; codemux passes no model there and prints a note. `-m harness-default` gives the old behavior for one launch. See [default models](https://github.com/bindsch/codemux/blob/main/docs/configuration.md#default-models).
+
+- The launch line on stderr names the model and its source, for example `Running with claude (model: claude-opus-5-6, codemux default) (sandboxed)...`. `tui` and `session` print such a line too.
+
+- The call log and the result envelope of a call without `-m` now name the default model in `model`, so codemux can estimate the cost of more calls (`cost_estimate_usd`).
+
+- A session resumed without `-m` gets the model it was recorded with. Before, codemux passed no model on such a resume, and the harness could continue on another one.
+
+- The versions of the built-in aliases now come from the table of the default models. No alias changed.
+
+### Added
+
+- `defaults` in `config.yaml` sets the default model per agent: `follow` a model family and `skip` versions, or `hold` one model. A repository can set the same key, and only that key, in `.codemux.yaml`. `--hermetic` launches do not read the repository's file.
+
+- `doctor` prints the default model of every harness in the current directory and where it comes from. `list` marks deprecated agents, and `list --json` has a `deprecation` field.
+
+### Deprecated
+
+- The `gemini` agent. It still works, and each launch prints one warning on stderr. It will be removed in the next major release; use `agy` (Antigravity CLI). Since 2026-06-18 the Gemini CLI serves only Gemini Code Assist Standard/Enterprise licenses and paid API or Vertex keys, and it is not tuned for Gemini 4 ([README](https://github.com/google-gemini/gemini-cli)).
+
 ## [2.3.5] - 2026-12-28
 
 ### Fixed

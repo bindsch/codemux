@@ -1,6 +1,8 @@
 import type { Command } from "commander";
 import { PARITY } from "./parity/index.js";
 import { getAllAdapters } from "./adapters/index.js";
+import { defaultModelLines } from "./doctor-default-models.js";
+import { DEPRECATIONS } from "./deprecations.js";
 import { AUTONOMY_EQUIVALENCE } from "./autonomy.js";
 import { parseSandboxPolicyOverrides } from "./cli-runtime.js";
 import { buildEffectiveScodeCommands, verifyAgentsWiring } from "./verify.js";
@@ -254,6 +256,8 @@ export function registerInfoCommands(
             // candidate's listing, not this checkout's adapters (round
             // 19, edges 4).
             binary: adapter.binaryName,
+            // Why the agent goes away, what to use, and when; else null.
+            deprecation: DEPRECATIONS[adapter.id] ?? null,
             capabilities: {
               hermetic: caps.supportsHermetic === true,
               resultJson: caps.supportsResultJson === true,
@@ -326,7 +330,9 @@ export function registerInfoCommands(
           SESSION_AGENTS[adapter.id]?.approvals === "ask" ? "sessions(permissions)" : "sessions(no-permissions)"
         );
         const featureText = features.length > 0 ? ` [${features.join(", ")}]` : "";
-        console.log(`  ${status} ${adapter.id}${featureText}`);
+        const deprecation = DEPRECATIONS[adapter.id];
+        const deprecated = deprecation === undefined ? "" : ` (deprecated: use ${deprecation.replacement})`;
+        console.log(`  ${status} ${adapter.id}${featureText}${deprecated}`);
       }
     });
 
@@ -428,6 +434,8 @@ export function registerInfoCommands(
         for (const issue of configurationIssues) console.log(`  Configuration: ${issue}`);
       }
       console.log(`\nDefault agent: ${config.defaultAgent}`);
+      console.log("Default models in this directory, without -m:");
+      for (const line of defaultModelLines(config)) console.log(`  ${line}`);
       console.log("Model aliases available:");
       for (const [alias, mapping] of Object.entries(config.models)) {
         console.log(`  ${alias}: ${Object.keys(mapping).join(", ")}`);

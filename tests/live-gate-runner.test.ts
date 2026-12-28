@@ -6,6 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ProbeRunner, createReportDirectory, runPool, verifyResultEnvelope } from "../scripts/live-gate.js";
+import { getAdapter } from "../src/adapters/index.js";
+import { getDefaultConfig } from "../src/config.js";
+import { announceLaunch, defaultModel, selectModel } from "../src/model-selection.js";
 import { fixtureDirectory } from "./helpers/live-gate.js";
 
 test("live gate limits concurrent probes", async () => {
@@ -45,6 +48,29 @@ test("live gate skips banner lines but keeps Warning: lines in the note", async 
   const passing = await new ProbeRunner().run([process.execPath, "-e", 'console.log("OK"); process.stderr.write("Warning: unaudited build\\n")'], "OK", 5);
   expect(passing.status).toBe("PASS");
   expect(passing.note).toBe("Warning: unaudited build");
+});
+
+test("live gate never reports a launch line or a missing-default note as the diagnostic", async () => {
+  // The lines come from the code that prints them, so a changed wording fails here.
+  const printed: string[] = [];
+  const error = spyOn(console, "error").mockImplementation((line: string) => { printed.push(line); });
+  try {
+    for (const verb of ["Running with", "Starting", "Starting a session with", "Checking"]) {
+      announceLaunch(verb, "opencode", defaultModel("opencode", getDefaultConfig(), null), true);
+    }
+    announceLaunch("Checking", "claude", selectModel({
+      adapter: getAdapter("claude", { ANTHROPIC_BASE_URL: "https://gateway.example" }), config: getDefaultConfig(),
+      option: undefined, selectable: true, cwd: undefined, passthroughEnv: ["ANTHROPIC_BASE_URL"], ignoreProject: true,
+    }), false);
+  } finally { error.mockRestore(); }
+  expect(printed).toHaveLength(10);
+  // Review of 2.3.6: the hermetic check's own line hid the real error.
+  expect(readFileSync(join(import.meta.dir, "../src/check-command.ts"), "utf8")).toContain("`Hermetic probe (planted code word ${canary.marker})...`");
+  printed.push("Hermetic probe (planted code word ab12)...");
+  for (const line of printed) {
+    const source = `process.stderr.write(${JSON.stringify(`${line}\nactual problem\n`)}); process.exit(7);`;
+    expect((await new ProbeRunner().run([process.execPath, "-e", source], "OK", 5)).stderr).toBe("actual problem");
+  }
 });
 
 test("live gate keeps a Warning: line that arrives after an ordinary stderr line", async () => {

@@ -48,8 +48,9 @@ const PREVIEW_API_KEY = "codemux-preview";
 const MAX_KEY_FILE_BYTES = 16 * 1024;
 const DEFAULT_API_TIMEOUT_MS = 3_000_000;
 const MAX_API_TIMEOUT_MS = 86_400_000;
-// Run, TUI, and result fallback use this when neither request nor override names a model.
-export const ZAI_DEFAULT_MODEL = "opus";
+// Sent when a run or TUI request names no model (`-m harness-default`): Z.AI's endpoint maps this Claude alias itself. The model codemux
+// chooses by default is in src/model-defaults.ts, not here.
+const ZAI_UNSELECTED_MODEL = "opus";
 
 export class ZaiAdapter extends ClaudeCredentialAdapter {
   readonly id: AgentId = "zai";
@@ -96,7 +97,7 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
   private validatedProvider() { return validatedClaudeProvider("zai", this.environment); }
 
   private modelFor(model?: string): string {
-    return claudeProviderModel("zai", model, this.validatedProvider()) || ZAI_DEFAULT_MODEL;
+    return claudeProviderModel("zai", model, this.validatedProvider()) || ZAI_UNSELECTED_MODEL;
   }
 
   override resultModel(request: RunRequest): string { return this.modelFor(request.model); }

@@ -12,6 +12,9 @@ Relative XDG_CONFIG_HOME is ignored.
 
 ```yaml
 defaultAgent: claude
+defaults:
+  claude: { follow: opus, skip: ["5.6"] }
+  codex: { hold: gpt-6-astra }
 sandboxLoginStore: false
 sandboxNoLoginStore: false
 models:
@@ -28,7 +31,7 @@ quota:
 ```
 
 The UTF-8 YAML file is limited to 1 MiB. Its only top-level keys are
-`defaultAgent`, `models`, `quota`, `runSlots`, `sandboxLoginStore`, and `sandboxNoLoginStore`. An empty file uses defaults. The default
+`defaultAgent`, `defaults`, `models`, `quota`, `runSlots`, `sandboxLoginStore`, and `sandboxNoLoginStore`. An empty file uses defaults. The default
 agent is `claude`. Unknown keys, invalid types, invalid agents, malformed YAML,
 and oversized files fail commands that need configuration. Help, version, and
 `doctor` remain available for recovery.
@@ -37,7 +40,8 @@ and oversized files fail commands that need configuration. Help, version, and
 
 `sandboxNoLoginStore` is also a boolean, false by default. Either `sandboxNoLoginStore: true` or `--sandbox-no-login-store` denies the grant, even if the opt-in flag or config is true. Untrusted trust, provider overrides, and Z.AI never receive the grant. Both options are accepted for every harness; they have no grant effect without sandboxing or on harnesses without native login grants. See [native login-store exposure](isolation.md#native-login-store-exposure) before opting in.
 
-An alias matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. Its value maps supported
+An alias matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, except `harness-default`, which is
+reserved: it means that codemux passes no model. Its value maps supported
 agent IDs to model names. User mappings merge with built-in mappings per alias
 and agent. Model names must have 1–256 UTF-8 bytes, no surrounding whitespace,
 and no control, format, or surrogate characters. A recognized alias without a
@@ -156,9 +160,9 @@ directory, by contrast, is repaired to 0700.
 ## Defaults and precedence
 
 An explicit `--agent` overrides `defaultAgent`. An explicit `--model` resolves
-through the effective alias map. Without it, the adapter or harness selects its
-default model. Provider routing can supply a model and has its own validated
-[override rules](provider-overrides.md).
+through the effective alias map. Without it, codemux passes a
+[default model](#default-models). Provider routing can supply a model and has
+its own validated [override rules](provider-overrides.md).
 
 Built-in aliases are `sonnet`, `opus`, `haiku`, `gpt5`, `gpt5-codex`,
 `gpt53`, `gemini-pro`, and `gemini-flash`. They are not universal model names.
@@ -172,6 +176,104 @@ Built-in aliases are `sonnet`, `opus`, `haiku`, `gpt5`, `gpt5-codex`,
 | `gpt5-codex`, `gpt53` | Codex/Droid/Copilot/Cursor: gpt-5.3-codex |
 | `gemini-pro` | Droid/Gemini/Copilot: gemini-3.1-pro-preview; Cursor: gemini-3.1-pro |
 | `gemini-flash` | Droid/Gemini/Copilot: gemini-3.6-flash; Cursor: gemini-3.6-flash-high |
+
+The versions come from the same table as the default models. `opus`, `sonnet`,
+and `haiku` are Claude Code's own names on Claude and Z.AI, so there Claude Code
+or Z.AI picks the version.
+
+## Default models
+
+codemux chooses the model of every launch without `-m`, on `run`, `tui`,
+`session`, and `check`. A harness's own default can change without notice; the
+codemux default changes only with a codemux release or your configuration. The
+launch line on stderr names the model and its source:
+
+```text
+Running with claude (model: claude-opus-5-6, codemux default) (sandboxed)...
+```
+
+The first of these that applies decides:
+
+1. `-m <model>`. `-m harness-default` passes no model, so the harness uses its own default (on Z.AI, `run` and `tui` send the `opus` alias). With a provider override, the override's model still applies.
+2. A [provider override](provider-overrides.md). It names its model. No default below applies to an override, and one without a model is refused as before.
+3. The recorded model, when a session is resumed. No default changes the model of an existing session. A session recorded without a model gets none.
+4. `defaults` in the project's `.codemux.yaml`.
+5. `defaults` in your `config.yaml`.
+6. The shipped default.
+
+| Agent | Shipped default | Families for `follow` |
+|---|---|---|
+| `agy` | gemini-4-neon | `neon`: 4 |
+| `claude` | claude-opus-5-6 | `opus`: 5.6, 5.5; `sonnet`: 5.5; `haiku`: 5.5, 4.5 |
+| `codex` | gpt-6-astra | `astra`: 6; `luna`: 6; `gpt5`: 5.6; `gpt5-codex`: 5.3 |
+| `droid` | gpt-5.6-sol | `gpt5`: 5.6; `gpt5-codex`: 5.3; `opus`: 5; `sonnet`: 5; `haiku`: 4.5; `gemini-pro`: 3.1; `gemini-flash`: 3.6 |
+| `kimi` | kimi-code/k3.1-pro | `pro`: 3.1 |
+| `zai` | glm-5.3 | `glm`: 5.3 |
+| `copilot` | none | `sonnet`: 5; `opus`: 4.8; `haiku`: 4.5; `gpt5`: 5.6; `gpt5-codex`: 5.3; `gemini-pro`: 3.1; `gemini-flash`: 3.6 |
+| `cursor` | none | `opus`: 5; `sonnet`: 5; `gpt5`: 5.6; `gpt5-codex`: 5.3; `gemini-pro`: 3.1; `gemini-flash`: 3.6 |
+| `gemini` | none | `gemini-pro`: 3.1; `gemini-flash`: 3.6 |
+| `opencode` | none | `zhipu-glm`: 5.3 |
+| `aider`, `cline`, `goose`, `openhands`, `pi`, `qwen` | none | none; use `hold` |
+
+A harness has no shipped default when the login, the plan, or the harness's
+own settings decide which models exist. codemux then passes no model, and
+prints a note that names the key to set.
+
+The shipped names are the vendor's own, so codemux withholds the shipped default
+and prints a note when one of these can send the harness to another endpoint:
+
+- Claude: `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_USE_*`, as a variable the harness
+  gets or under `env` in the user's `settings.json`. A project's Claude settings
+  are not read.
+- Codex: `OPENAI_BASE_URL`, or `model_provider` or `openai_base_url` in the
+  user's `config.toml`, also in the selected profile. A project's Codex
+  configuration is not read.
+- Kimi: `KIMI_MODEL_BASE_URL`, or a `default_model` in `config.toml` that
+  another provider than Kimi's own sign-in serves.
+
+A new `--harness-home` directory gets the login part of your Kimi
+`config.toml`, so your file counts until that directory has its own. Your file
+does not count where the harness gets a private configuration without it: every
+hermetic Codex launch, hermetic Claude sessions, and Claude runs with
+`--experiment-project-settings`.
+
+A configuration file that cannot be read has the same effect. Configured
+defaults still apply. For any other gateway, set `defaults` yourself.
+
+### The `defaults` key
+
+```yaml
+defaults:
+  claude: { follow: opus, skip: ["5.6"] }  # the newest tested version not skipped
+  codex: { hold: gpt-6-astra }             # exactly this until you change it
+  kimi: kimi-code/k3.1-pro                 # the same as hold
+  opencode: harness-default                # pass no model
+```
+
+- `follow` names a family from the table. Without it, `skip` applies to the agent's shipped family.
+- `skip` lists version labels in quotes. A label codemux does not know is accepted, because it can name a future or a retired version; `doctor` prints a note about it.
+- `hold` takes what `-m` takes: a model name, an alias, or `harness-default`.
+
+`follow` or `skip` together with `hold`, an unknown agent or family, and a
+`skip` that leaves no version are configuration errors. `codemux doctor`
+prints the default of every harness in the current directory and its source.
+
+### Project defaults
+
+A repository can hold a `.codemux.yaml` with the same `defaults` key. codemux
+takes the nearest one from the launch's `--cwd` up to the git root. Outside a
+git repository it looks only in that directory itself. An entry replaces your
+own entry for that agent; other agents keep yours.
+
+The file is repository content, so codemux does not trust it:
+
+- `defaults` is the only key. Any other key refuses the launch, so a repository cannot change the sandbox, the quota gate, aliases, or autonomy.
+- It is limited to 64 KiB, and a link that leads out of the repository is refused.
+- A model name starts with a letter, a digit, or `@`, and has no spaces.
+
+A repository can therefore choose a more expensive model. The launch line shows
+it, and `-m` outranks it. `--hermetic` runs, checks, and sessions do not read
+the file, and neither does a launch with `-m` or with a provider override.
 
 ## Environment
 

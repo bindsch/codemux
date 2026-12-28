@@ -89,14 +89,15 @@ describe("CLI - zai sessions", () => {
     }
   }, 30_000);
 
-  test("a zai session with a provider-format model carries the picker mapping; the default carries none", async () => {
+  test("a zai session with a provider-format model carries the picker mapping; harness-default carries none", async () => {
     // The same catalog check the claude override answers (2.1.280+, the
     // session floor): a zai -m glm-5.3 (the worker/judge tiers) used to
     // ride a bare --model and die client-side with zero requests. The
     // session argv now carries the same --settings row the run path
-    // carries, and a default-model session (opus, a catalog alias) never
-    // grows one.
+    // carries, and so does the codemux default, glm-5.3. A session
+    // without a model (harness-default) never grows one.
     const glm = fakeClaudeEnv();
+    const byDefault = fakeClaudeEnv();
     const plain = fakeClaudeEnv();
     const isolatedHome = mkdtempSync(join(tmpdir(), "codemux-session-zai-picker-"));
     const workdir = join(isolatedHome, "work");
@@ -111,7 +112,8 @@ describe("CLI - zai sessions", () => {
     try {
       for (const [harnessFake, extraArgs] of [
         [glm, ["-m", "glm-5.3"]] as const,
-        [plain, []] as const,
+        [byDefault, []] as const,
+        [plain, ["-m", "harness-default"]] as const,
       ]) {
         const session = await driveSession(
           [
@@ -150,13 +152,17 @@ describe("CLI - zai sessions", () => {
           options: [{ model: "glm-5.3", behavesAs: "claude-sonnet-5" }],
         },
       });
+      const defaultArgs = firstSpawnArgs(byDefault.stateDir);
+      expect(defaultArgs[defaultArgs.indexOf("--model") + 1]).toBe("glm-5.3");
+      expect(defaultArgs[defaultArgs.indexOf("--settings") + 1]).toBe(settings);
       const plainArgs = firstSpawnArgs(plain.stateDir);
-      // A default-model session names no model on argv at all (the binary
+      // A harness-default session names no model on argv at all (the binary
       // picks its own default), and never grows a --settings.
       expect(plainArgs).not.toContain("--model");
       expect(plainArgs).not.toContain("--settings");
     } finally {
       glm.cleanup();
+      byDefault.cleanup();
       plain.cleanup();
       rmSync(isolatedHome, { recursive: true, force: true });
     }

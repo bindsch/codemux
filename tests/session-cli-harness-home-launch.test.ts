@@ -11,6 +11,7 @@ import { ClaudeCredentialAdapter } from "../src/adapters/claude-credentials.js";
 import { ZaiAdapter } from "../src/adapters/zai.js";
 import { outcomeEvents, polledEvents, removeDir, runSessionCommand, tempWorkdir, waitForEvent } from "./helpers/session-command.js";
 import { type HomeObservation } from "./helpers/session-cli-hermetic.js";
+import { expectOnlySessionLaunchLine } from "./helpers/launch-line.js";
 import { registerNoLeakedSignals } from "./helpers/signal-listeners.js";
 registerNoLeakedSignals();
 type Agent = "claude" | "zai" | "codex";
@@ -122,7 +123,7 @@ type Turn = Awaited<ReturnType<Fixture["run"]>>;
 
 function started(turn: Turn, turns = 1): string {
   expect(turn.exitCode, turn.stderr).toBe(0);
-  expect(turn.stderr).toBe("");
+  expectOnlySessionLaunchLine(turn.stderr);
   expect(turn.driveError).toBeUndefined();
   const completed = turn.events.filter((event) => event.type === "turn_completed");
   expect(completed).toHaveLength(turns);

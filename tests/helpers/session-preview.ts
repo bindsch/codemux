@@ -65,7 +65,8 @@ export function sessionPreviewFixture(agent: AgentId) {
       sessionSupport: SESSION_AGENTS[agent]!, passthroughEnv: [], enablePlaywrightMcp: false,
       hermetic, experimentProjectSettings: request.experimentProjectSettings === true,
       sandboxTrust: "standard", claudeSessionId: agent === "claude" || agent === "zai" ? resumeId ?? id : undefined, resumeId,
-      codexHome: () => join(home, ".codex"), codexOverride: null });
+      codexHome: () => join(home, ".codex"), codexOverride: null,
+      selection: { model: "synthetic", alias: undefined, description: "model: synthetic, -m", note: null } });
     return { launch, child: await prepareSessionChild({ ...common, ...launch, options,
       resumeId, requestedAutonomy: "low" }) };
   };

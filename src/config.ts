@@ -10,8 +10,13 @@ import type {
   QuotaTimeoutMap,
 } from "./types.js";
 import { readUtf8FileBounded, statEntryPresent } from "./file-io.js";
+import { HARNESS_DEFAULT, parseModelDefaults } from "./config-defaults.js";
+import { ConfigError } from "./config-error.js";
+import { builtinAliases } from "./model-aliases.js";
 import { MAX_USAGE_TIMEOUT_SECONDS } from "./usage.js";
 import { UsageRefusalError, validateModelName } from "./validation.js";
+
+export { ConfigError } from "./config-error.js";
 
 // The quota gate's defaults: an absent key means the gate is on with these
 // (installing usagemux turns it on; without it the gate warns and proceeds).
@@ -26,61 +31,7 @@ export const DEFAULT_QUOTA_POLICY: QuotaPolicy = {
 
 const DEFAULT_CONFIG: CodemuxConfig = {
   defaultAgent: "claude",
-  models: {
-    sonnet: {
-      claude: "sonnet",
-      zai: "sonnet",
-      droid: "claude-sonnet-5",
-      copilot: "claude-sonnet-5",
-      cursor: "claude-sonnet-5-high",
-    },
-    opus: {
-      claude: "opus",
-      zai: "opus",
-      droid: "claude-opus-5",
-      copilot: "claude-opus-4.8",
-      cursor: "claude-opus-5-high",
-    },
-    haiku: {
-      claude: "haiku",
-      zai: "haiku",
-      droid: "claude-haiku-4-5-20251001",
-      copilot: "claude-haiku-4.5",
-    },
-    "gpt5": {
-      droid: "gpt-5.6-sol",
-      codex: "gpt-5.6",
-      copilot: "gpt-5.6-sol",
-      cursor: "gpt-5.6-sol-medium",
-    },
-    "gpt5-codex": {
-      droid: "gpt-5.3-codex",
-      codex: "gpt-5.3-codex",
-      copilot: "gpt-5.3-codex",
-      cursor: "gpt-5.3-codex",
-    },
-    "gpt53": {
-      droid: "gpt-5.3-codex",
-      codex: "gpt-5.3-codex",
-      copilot: "gpt-5.3-codex",
-      cursor: "gpt-5.3-codex",
-    },
-    "gemini-pro": {
-      droid: "gemini-3.1-pro-preview",
-      gemini: "gemini-3.1-pro-preview",
-      copilot: "gemini-3.1-pro-preview",
-      cursor: "gemini-3.1-pro",
-    },
-    "gemini-flash": {
-      // One flash model per alias, 3.6 everywhere (droid's installed
-      // catalog serves gemini-3.6-flash; it pinned 3.5 through 0.11
-      // while the rest of the table had moved on).
-      droid: "gemini-3.6-flash",
-      gemini: "gemini-3.6-flash",
-      copilot: "gemini-3.6-flash",
-      cursor: "gemini-3.6-flash-high",
-    },
-  },
+  models: builtinAliases(),
   quota: DEFAULT_QUOTA_POLICY,
 };
 
@@ -208,8 +159,6 @@ function parseQuotaSpendsFrom(
   return mapped;
 }
 
-export class ConfigError extends Error {}
-
 export function getConfigPath(
   environment: NodeJS.ProcessEnv = process.env,
   fallbackHome = homedir()
@@ -243,6 +192,7 @@ function cloneConfig(config: CodemuxConfig): CodemuxConfig {
     defaultAgent: config.defaultAgent,
     ...(config.sandboxLoginStore === undefined ? {} : { sandboxLoginStore: config.sandboxLoginStore }),
     ...(config.sandboxNoLoginStore === undefined ? {} : { sandboxNoLoginStore: config.sandboxNoLoginStore }),
+    ...(config.defaults === undefined ? {} : { defaults: { ...config.defaults } }),
     models: cloneModels(config.models),
     quota: config.quota === false ? false : { ...config.quota },
     ...(config.runSlots === undefined ? {} : { runSlots: config.runSlots }),
@@ -264,6 +214,9 @@ function mergeModelMappings(
   for (const [alias, mapping] of Object.entries(userModels)) {
     if (!ALIAS_PATTERN.test(alias)) {
       throw new ConfigError(`invalid model alias '${alias}'`);
+    }
+    if (alias === HARNESS_DEFAULT) {
+      throw new ConfigError(`the alias '${HARNESS_DEFAULT}' is reserved: it means that codemux passes no model`);
     }
     if (!isRecord(mapping)) {
       throw new ConfigError(`model alias '${alias}' must contain an agent mapping`);
@@ -318,7 +271,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
     }
     const userConfig = parsed ?? {};
     const unknownKeys = Object.keys(userConfig).filter(
-      (key) => key !== "defaultAgent" && key !== "models" && key !== "quota" && key !== "runSlots" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore"
+      (key) => key !== "defaultAgent" && key !== "models" && key !== "defaults" && key !== "quota" && key !== "runSlots" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore"
     );
     if (unknownKeys.length > 0) {
       throw new ConfigError(
@@ -342,6 +295,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
     }
 
     const models = mergeModelMappings(DEFAULT_CONFIG.models, userConfig.models);
+    const defaults = userConfig.defaults === undefined ? undefined : parseModelDefaults(userConfig.defaults, models);
     const quota = parseQuotaConfig(userConfig.quota);
     const runSlots = userConfig.runSlots;
     if (
@@ -359,6 +313,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
 
     return {
       defaultAgent,
+      ...(defaults === undefined ? {} : { defaults }),
       models,
       quota,
       ...(runSlots === undefined ? {} : { runSlots: runSlots as number }),

@@ -6,6 +6,7 @@ import { OpencodeAdapter } from "../src/adapters/opencode.js";
 import * as sessionHome from "../src/session/opencode-home.js";
 import { opencodeLaunchFixture } from "./helpers/session-opencode-launch.js";
 import { outcomeEvents, waitForEvent } from "./helpers/session-command.js";
+import { expectOnlySessionLaunchLine } from "./helpers/launch-line.js";
 import { registerNoLeakedSignals } from "./helpers/signal-listeners.js";
 
 registerNoLeakedSignals();
@@ -14,7 +15,7 @@ type Turn = Awaited<ReturnType<Fixture["run"]>>;
 const mode = (path: string): number => statSync(path).mode & 0o777;
 function started(turn: Turn) {
   expect(turn.exitCode, turn.stderr).toBe(0);
-  expect(turn.stderr).toBe("");
+  expectOnlySessionLaunchLine(turn.stderr);
   expect(turn.driveError).toBeUndefined();
   expect(turn.events.find((event) => event.type === "turn_completed")?.finish).toBe("end");
   const event = turn.events.find((entry) => entry.type === "session_started")!;

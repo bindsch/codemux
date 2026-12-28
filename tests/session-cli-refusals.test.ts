@@ -237,7 +237,7 @@ describe("CLI - session refusals", () => {
       const { stderr, exitCode } = await runCli(
         [
           "session", "-a", "codex", "--no-sandbox", "--auto", "high",
-          "--tools", "none",
+          "--tools", "none", "-m", "harness-default",
         ],
         fake.env
       );

@@ -7,6 +7,7 @@
  * first warn candidate, else OK.
  */
 
+import { deprecationText } from "./deprecations.js";
 import { isWeekly, quotaTimeoutSecondsFor, snapshotFreshnessIssue } from "./quota-gate.js";
 import type { BaseAdapter } from "./adapters/base.js";
 import { scodeBelowFloor } from "./doctor-environment.js";
@@ -346,6 +347,8 @@ export async function checkHarness(
     const enabled = context.config?.sandboxLoginStore === true && context.config.sandboxNoLoginStore !== true;
     detail.push(`sandbox login store: ${enabled ? "enabled" : "disabled"} (effective configuration)`);
   }
+  const deprecation = deprecationText(adapter.id);
+  if (deprecation !== null) detail.push(deprecation);
   for (const issue of adapter.configurationIssues()) detail.push(issue);
   const verdict: VersionVerdict = await probeVersionVerdict(adapter.id, adapter.binaryName, {
     timeoutMs: context.versionTimeoutMs,

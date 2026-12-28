@@ -306,8 +306,17 @@ export interface QuotaPolicy {
  * `default`; values are integers from 1 to 300. */
 export type QuotaTimeoutMap = Record<string, number>;
 
+/** One entry of `defaults`: exactly one name, or the newest tested model of
+ * a family except the skipped versions (src/config-defaults.ts). */
+export type ModelDefaultRule =
+  | { hold: string }
+  | { follow: string; skip: readonly string[] };
+export type ModelDefaultRules = Partial<Record<AgentId, ModelDefaultRule>>;
+
 export interface CodemuxConfig {
   defaultAgent: AgentId;
+  /** The user's default models; absent means the shipped defaults. */
+  defaults?: ModelDefaultRules;
   sandboxLoginStore?: boolean;
   sandboxNoLoginStore?: boolean;
   models: {

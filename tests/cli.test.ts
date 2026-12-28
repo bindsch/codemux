@@ -153,7 +153,7 @@ describe("CLI - List", () => {
 
   test("list shows feature flags", async () => {
     const { stdout } = await runCli(["list"]);
-    const printed = new Map([...stdout.matchAll(/^  [✅❌] (\S+)(?: \[([^\]]*)\])?$/gm)]
+    const printed = new Map([...stdout.matchAll(/^  [✅❌] (\S+)(?: \[([^\]]*)\])?(?: \(deprecated: use agy\))?$/gm)]
       .map((match) => [match[1]!, match[2]?.split(", ") ?? []]));
     for (const adapter of getAllAdapters()) {
       const caps = adapter.capabilities();

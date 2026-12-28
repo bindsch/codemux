@@ -68,7 +68,7 @@ printf '%s\n' "$ZAI_KEY" > ~/.zai
 unset ZAI_KEY
 ```
 
-The default model is `opus`. `API_TIMEOUT_MS` controls the upstream API
+The default model is `glm-5.3` ([default models](configuration.md#default-models)). `API_TIMEOUT_MS` controls the upstream API
 timeout: default 3000000 milliseconds, accepted integers 1–86400000.
 It is separate from codemux's launch timeout. Scrubbing this injected
 credential requires scode's [credential exemption](autonomy-and-sandboxing.md#conditional-scode-requirements).

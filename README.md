@@ -24,12 +24,15 @@ Upgrade from 2.0.3: codemux previously read the Keychain and copied a short-live
   permission policy, and a per-session isolated home.
 - An experiment MCP server: an authenticated loopback relay that records every
   harness exchange and verifies the harness delivered the bytes it reported.
+- A tested default model for six harnesses, chosen by codemux. Every launch prints
+  its model. A user or a project can follow a model family, skip a version, or
+  hold a model.
 - A pre-launch quota gate consults usagemux and refuses when a usage window is
   nearly spent.
 
 ## Install
 
-The current release is 2.3.5; the
+The current release is 2.3.6; the
 [changelog](https://github.com/bindsch/codemux/blob/main/CHANGELOG.md) lists
 every earlier one. Normal execution uses the scode sandbox by default. Install
 scode and an authenticated harness before running a prompt. Homebrew installs
@@ -71,6 +74,12 @@ codemux run -a claude -f prompt.md --result-json
 The default autonomy is `read-only`. Use `--auto low`, `medium`, or `high`
 when the task needs more access. `--no-sandbox` requires `--auto high`.
 
+Without `-m`, codemux passes a tested model to `agy`, `claude`, `codex`, `droid`,
+`kimi`, and `zai`, and prints its name. The other agents use their own default,
+and codemux prints how to set one.
+[Default models](https://github.com/bindsch/codemux/blob/main/docs/configuration.md#default-models)
+lists them and says how to change them. The `gemini` agent is deprecated; use `agy`.
+
 ## First session
 
 A session reads JSONL requests on stdin and writes JSONL events to stdout.
@@ -101,7 +110,7 @@ for complete event schemas.
 | `check` | Real model probes; consumes provider quota |
 | `calls` | Local call ledger and selected-record totals |
 | `usage` | Optional subscription reporting through usagemux |
-| `list`, `doctor` | Installed harnesses, diagnostics, and alias names |
+| `list`, `doctor` | Installed harnesses, diagnostics, default models, and alias names |
 | `autonomy`, `verify` | Policy mappings and static wiring checks |
 
 Every command accepts `--help`. The

@@ -295,6 +295,7 @@ describe("the --format json spelling", () => {
         "codemux",
         "codexbar",
         "config",
+        "defaults",
         "keychain",
         "scode",
         "usagemux",

@@ -22,6 +22,7 @@ Environment rows, then one row per installed harness.
 | --- | --- |
 | codemux | The running version and runtime, and whether the runtime matches the pinned one the installed keg was built for. |
 | config | Whether the configuration loads; the effective quota policy (ceiling, weekly warn, timeout) or the parser's message. |
+| defaults | The [default model](configuration.md#default-models) of every harness in this directory and its source, with a note for a skipped version codemux does not know. `invalid` when launches would refuse the project's `.codemux.yaml`. |
 | aliases | The model aliases: tiers that map no harness, or an alias whose tier names an unknown harness. |
 | scode | Version, the launch floor (the global minimum; on macOS 0.6.11), `--keep-env` support, and one sandboxed probe command — the same probe CI's scode contract runs, because only a sandboxed probe detects a scode that answers `--version` but cannot sandbox. |
 | usagemux | `USAGEMUX-MISSING` (absent; optional), `USAGEMUX-UNREADABLE` (installed but its `--version` failed, printed no version, timed out, or failed the trust check; the detail names why), `USAGEMUX-STALE` (below the protocol minimum), or the installed version. An unreadable usagemux still counts as present: the usage rows query it and report their own unreadable verdict instead of "not installed". |

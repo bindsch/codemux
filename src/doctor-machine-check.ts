@@ -23,6 +23,7 @@ import {
   scodeEnvironmentRow,
   usagemuxRowFrom,
 } from "./doctor-environment.js";
+import { defaultModelsRow } from "./doctor-default-models.js";
 import { checkHarness } from "./doctor-harness-row.js";
 import { applySpendStage } from "./doctor-spend.js";
 import {
@@ -112,6 +113,7 @@ export async function runMachineCheck(
       : { state: "ok", severity: "ok", detail: `codemux ${pkg.version} (bun ${Bun.version})`, remedy: null };
 
   environment.aliases = aliasRow(config);
+  environment.defaults = defaultModelsRow(config);
 
   const scode = await readScodeFacts();
   const [scodeRow, usagemuxVersion, keychain] = await Promise.all([

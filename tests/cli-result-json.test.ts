@@ -75,7 +75,7 @@ describe("CLI - result envelopes", () => {
       expect(envelope.result).toBe("the reply");
       expect(envelope.codemux).toEqual({
         agent: "codex",
-        model: null,
+        model: "gpt-6-astra",
         served_model: null,
         model_alias: null,
         usage: {
@@ -84,6 +84,7 @@ describe("CLI - result envelopes", () => {
           cached_input_tokens: 800,
           total_tokens: 1050,
           cost_usd: null,
+          cost_estimate_usd: expect.closeTo(0.0053, 10),
         },
         // Every run launches with --ephemeral: the stream names a thread id,
         // but no later run can resume it, so the block does not offer it as

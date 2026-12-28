@@ -184,6 +184,7 @@ describe("CLI - agy sessions", () => {
         "--input-format=stream-json",
         "--output-format=stream-json",
         "--dangerously-skip-permissions",
+        "--model=gemini-4-neon",
       ]);
 
       // The registry entry names agy under the antigravity home (§4.8).

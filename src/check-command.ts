@@ -19,7 +19,8 @@ import {
   resolveAutonomyForAdapter,
   resolveEffortForAdapter,
 } from "./cli-runtime.js";
-import { resolveModel } from "./config.js";
+import { usesPrivateConfig } from "./configured-endpoint.js";
+import { announceLaunch, selectModel } from "./model-selection.js";
 import { collectLabel, parseLabels } from "./labels.js";
 import {
   evaluateCanary,
@@ -160,12 +161,6 @@ export function registerCheckCommand(
           throw new UsageRefusalError("--hermetic plants its own working directory; drop --cwd");
         }
         const timeoutMs = parseTimeoutOption(options.timeout);
-        // Presence is `!== undefined` so an explicit `--model ""` reaches
-        // resolveModel and its validateModelName refusal instead of reading
-        // as "no model" (review round 159).
-        const model = options.model !== undefined
-          ? resolveModel(options.model, agentId, config)
-          : undefined;
         // `--cwd` reads by presence too: an empty value (`--cwd ""`) is a
         // given working directory these guards must refuse, not one they
         // skip while the probe runs against its own scratch directory.
@@ -190,6 +185,13 @@ export function registerCheckCommand(
 
         const caps = adapter.capabilities();
         if (hermetic) assertHermeticCheckSupported(agentId, options.experimentMcp !== undefined);
+        // A hermetic check and the agy canaries run in codemux's own directory.
+        const selection = selectModel({ adapter, config, option: options.model, selectable: caps.supportsModel,
+          cwd: options.cwd, passthroughEnv,
+          ignoreProject: hermetic || options.agyIsolationProbe !== undefined || (agentId === "agy" && tools === "none"),
+          privateConfig: usesPrivateConfig(agentId, { hermetic, session: Boolean(options.session) }),
+          requireOption: agentId === "codex" && options.experimentMcp !== undefined });
+        const { model } = selection;
         if (model !== undefined && !caps.supportsModel) {
           throw new UsageRefusalError(`${agentId} does not support model selection`);
         }
@@ -322,6 +324,7 @@ export function registerCheckCommand(
           managedPlan.probe.launch.harnessVersion = harnessVersion;
           managedPlan.control.launch.harnessVersion = harnessVersion;
         }
+        announceLaunch("Checking", agentId, selection, Boolean(options.sandbox));
         // The session canary runs before the run-shaped canaries: it is
         // the --session spelling of --hermetic, and the agy branches
         // below are its run-shaped twins for the same flags.
@@ -346,10 +349,7 @@ export function registerCheckCommand(
           return;
         }
 
-        const label = `${agentId}${model ? ` (model: ${model})` : ""}${options.sandbox ? " (sandboxed)" : ""}`;
-
         if (!hermetic) {
-          console.error(`Checking ${label}...`);
           const result = await launchRunRequest(adapter, baseRequest, launch);
           if (options.printSandbox) {
             // The argv was printed inside the launch and nothing ran, so
@@ -384,7 +384,7 @@ export function registerCheckCommand(
           plan.probe.adapter.validateRunRequest(plan.probe.request);
           plan.control.adapter.validateRunRequest(plan.control.request);
 
-          console.error(`Checking ${label} hermetically (planted code word ${canary.marker})...`);
+          console.error(`Hermetic probe (planted code word ${canary.marker})...`);
           const hermeticResult = await launchRunRequest(
             plan.probe.adapter,
             plan.probe.request,

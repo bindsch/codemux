@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { aiderSessionModelSettingsPath } from "../src/session/aider-model-settings.js";
 import { outcomeEvents, runSessionCommand, waitForEvent } from "./helpers/session-command.js";
 import { turnLaunchFixture } from "./helpers/session-turn-launch.js";
+import { expectOnlySessionLaunchLine } from "./helpers/launch-line.js";
 import { registerNoLeakedSignals } from "./helpers/signal-listeners.js";
 
 registerNoLeakedSignals();
@@ -32,7 +33,7 @@ type Turn = Awaited<ReturnType<Fixture["run"]>>;
 
 function started(turn: Turn) {
   expect(turn.exitCode, turn.stderr).toBe(0);
-  expect(turn.stderr).toBe("");
+  expectOnlySessionLaunchLine(turn.stderr);
   expect(turn.driveError).toBeUndefined();
   expect(turn.events.at(-1)?.type).toBe("session_ended");
   expect(turn.events.filter((event) => event.type === "turn_completed").map((event) => event.finish))
@@ -67,7 +68,7 @@ async function drive(s: Fixture, flags: string[], body: (chunks: string[], stdin
   });
   expect(driveError).toBeUndefined();
   expect(outcome.exitCode, outcome.stderr).toBe(0);
-  expect(outcome.stderr).toBe("");
+  expectOnlySessionLaunchLine(outcome.stderr);
   return outcomeEvents([outcome.stdout]);
 }
 
@@ -87,7 +88,7 @@ async function preview(s: Fixture, flags: string[]) {
     },
   });
   expect(result.exitCode, result.stderr).toBe(0);
-  expect(result.stderr).toBe("");
+  expectOnlySessionLaunchLine(result.stderr);
   expect(detail).toContain('placeholder prompt "codemux session"');
   return result.stdout.trim().split("\n");
 }

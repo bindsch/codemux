@@ -215,6 +215,10 @@ Launch flags always come from the current command, never from registry data.
 
 ## Options
 
+A session resumed without `-m` keeps its recorded model, and codemux passes it
+to the harness again. A fresh session without `-m` gets the
+[default model](configuration.md#default-models).
+
 Common selection flags are `-a/--agent`, `-m/--model`, `--effort`, `--auto`,
 `--cwd`, `--pass-env`, and the sandbox options. Autonomy defaults to
 `read-only`; sandboxing defaults on and requires scode. Disabling it with

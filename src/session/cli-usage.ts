@@ -2,6 +2,7 @@
 // refusal path, the resume verdict's 66/78/1 mapping, and the optional
 // timeout parse. src/session/cli.ts owns the command and its phases.
 import { parseTimeoutOption } from "../cli-runtime.js";
+import { ConfigError } from "../config-error.js";
 import type { ResumeLookup } from "./registry.js";
 
 /** Usage/validation: nothing has started (design §4.6). */
@@ -18,6 +19,8 @@ export function asUsage<T>(validate: () => T): T {
   try {
     return validate();
   } catch (error) {
+    // A bad configuration file is not a flag value: exit 1, as run does.
+    if (error instanceof ConfigError) throw error;
     usageError(error instanceof Error ? error.message : String(error));
   }
 }

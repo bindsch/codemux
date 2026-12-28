@@ -5,6 +5,18 @@ read_when: "Checking harness versions, compatibility warnings, or TUI restrictio
 
 Codemux supports the adapters below; run `codemux --version` to identify an installed release. An adapter's minimum version and audited ceiling are code-enforced declarations. An installed version or successful live probe is separate evidence; neither silently changes that declaration.
 
+## Deprecated harnesses
+
+| Agent | Use instead | Removal | Reason |
+| --- | --- | --- | --- |
+| `gemini` (Gemini CLI) | `agy` (Antigravity CLI) | The next major release | Since 2026-06-18 the Gemini CLI serves only Gemini Code Assist Standard/Enterprise licenses and paid API or Vertex keys, and it is not tuned for Gemini 4 ([Gemini CLI README](https://github.com/google-gemini/gemini-cli)) |
+
+A deprecated agent still works. Each launch (`run`, `tui`, `session`, `check`)
+prints one warning on stderr. `list` and `doctor` show the replacement.
+
+The model each harness gets without `-m` is in
+[default models](configuration.md#default-models).
+
 ## Headless capabilities
 
 This matrix describes `codemux run`. “Yes” means the adapter implements the option; it does not mean every model or installed upstream version supports every value. Every adapter accepts the four autonomy levels. Scode is required below high and at every level on Qwen's legacy fallback. An unsupported hermetic, tools-none, result-json, spend-limit, or provider-override request is refused before launch.

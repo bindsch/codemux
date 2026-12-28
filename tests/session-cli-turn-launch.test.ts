@@ -15,6 +15,7 @@ import { piNativeSessionDir } from "../src/pi-launch.js";
 import { runSessionCommand } from "./helpers/session-command.js";
 import { refusingCall } from "./helpers/session-cli-hermetic.js";
 import { HOME_AGENTS, stateRoot, turnLaunchFixture } from "./helpers/session-turn-launch.js";
+import { expectOnlySessionLaunchLine } from "./helpers/launch-line.js";
 import { registerNoLeakedSignals } from "./helpers/signal-listeners.js";
 
 registerNoLeakedSignals();
@@ -29,7 +30,7 @@ type Turn = Awaited<ReturnType<Fixture["run"]>>;
 
 function started(turn: Turn) {
   expect(turn.exitCode, turn.stderr).toBe(0);
-  expect(turn.stderr).toBe("");
+  expectOnlySessionLaunchLine(turn.stderr);
   expect(turn.driveError).toBeUndefined();
   expect(turn.events.find((event) => event.type === "turn_completed")?.finish).toBe("end");
   expect(turn.events.find((event) => event.type === "assistant_message")?.text)

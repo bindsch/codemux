@@ -19,13 +19,16 @@ import {
   resolveAutonomyForAdapter,
   resolveEffortForAdapter,
 } from "../cli-runtime.js";
-import { resolveModel } from "../config.js";
+import { usesPrivateConfig } from "../configured-endpoint.js";
+import { selectModel } from "../model-selection.js";
 import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "../mcp.js";
 import { agentsSupporting } from "../parity/index.js";
 import { resolveSandboxOptionsForAgent } from "../sandbox-policy.js";
 import type { AgentId, CodemuxConfig, RunRequest } from "../types.js";
 import { validateWorkingDirectory } from "../validation.js";
 import { canonicalSandboxBlockPaths } from "./registry/format.js";
+import { recordedSessionModel } from "./recorded-model.js";
+import { sessionRegistryPath } from "./registry.js";
 import { parseQuotaCeilingOption } from "../quota-gate.js";
 import { SESSION_AGENTS } from "./cli-agents.js";
 import { assertHarnessHomePassEnv, validateHarnessHome } from "./harness-home.js";
@@ -288,23 +291,20 @@ export function resolveSessionRequest(
   const shutdownGraceMs = options.shutdownGrace === undefined ? defaultShutdownGraceMs()
     : parseOptionalTimeout(options.shutdownGrace, "--shutdown-grace") ?? 30_000; // the same default as shutdown-grace.ts
 
-  // Presence is `!== undefined` (review round 159): an explicit
-  // `--model ""` is a given model option and refuses in resolveModel's
-  // validateModelName — it must never read as "no model" and fall back
-  // to the recorded override's model.
-  const model = options.model !== undefined
-    ? asUsage(() => resolveModel(options.model!, agentId, config))
-    : override?.model;
+  // A resume without `-m` keeps the recorded model: codemux passes it again,
+  // because some harnesses start a resumed session on their own default. A
+  // malformed id matches no record here, and is refused below.
+  const selection = asUsage(() => selectModel({
+    adapter, config, option: options.model, selectable: caps.supportsModel,
+    cwd: options.cwd, passthroughEnv, ignoreProject: hermetic, harnessHome: options.harnessHome,
+    privateConfig: usesPrivateConfig(agentId, { hermetic, session: true, projectSettings: experimentProjectSettings }),
+    recorded: options.resume === undefined ? undefined : recordedSessionModel(sessionRegistryPath(), options.resume),
+  }));
+  const model = selection.model ?? override?.model;
   if (model !== undefined && !caps.supportsModel) {
     usageError(`${agentId} does not support model selection`);
   }
-  // The alias is the `-m` value as typed, carried only when it resolved
-  // through config.models (design P5) — the run path's own rule
-  // (run-command.ts). An override-selected model resolves no alias.
-  const modelAlias =
-    options.model !== undefined && config.models[options.model] !== undefined
-      ? options.model
-      : null;
+  const modelAlias = selection.alias ?? null;
   const autonomy = asUsage(() => resolveAutonomyForAdapter(agentId, caps, requestedAutonomy));
   // The ceiling grants no MCP tool at medium or high, and read-only
   // allows no tool use, so every Playwright call would be denied
@@ -446,6 +446,7 @@ export function resolveSessionRequest(
     shutdownGraceMs,
     model,
     modelAlias,
+    selection,
     autonomy,
     effort,
     workdir,

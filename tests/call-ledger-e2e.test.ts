@@ -45,7 +45,8 @@ describe("the launched call ledger", () => {
       const record = log.entries[0]!.record as CallRecord;
       expect(record.kind).toBe("run");
       expect(record.agent).toBe("claude");
-      expect(record.model).toBeNull(); // no -m was passed
+      expect(record.model).toBe("claude-opus-5-6"); // the codemux default: no -m was passed
+      expect(record.model_alias ?? null).toBeNull();
       expect(record.model_alias).toBeNull(); // no config alias resolved either
       expect(record.model_effective).toBe("claude-opus-5");
       expect(record.provider).toBe("default");

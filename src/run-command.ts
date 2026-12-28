@@ -14,7 +14,8 @@ import {
   assertHarnessSupported,
 } from "./cli-runtime.js";
 import { getAdapter, AGENT_IDS } from "./adapters/index.js";
-import { resolveModel } from "./config.js";
+import { usesPrivateConfig } from "./configured-endpoint.js";
+import { announceLaunch, selectModel } from "./model-selection.js";
 import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js";
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig, RunRequest } from "./types.js";
@@ -328,21 +329,14 @@ export function registerRunCommand(
         // (a subprocess, not a request check), and the read is
         // timeout-bounded while it waits.
         const caps = adapter.capabilities();
-        // Presence is `!== undefined` so an explicit `--model ""` reaches
-        // resolveModel and its validateModelName refusal instead of reading
-        // as "no model" (review round 159).
-        const model = options.model !== undefined
-          ? resolveModel(options.model, agentId, config)
-          : undefined;
+        const selection = selectModel({ adapter, config, option: options.model, selectable: caps.supportsModel,
+          cwd: options.cwd, passthroughEnv, ignoreProject: hermetic,
+          privateConfig: usesPrivateConfig(agentId, { hermetic, session: false, projectSettings: options.experimentProjectSettings }),
+          requireOption: agentId === "codex" && options.experimentMcp !== undefined });
+        const { model, alias: modelAlias } = selection;
         if (model !== undefined && !caps.supportsModel) {
           throw new UsageRefusalError(`${agentId} does not support model selection`);
         }
-        // The alias is the -m value as typed, only when it resolved
-        // through config.models (design P5); a raw id reports no alias.
-        const modelAlias =
-          options.model !== undefined && config.models[options.model] !== undefined
-            ? options.model
-            : undefined;
 
         const autonomy = resolveAutonomyForAdapter(agentId, caps, requestedAutonomy);
         if (adapter.requiresSandboxForAutonomy(autonomy) && !options.sandbox) {
@@ -442,7 +436,7 @@ export function registerRunCommand(
         // protect and must not refuse the diagnostic (review round 55).
         if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
 
-        console.error(`Running with ${agentId}${model ? ` (model: ${model})` : ""}${options.sandbox ? " (sandboxed)" : ""}...`);
+        announceLaunch("Running with", agentId, selection, Boolean(options.sandbox));
 
         // Refuse or warn before launch: a flag can survive an upstream release
         // while the enforcement behind it does not.

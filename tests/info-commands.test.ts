@@ -87,10 +87,12 @@ describe("information commands", () => {
     // were the last two to be added by hand).
     const result = await runInfoCommand(["list"]);
     const printed = new Map(
-      [...result.output.matchAll(/^  [✅❌] (\S+)(?: \[([^\]]*)\])?$/gm)]
+      [...result.output.matchAll(/^  [✅❌] (\S+)(?: \[([^\]]*)\])?(?: \(deprecated: use [a-z]+\))?$/gm)]
         .map((match) => [match[1]!, match[2] ? match[2]!.split(", ") : []])
     );
     expect([...printed.keys()].sort()).toEqual([...AGENT_IDS].sort());
+    expect([...result.output.matchAll(/^  [✅❌] (\S+) .*\(deprecated: use ([a-z]+)\)$/gm)].map((match) => [match[1], match[2]]))
+      .toEqual([["gemini", "agy"]]);
     for (const adapter of getAllAdapters()) {
       const caps = adapter.capabilities();
       const expected = [
@@ -267,6 +269,9 @@ describe("information commands", () => {
       expect(openhandsBlock.slice(0, openhandsBlock.indexOf("\n\n"))).toContain("  Sessions: yes");
       expect(result.output).toContain("  Version contract: ok (1.16.0)");
       expect(result.output).toContain(`Default agent: ${getDefaultConfig().defaultAgent}`);
+      expect(result.output).toContain("Default models in this directory, without -m:\n");
+      expect(result.output).toContain("  claude: claude-opus-5-6, codemux default\n");
+      expect(result.output).toContain("  opencode: harness default, no codemux default\n");
     } finally {
       fake.cleanup();
     }

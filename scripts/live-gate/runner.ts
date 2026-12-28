@@ -17,6 +17,10 @@ const DIAGNOSTIC_LINE_LIMIT = 4096;
 const STDOUT_LIMIT = 80;
 const CAPTURE_LIMIT = 512 * 1024;
 const ROOT = resolve(import.meta.dir, "../..");
+/** The lines codemux prints before the harness starts: what it launches, and
+ * why it passes no model. They are never the diagnostic of a failure. */
+const LAUNCH_LINE = /^(?:Running with|Starting(?: a session with)?|Checking) [a-z]+(?: \(.*\))?\.\.\.$|^Note: .+ passes no default model\.|^Note: codemux ships no default model for |^Hermetic probe \(planted code word [^)]+\)\.\.\.$/;
+
 export const DEFAULT_CODEMUX = join(ROOT, "bin/codemux");
 
 /** This checkout's own launcher: when --codemux names it, discovery and
@@ -315,7 +319,7 @@ export class ProbeRunner {
       const line = pendingLine;
       pendingLine = "";
       const trimmed = line.trim();
-      if (trimmed === "" || /^Running with/.test(trimmed)) return;
+      if (trimmed === "" || LAUNCH_LINE.test(trimmed)) return;
       // Only the final failure diagnostic decides (review round 5): a
       // refusal followed by any line other than codemux's own exact
       // trailers about it is a behavior failure, not an account state. A
