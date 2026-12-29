@@ -1,3 +1,4 @@
+import { cursorNoWebArgs } from "../cursor-no-web.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { withStreamScanSurface } from "../stream-marker-scan.js";
@@ -273,21 +274,7 @@ export class CursorAdapter extends BaseAdapter {
     if (model) {
       cmd.push("--model", model);
     }
-    if (request.web === false) {
-      // --exclude-tools parses a comma-separated list validated against
-      // the proto ToolCall oneof field names, aborting with exit 1 on any
-      // unknown value ("Invalid --exclude-tools value(s): ${s}. Expected
-      // one of: ${r.join(", ")}", 1706.index.js option module) — fail
-      // closed. web_search_tool_call and web_fetch_tool_call are the live
-      // web tools (proto descriptor, index.js class lo at offset 5173140;
-      // the renderer pairs them with "Searched web" and "Fetched";
-      // fetch_tool_call is a legacy entry no renderer prints), so `--no-web`
-      // removes exactly the two.
-      cmd.push(
-        "--exclude-tools",
-        "web_search_tool_call,web_fetch_tool_call"
-      );
-    }
+    cmd.push(...cursorNoWebArgs(request));
     if (request.tools === "none") {
       // "Allow only proto ToolCall oneof tool(s) for this session"
       // (--allowed-tools help): an allowlist, so a tool a later build

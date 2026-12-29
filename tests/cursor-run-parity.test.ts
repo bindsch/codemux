@@ -1,3 +1,4 @@
+import { CURSOR_NO_WEB_TOOLS } from "../src/cursor-no-web.js";
 import { describe, expect, test } from "bun:test";
 import { CursorAdapter } from "../src/adapters/cursor.js";
 import { CURSOR_ANSWER_FIELD, cursorResult, parseCursorResultEnvelope } from "../src/result-envelope/cursor.js";
@@ -5,7 +6,7 @@ import type { RunRequest, RunResult } from "../src/types.js";
 
 // Lane W4: cursor's run-surface parity — every run on the stream-json
 // wire (the text format drops a tool-using run's reply), the plain-run
-// rewrite with its usage record, --no-web through --exclude-tools,
+// rewrite with its usage record, --no-web through --allowed-tools,
 // --tools none through the validated --allowed-tools allowlist, and the
 // provider override over CURSOR_API_ENDPOINT / CURSOR_API_KEY.
 
@@ -30,13 +31,20 @@ describe("cursor run argv", () => {
     expect(adapter().buildRunCommand({ agent: "cursor", prompt: "p", resultJson: true })).toEqual(argv);
   });
 
-  test("--no-web removes exactly the two web tools", () => {
+  test("--no-web allows no web tool, and no subagent that could bring one", () => {
     expect(adapter().buildRunCommand({ agent: "cursor", prompt: "p", web: false })).toEqual([
       "agent", "--print", "--output-format", "stream-json", "--trust",
-      "--exclude-tools", "web_search_tool_call,web_fetch_tool_call",
+      "--allowed-tools", CURSOR_NO_WEB_TOOLS.join(","),
     ]);
     expect(adapter().buildRunCommand({ agent: "cursor", prompt: "p", web: true }))
       .toEqual(["agent", "--print", "--output-format", "stream-json", "--trust"]);
+    expect(CURSOR_NO_WEB_TOOLS.filter((name) => /web|fetch|task|x_search/.test(name))).toEqual([]);
+  });
+
+  test("--no-web with --tools none keeps the one narrower allowlist", () => {
+    const argv = adapter().buildRunCommand({ agent: "cursor", prompt: "p", web: false, tools: "none" });
+    expect(argv.filter((arg) => arg === "--allowed-tools")).toHaveLength(1);
+    expect(argv).toContain("reflect_tool_call");
   });
 
   test("the allowlist names the one no-op tool under every autonomy level", () => {

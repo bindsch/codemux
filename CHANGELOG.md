@@ -37,6 +37,10 @@ immutable notes and engineering evidence.
 
 - The `gemini` agent. It still works, and each launch prints one warning on stderr. It will be removed in the next major release; use `agy` (Antigravity CLI). Since 2026-06-18 the Gemini CLI serves only Gemini Code Assist Standard/Enterprise licenses and paid API or Vertex keys, and it is not tuned for Gemini 4 ([README](https://github.com/google-gemini/gemini-cli)).
 
+### Fixed
+
+- `--no-web` works on Cursor. codemux passed the two web tools in `--exclude-tools`, and cursor-agent 2026.12.23 still offered them: in live runs the model fetched a page at `--auto medium`, and searched and fetched at `--auto high`. The run now names the tools it allows, without the web tools and the subagent tool.
+
 ## [2.3.5] - 2026-12-28
 
 ### Fixed

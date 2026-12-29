@@ -205,7 +205,7 @@ const RUN_BASE = {
     "run.provider-override": RUN_CARRIERS.cursorProvider,
     "run.provider-override.max-output-tokens": RUN_CARRIERS.cursorOutput,
     "run.provider-override.max-context-tokens": RUN_CARRIERS.cursorContext,
-    "run.no-web": supported("tests/cursor-run-parity.test.ts", "--exclude-tools web_search_tool_call,web_fetch_tool_call removes exactly the two web tools; an unknown ID fails the launch."),
+    "run.no-web": supported("tests/cursor-run-parity.test.ts", "--allowed-tools carries a fixed list without the two web tools and the subagent tool; an ID the harness does not have fails the launch. Live on 2026-12-29, cursor-agent 2026.12.23: no web tool was offered. --exclude-tools, the carrier before, left both usable."),
     "run.experiment-project-settings": RUN_CARRIERS.cursorW4RunProject,
     "run.experiment-mcp": RUN_CARRIERS.cursorW4RunExperimentMcp,
     "run.playwright-mcp": RUN_CARRIERS.cursorW4RunPlaywright,
