@@ -11,15 +11,22 @@ import { terminationBounds } from "../../src/process-runner-exit.js";
 import { createTerminationTarget, waitForDescendantsGrace, type TerminationTarget } from "../../src/process-tree.js";
 import { isQuotaRefusalTrailer, providerQuotaRefusal } from "./quota.js";
 import { spawnGuarded } from "../../src/guarded-spawn.js";
+import { AGENT_IDS } from "../../src/types.js";
 
 const STDERR_LIMIT = 160;
 const DIAGNOSTIC_LINE_LIMIT = 4096;
 const STDOUT_LIMIT = 80;
 const CAPTURE_LIMIT = 512 * 1024;
 const ROOT = resolve(import.meta.dir, "../..");
-/** The lines codemux prints before the harness starts: what it launches, and
- * why it passes no model. They are never the diagnostic of a failure. */
-const LAUNCH_LINE = /^(?:Running with|Starting(?: a session with)?|Checking) [a-z]+(?: \(.*\))?\.\.\.$|^Note: .+ passes no default model\.|^Note: codemux ships no default model for |^Hermetic probe \(planted code word [^)]+\)\.\.\.$/;
+/** The line that ends codemux's own output before the harness starts. What
+ * came before it (notes, a skipped quota gate, a priority notice) is never
+ * the diagnostic of a launch that went on. */
+const LAUNCH_LINE = new RegExp(
+  `^(?:(?:Running with|Starting(?: a session with)?|Checking) (?:${AGENT_IDS.join("|")})(?: \\(.*\\))?|` +
+  "Hermetic probe \\(planted code word [^)]+\\))\\.\\.\\.$"
+);
+/** Printed after the launch line: the run waits for a slot, or runs without one. */
+const SLOT_LINE = /^codemux: (?:all \d+ run slots are in use; waiting for one |run slots are unavailable \()/;
 
 export const DEFAULT_CODEMUX = join(ROOT, "bin/codemux");
 
@@ -319,7 +326,13 @@ export class ProbeRunner {
       const line = pendingLine;
       pendingLine = "";
       const trimmed = line.trim();
-      if (trimmed === "" || LAUNCH_LINE.test(trimmed)) return;
+      if (trimmed === "" || SLOT_LINE.test(trimmed)) return;
+      if (LAUNCH_LINE.test(trimmed)) {
+        stderr = "";
+        previousLine = "";
+        quotaRefusal = null;
+        return;
+      }
       // Only the final failure diagnostic decides (review round 5): a
       // refusal followed by any line other than codemux's own exact
       // trailers about it is a behavior failure, not an account state. A

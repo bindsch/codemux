@@ -63,14 +63,27 @@ test("live gate never reports a launch line or a missing-default note as the dia
       option: undefined, selectable: true, cwd: undefined, passthroughEnv: ["ANTHROPIC_BASE_URL"], ignoreProject: true,
     }), false);
   } finally { error.mockRestore(); }
-  expect(printed).toHaveLength(10);
-  // Review of 2.3.6: the hermetic check's own line hid the real error.
-  expect(readFileSync(join(import.meta.dir, "../src/check-command.ts"), "utf8")).toContain("`Hermetic probe (planted code word ${canary.marker})...`");
-  printed.push("Hermetic probe (planted code word ab12)...");
-  for (const line of printed) {
-    const source = `process.stderr.write(${JSON.stringify(`${line}\nactual problem\n`)}); process.exit(7);`;
-    expect((await new ProbeRunner().run([process.execPath, "-e", source], "OK", 5)).stderr).toBe("actual problem");
+  const launches = printed.filter((line) => line.endsWith("..."));
+  expect(launches).toHaveLength(5);
+  // Review of 2.3.6: the hermetic check's own line, and the lines before the
+  // launch line, hid the real error.
+  const source = (file: string): string => readFileSync(join(import.meta.dir, "../src", file), "utf8");
+  expect(source("check-command.ts")).toContain("`Hermetic probe (planted code word ${canary.marker})...`");
+  expect(source("run-slots.ts")).toContain("codemux: all ${count} run slots are in use; waiting for one (");
+  const before = [...printed.filter((line) => !line.endsWith("...")), "quota gate: skipped, claude runs through the provider override at p.example"];
+  const report = async (lines: string[]): Promise<string> => (await new ProbeRunner().run(
+    [process.execPath, "-e", `process.stderr.write(${JSON.stringify(`${lines.join("\n")}\n`)}); process.exit(7);`], "OK", 5)).stderr;
+  for (const launch of [...launches, "Hermetic probe (planted code word ab12)..."]) {
+    expect(await report([...before, launch, "codemux: all 8 run slots are in use; waiting for one (X=0 skips the limit)", "actual problem"])).toBe("actual problem");
   }
+  expect(source("run-slots.ts")).toContain("`codemux: run slots are unavailable (");
+  expect(await report([launches[0]!, "codemux: run slots are unavailable (EACCES); launching without the cap", "actual problem"])).toBe("actual problem");
+  // A harness line of the same shape names no agent, and erases nothing.
+  for (const similar of ["Running with fallback...", "Checking dependencies...", "Starting server (port 1)..."]) {
+    expect(await report([launches[0]!, "actual problem", similar])).toBe("actual problem");
+  }
+  // A launch that codemux refuses prints no launch line: its error stays.
+  expect(await report(["Error: refused before the launch"])).toBe("Error: refused before the launch");
 });
 
 test("live gate keeps a Warning: line that arrives after an ordinary stderr line", async () => {

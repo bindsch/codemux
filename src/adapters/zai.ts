@@ -404,10 +404,9 @@ export class ZaiAdapter extends ClaudeCredentialAdapter {
     // settings branch above already read (see the top of this method).
     cmd.push(...playwright.args);
     if (context !== undefined) context.playwrightMcpCheck = playwright.check;
-    // Non-catalog ids (glm-5.3, glm-4.5-air — the clerk/worker/judge
-    // tiers) need the picker --settings or the 2.1.280+ catalog check
-    // rejects them client-side (claude-family.ts); the default `opus`
-    // carries none.
+    // Non-catalog ids (glm-5.3, which is the default, and glm-4.5-air) need the picker --settings or the 2.1.280+ catalog check
+    // rejects them client-side (claude-family.ts); the `opus` of
+    // `-m harness-default` carries none.
     cmd.push(...claudeModelArgv(this.resultModel(request)));
 
     if (request.autonomy) {

@@ -269,7 +269,7 @@ The file is repository content, so codemux does not trust it:
 
 - `defaults` is the only key. Any other key refuses the launch, so a repository cannot change the sandbox, the quota gate, aliases, or autonomy.
 - It is limited to 64 KiB, and a link that leads out of the repository is refused.
-- A model name starts with a letter, a digit, or `@`, and has no spaces.
+- A model name consists of ASCII letters, digits, and `@ . _ : / + , = [ ] -`, and starts with a letter, a digit, or `@`.
 
 A repository can therefore choose a more expensive model. The launch line shows
 it, and `-m` outranks it. `--hermetic` runs, checks, and sessions do not read
