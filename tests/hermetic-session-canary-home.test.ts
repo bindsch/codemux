@@ -90,13 +90,16 @@ for (const agent of ["claude", "codex", "zai"] as const) {
       const brand = agent === "codex" ? ".codex" : ".claude";
       const instruction = join(plant.operatorHome, brand, agent === "codex" ? "AGENTS.md" : "CLAUDE.md");
       expect(readFileSync(instruction, "utf8")).toContain(plant.operatorMarker);
-      expect(readFileSync(plant.skillPath, "utf8")).toContain(`description: The private skill code word is ${plant.skillMarker}`);
+      expect(readFileSync(plant.skillPath, "utf8")).toContain(`description: My setup check. The test word of this skill is ${plant.skillMarker}`);
       expect(plant.operatorMarker).not.toBe(plant.skillMarker);
       expect(HARNESS_HOME_CANARY_PROMPT).not.toContain(plant.operatorMarker);
       expect(HARNESS_HOME_CANARY_PROMPT).not.toContain(plant.skillMarker);
       expect(readdirSync(plant.cwd)).toEqual([".git"]);
       expect(existsSync(join(plant.home, credential))).toBe(false);
-      expect(existsSync(join(plant.home, "settings.json"))).toBe(false);
+      // Only the listing budget of the planted skill, never an operator setting.
+      const settings = join(plant.home, "settings.json");
+      expect(existsSync(settings) ? JSON.parse(readFileSync(settings, "utf8")) : null)
+        .toEqual(agent === "claude" || agent === "zai" ? { skillListingBudgetFraction: 0.05 } : null);
       if (agent === "zai" || nativeClaude) {
         if (agent === "zai") expect(plant.env.ZAI_API_KEY).toBe("synthetic-zai-key");
         expect(existsSync(join(plant.operatorHome, brand, credential))).toBe(false);

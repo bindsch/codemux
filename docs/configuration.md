@@ -172,14 +172,21 @@ Built-in aliases are `sonnet`, `opus`, `haiku`, `gpt5`, `gpt5-codex`,
 | `sonnet` | Claude/Z.AI: sonnet; Droid/Copilot: claude-sonnet-5; Cursor: claude-sonnet-5-high |
 | `opus` | Claude/Z.AI: opus; Droid: claude-opus-5; Copilot: claude-opus-4.8; Cursor: claude-opus-5-high |
 | `haiku` | Claude/Z.AI: haiku; Droid: claude-haiku-4-5-20251001; Copilot: claude-haiku-4.5 |
-| `gpt5` | Codex: gpt-5.6; Droid/Copilot: gpt-5.6-sol; Cursor: gpt-5.6-sol-medium |
-| `gpt5-codex`, `gpt53` | Codex/Droid/Copilot/Cursor: gpt-5.3-codex |
+| `gpt5` | Codex: gpt-5.6-luna; Droid/Copilot: gpt-5.6-sol; Cursor: gpt-5.6-sol-medium |
+| `gpt5-codex`, `gpt53` | Codex: gpt-5.6-luna; Droid/Copilot/Cursor: gpt-5.3-codex |
 | `gemini-pro` | Droid/Gemini/Copilot: gemini-3.1-pro-preview; Cursor: gemini-3.1-pro |
 | `gemini-flash` | Droid/Gemini/Copilot: gemini-3.6-flash; Cursor: gemini-3.6-flash-high |
 
 The versions come from the same table as the default models. `opus`, `sonnet`,
 and `haiku` are Claude Code's own names on Claude and Z.AI, so there Claude Code
 or Z.AI picks the version.
+
+Cursor saves the model of a launch: `codemux run -a cursor -m <model>` also
+changes the model that Cursor uses the next time you start it. Cursor's CLI
+writes the model of `--model` to `cli-config.json` at every start (read in
+cursor-agent 2026.12.23, `initializeModels`), and it has no option for one run
+only. codemux does not write the old value back, because parallel runs and your
+own Cursor share that file. To restore your model, use `/model` in Cursor.
 
 ## Default models
 
@@ -205,7 +212,7 @@ The first of these that applies decides:
 |---|---|---|
 | `agy` | gemini-4-neon | `neon`: 4 |
 | `claude` | claude-opus-5-6 | `opus`: 5.6, 5.5; `sonnet`: 5.5; `haiku`: 5.5, 4.5 |
-| `codex` | gpt-6-astra | `astra`: 6; `luna`: 6; `gpt5`: 5.6; `gpt5-codex`: 5.3 |
+| `codex` | gpt-6-astra | `astra`: 6; `luna`: 6; `gpt5`: 5.6; `gpt5-codex`: 5.6 |
 | `droid` | gpt-5.6-sol | `gpt5`: 5.6; `gpt5-codex`: 5.3; `opus`: 5; `sonnet`: 5; `haiku`: 4.5; `gemini-pro`: 3.1; `gemini-flash`: 3.6 |
 | `kimi` | kimi-code/k3.1-pro | `pro`: 3.1 |
 | `zai` | glm-5.3 | `glm`: 5.3 |

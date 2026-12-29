@@ -41,6 +41,19 @@ describe("shipped model table", () => {
   });
 });
 
+// The catalog `codex` 0.169.0 stored for a ChatGPT login on 2026-12-29,
+// reduced to the fields read here. A model outside it is refused: "The
+// 'gpt-5.6' model is not supported when using Codex with a ChatGPT account."
+test("every shipped Codex default and alias is in the recorded catalog", () => {
+  const { models } = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/codex-catalog-chatgpt.json"), "utf8")) as
+    { models: { slug: string; visibility: string; supported_in_api: boolean }[] };
+  const usable = models.filter((model) => model.visibility === "list" && model.supported_in_api).map(({ slug }) => slug);
+  const shipped = Object.values(MODEL_DEFAULTS.codex.families).flatMap((versions) => versions.map(({ model }) => model));
+  const aliased = Object.values(getDefaultConfig().models).flatMap(({ codex }) => codex ?? []);
+  expect(aliased.length).toBeGreaterThan(0);
+  expect([...shipped, ...aliased].filter((model) => !usable.includes(model))).toEqual([]);
+});
+
 describe("built-in aliases", () => {
   test("every version they name comes from the table", () => {
     const { models } = getDefaultConfig();
@@ -59,9 +72,9 @@ describe("built-in aliases", () => {
       sonnet: { claude: "sonnet", zai: "sonnet", droid: "claude-sonnet-5", copilot: "claude-sonnet-5", cursor: "claude-sonnet-5-high" },
       opus: { claude: "opus", zai: "opus", droid: "claude-opus-5", copilot: "claude-opus-4.8", cursor: "claude-opus-5-high" },
       haiku: { claude: "haiku", zai: "haiku", droid: "claude-haiku-4-5-20251001", copilot: "claude-haiku-4.5" },
-      gpt5: { droid: "gpt-5.6-sol", codex: "gpt-5.6", copilot: "gpt-5.6-sol", cursor: "gpt-5.6-sol-medium" },
-      "gpt5-codex": { droid: "gpt-5.3-codex", codex: "gpt-5.3-codex", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
-      gpt53: { droid: "gpt-5.3-codex", codex: "gpt-5.3-codex", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
+      gpt5: { droid: "gpt-5.6-sol", codex: "gpt-5.6-luna", copilot: "gpt-5.6-sol", cursor: "gpt-5.6-sol-medium" },
+      "gpt5-codex": { droid: "gpt-5.3-codex", codex: "gpt-5.6-luna", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
+      gpt53: { droid: "gpt-5.3-codex", codex: "gpt-5.6-luna", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
       "gemini-pro": { droid: "gemini-3.1-pro-preview", gemini: "gemini-3.1-pro-preview", copilot: "gemini-3.1-pro-preview", cursor: "gemini-3.1-pro" },
       "gemini-flash": { droid: "gemini-3.6-flash", gemini: "gemini-3.6-flash", copilot: "gemini-3.6-flash", cursor: "gemini-3.6-flash-high" },
     });

@@ -188,13 +188,33 @@ test("a login path the operator gained since the last turn is linked on resume; 
   for (const relative of [AGY_FILE_TOKEN, AGY_NATIVE_PATHS[1]]) {
     expect(readlinkSync(join(privateHome, relative))).toBe(join(source, relative));
   }
-  // A regular file where the link belongs is a login codemux did not link.
+  // agy saves its token by renaming a new file over the link (1.6.5, live
+  // 2026-12-29). The link is put back; the child's file is not used, and the
+  // operator's token stays as it was.
   rmSync(join(privateHome, AGY_FILE_TOKEN));
   writeFileSync(join(privateHome, AGY_FILE_TOKEN), "a login stored in the private home");
-  expect(() => verifyAgySessionPrivateHome(privateHome, options)).toThrow("login link was replaced");
+  expect(verifyAgySessionPrivateHome(privateHome, options)).toBe("native");
+  expect(readlinkSync(join(privateHome, AGY_FILE_TOKEN))).toBe(join(source, AGY_FILE_TOKEN));
+  expect(readFileSync(join(source, AGY_FILE_TOKEN), "utf8")).toBe("synthetic token");
+  expect(readdirSync(dirname(join(privateHome, AGY_FILE_TOKEN))).filter((name) => name.includes("codemux-"))).toEqual([]);
+  // A directory there is nothing agy writes, and it is refused.
   rmSync(join(privateHome, AGY_FILE_TOKEN));
+  mkdirSync(join(privateHome, AGY_FILE_TOKEN));
+  expect(() => verifyAgySessionPrivateHome(privateHome, options)).toThrow("login link was replaced");
+  rmSync(join(privateHome, AGY_FILE_TOKEN), { recursive: true });
   symlinkSync(join(source, "elsewhere"), join(privateHome, AGY_FILE_TOKEN));
   expect(() => verifyAgySessionPrivateHome(privateHome, options)).toThrow("login link changed");
+});
+
+test("a resume never replaces the operator's own token when the token's directory became a link", () => {
+  const { source, privateHome, options } = fixture();
+  populateAgySessionPrivateHome(privateHome, options);
+  const parent = dirname(join(privateHome, AGY_FILE_TOKEN));
+  rmSync(parent, { recursive: true });
+  symlinkSync(dirname(join(source, AGY_FILE_TOKEN)), parent);
+  expect(() => verifyAgySessionPrivateHome(privateHome, options)).toThrow(UsageRefusalError);
+  expect(lstatSync(join(source, AGY_FILE_TOKEN)).isFile()).toBe(true);
+  expect(readFileSync(join(source, AGY_FILE_TOKEN), "utf8")).toBe("synthetic token");
 });
 
 test("a pre-2.3.0 api-key home is refused on resume with a line that says why, and is left as it was (2.3.0)", () => {

@@ -33,9 +33,13 @@ import { assertNoCallerBlockOverStateDirs, scodeAccountHomeBlock, type SandboxOp
 export function kimiAccountHomeGrants(
   environment: NodeJS.ProcessEnv,
   brandHome: string,
-  blocked: readonly string[] = scodeAccountHomeBlock(environment)
+  blocked: readonly string[] = scodeAccountHomeBlock(environment),
+  platform = process.platform
 ): string[] {
-  if (blocked.length === 0) return [];
+  // The session check's stand-in home. On Linux the sandbox contains only that
+  // HOME, so the operator's login is outside it whether it is blocked or not.
+  const checked = platform === "linux" ? CHECK_HOME.exec(brandHome)?.[1] : undefined;
+  if (blocked.length === 0 && checked === undefined) return [];
   const grants: string[] = [];
   for (const name of ["credentials", KIMI_OAUTH_DIRECTORY]) {
     let path: string;
@@ -46,9 +50,24 @@ export function kimiAccountHomeGrants(
     // can be repointed at any path; a target other than the store (the
     // account home itself, `.ssh`, a keychain directory) gets no grant, and
     // the session then runs without the login.
-    if (blocked.some((home) => path === accountStore(home, name)) && !grants.includes(path)) grants.push(path);
+    if ((blocked.some((home) => path === accountStore(home, name)) || path === checkedStore(checked, name)) && !grants.includes(path)) grants.push(path);
   }
   return grants;
+}
+
+/** `<operator brand home>/.codemux-canary/<run>/operator/.kimi-code`, where
+ * plantKimiCanary puts the stand-in home on Linux. */
+const CHECK_HOME = /^(.+)\/\.codemux-canary\/[^/]+\/operator\/\.kimi-code$/;
+
+/** The store of the brand home the stand-in lies in, only when it is a plain
+ * directory there: a sandboxed run under that HOME could have made it a link. */
+function checkedStore(brandHome: string | undefined, name: string): string | null {
+  // Not a check: realpathSync("") would be the working directory.
+  if (brandHome === undefined) return null;
+  try {
+    const store = join(realpathSync(brandHome), name);
+    return realpathSync(store) === store ? store : null;
+  } catch { return null; }
 }
 
 /** The account home's own store of that name, by its resolved path: an

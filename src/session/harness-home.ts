@@ -1,17 +1,18 @@
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
 import { linkSync, lstatSync, readdirSync, readlinkSync, realpathSync, symlinkSync, type Stats } from "node:fs";
+import { homedir } from "node:os";
 import { makePrivateDirectory, tightenOwnDirectory } from "../own-directory.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { UsageRefusalError } from "../validation.js";
-import type { AgentId } from "../types.js";
+import { AGENT_IDS, type AgentId } from "../types.js";
 import type { SessionPrivateHome } from "./private-home-types.js";
 import { settledPrivateHomePath } from "./private-home-key.js";
 import { scodeDefaultBlockedPaths } from "../launch/scode-default-blocks.js";
 import { canonicalSandboxBlockPath } from "./registry/format.js";
 import { copyClaudeCredentialMirror, isClaudeCredentialMirror } from "../claude-credential-mirror.js";
-import { claudeSecureStorageEnv } from "../claude-login.js";
+import { claudeLoginDirectory, claudeSecureStorageEnv } from "../claude-login.js";
 import { isQwenAccessOnlyLogin, qwenLoginPath, writeQwenAccessOnlyLogin } from "../qwen-access-login.js";
-import { linkAgyLogin } from "../agy-auth.js";
+import { AGY_FILE_TOKEN, linkAgyLogin } from "../agy-auth.js";
 import { recordLogin, withdrawLogin } from "../home-login-withdraw.js";
 import { copyKimiAuthState, registerKimiPrivateHome } from "../kimi-auth-state.js";
 import { linkKimiOauthDirectory, KIMI_OAUTH_DIRECTORY } from "../kimi-oauth-link.js";
@@ -360,16 +361,9 @@ function writeMirror(mirror: Mirror): void {
 
 const mirrorPath = (mirror: Mirror): string => join(mirror.directory, basename(mirror.source));
 
-/** A launch on a provider override in a home an earlier launch put the
- * operator's login into: the links and copies that codemux recorded are
- * removed, and the next launch with the login makes them again. A key in the
- * environment alone removes nothing: whether the harness uses it instead of
- * the login is up to the harness's own configuration (Kimi reads one only
- * where config.toml names it), so the home keeps a login it may still need. Any other entry stays, and refuses the launch when
- * it is, or can be, the operator's login (home-login-withdraw.ts). Never
- * called for agy: no agy launch does without the operator's sign-in
- * (callerHarnessHomeWithoutLogin). */
-function withdrawLogins(dir: string, recipe: Recipe): void {
+/** Takes one agent's login out of the home (home-login-withdraw.ts). */
+function withdrawLogins(agent: AgentId, dir: string, sourceHome: string, recipe: Recipe): void {
+  if (agent === "agy") withdrawLogin(dir, AGY_FILE_TOKEN, join(sourceHome, AGY_FILE_TOKEN), "symlink");
   if (recipe.sharedStore) {
     const { source, destination } = recipe.sharedStore;
     withdrawLogin(dir, relative(dir, destination), source, "symlink");
@@ -377,6 +371,33 @@ function withdrawLogins(dir: string, recipe: Recipe): void {
   }
   for (const mirror of recipe.mirrors ?? []) withdrawLogin(dir, relative(dir, mirrorPath(mirror)), mirror.source, "copy", mirror.wrote);
   for (const login of recipe.logins) withdrawLogin(dir, relative(dir, login.destination), login.source, "hardlink");
+}
+
+/** Where the operator's login of `agent` can start: the `sourceHome` of its
+ * recipe. Codex has two, because a launch uses CODEX_HOME only when it is
+ * passed through, and this one does not know what an earlier launch did. */
+function operatorSources(agent: AgentId, env: HomeEnvironment, cwd: string): string[] {
+  const home = env.HOME || homedir();
+  if (agent === "claude" || agent === "zai") return [claudeLoginDirectory({ ...env, HOME: home })];
+  if (agent !== "codex") return [home];
+  const standard = join(home, ".codex");
+  return [...new Set([standard, redirectedRoot(env, "CODEX_HOME", standard, cwd)])];
+}
+
+/** A launch that does not use the operator's login, in a home that an
+ * earlier launch put one into. The directory is not bound to one agent, so
+ * the logins of every agent are taken out: the links and copies that codemux
+ * recorded are removed, and the next launch with the login makes them again.
+ * Any other entry stays, and refuses the launch when it is, or can be, an
+ * operator's login. A key in the environment alone removes nothing: whether
+ * the harness uses it instead of the login is up to the harness's own
+ * configuration, so the home keeps a login it may still need. */
+function withdrawEveryLogin(agent: AgentId, dir: string, sourceHome: string, env: HomeEnvironment, cwd: string): void {
+  for (const id of [agent, ...AGENT_IDS.filter((other) => other !== agent)]) {
+    for (const source of new Set([...(id === agent ? [sourceHome] : []), ...operatorSources(id, env, cwd)])) {
+      withdrawLogins(id, dir, source, homeRecipe(id, dir, source, env, cwd, false));
+    }
+  }
 }
 
 /** Caller homes never settle to a session key and never belong to cleanup. */
@@ -388,7 +409,8 @@ export function openCallerHarnessHome(input: {
 }): CallerHarnessHome {
   const dir = validateHarnessHome(input.dir, input.cwd, input.blockedPaths);
   const sourceEnv = { ...(input.sourceEnv ?? process.env) };
-  const replaced = overrideReplacesLogin(input.agent, input.providerOverride === true);
+  // Z.AI authenticates with its own key and never uses an operator's login.
+  const replaced = overrideReplacesLogin(input.agent, input.providerOverride === true) || input.agent === "zai";
   const apiKeyAuth = input.apiKeyAuth || replaced;
   const recipe = homeRecipe(input.agent, dir, input.sourceHome, sourceEnv, input.cwd, !apiKeyAuth && !input.printOnly);
   if (recipe.needsOverride && !input.providerOverride) {
@@ -421,8 +443,10 @@ export function openCallerHarnessHome(input: {
     if (!apiKeyAuth) {
       // An API-key session never links the native login: the caller's own
       // files at those paths, and a login an earlier session linked, stay.
-      // Under a provider override they are withdrawn (withdrawLogins).
-      if (input.agent === "agy") linkAgyLogin(dir, input.sourceHome, process.platform, "caller");
+      // Under a provider override they are withdrawn (withdrawEveryLogin).
+      if (input.agent === "agy") {
+        recordLogin(dir, AGY_FILE_TOKEN, () => linkAgyLogin(dir, input.sourceHome, process.platform, "caller"));
+      }
       if (recipe.sharedStore) {
         const { sharedStore } = recipe;
         recordLogin(dir, relative(dir, sharedStore.destination), () => verifySharedStore(sharedStore));
@@ -441,7 +465,7 @@ export function openCallerHarnessHome(input: {
       for (const login of recipe.logins) {
         recordLogin(dir, relative(dir, login.destination), () => linkHarnessLogin(login.source, login.destination, login.required));
       }
-    } else if (replaced) withdrawLogins(dir, recipe);
+    } else if (replaced) withdrawEveryLogin(input.agent, dir, input.sourceHome, sourceEnv, input.cwd);
     // After agy's own link: the child's HOME must resolve a default keychain.
     linkAccountKeychain(environment.HOME!);
     prepared = true;

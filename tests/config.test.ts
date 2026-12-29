@@ -50,7 +50,7 @@ describe("Config", () => {
     const config = withTempHome({}, (configPath) => loadConfig(configPath));
     expect(config.defaultAgent).toBe("claude");
     expect(config.models["sonnet"]?.claude).toBe("sonnet");
-    expect(config.models["gpt5"]?.codex).toBe("gpt-5.6");
+    expect(config.models["gpt5"]?.codex).toBe("gpt-5.6-luna");
   });
 
   test("a config path that cannot be inspected refuses instead of taking the defaults (review round 169)", () => {
@@ -313,9 +313,9 @@ describe("Config", () => {
       sonnet: { claude: "sonnet", zai: "sonnet", droid: "claude-sonnet-5", copilot: "claude-sonnet-5", cursor: "claude-sonnet-5-high" },
       opus: { claude: "opus", zai: "opus", droid: "claude-opus-5", copilot: "claude-opus-4.8", cursor: "claude-opus-5-high" },
       haiku: { claude: "haiku", zai: "haiku", droid: "claude-haiku-4-5-20251001", copilot: "claude-haiku-4.5" },
-      gpt5: { droid: "gpt-5.6-sol", codex: "gpt-5.6", copilot: "gpt-5.6-sol", cursor: "gpt-5.6-sol-medium" },
-      "gpt5-codex": { droid: "gpt-5.3-codex", codex: "gpt-5.3-codex", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
-      gpt53: { droid: "gpt-5.3-codex", codex: "gpt-5.3-codex", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
+      gpt5: { droid: "gpt-5.6-sol", codex: "gpt-5.6-luna", copilot: "gpt-5.6-sol", cursor: "gpt-5.6-sol-medium" },
+      "gpt5-codex": { droid: "gpt-5.3-codex", codex: "gpt-5.6-luna", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
+      gpt53: { droid: "gpt-5.3-codex", codex: "gpt-5.6-luna", copilot: "gpt-5.3-codex", cursor: "gpt-5.3-codex" },
       "gemini-pro": { droid: "gemini-3.1-pro-preview", gemini: "gemini-3.1-pro-preview", copilot: "gemini-3.1-pro-preview", cursor: "gemini-3.1-pro" },
       "gemini-flash": { droid: "gemini-3.6-flash", gemini: "gemini-3.6-flash", copilot: "gemini-3.6-flash", cursor: "gemini-3.6-flash-high" },
     });
@@ -371,7 +371,7 @@ describe("Config", () => {
   test("gpt5 alias maps correctly", () => {
     const config = getDefaultConfig();
     expect(config.models["gpt5"]!["droid"]).toBe("gpt-5.6-sol");
-    expect(config.models["gpt5"]!["codex"]).toBe("gpt-5.6");
+    expect(config.models["gpt5"]!["codex"]).toBe("gpt-5.6-luna");
   });
 });
 
@@ -391,7 +391,7 @@ describe("resolveModel", () => {
   });
 
   test("resolves known alias for codex", () => {
-    expect(resolveModel("gpt5", "codex", config)).toBe("gpt-5.6");
+    expect(resolveModel("gpt5", "codex", config)).toBe("gpt-5.6-luna");
     expect(() => resolveModel("sonnet", "codex", config)).toThrow(
       "model alias 'sonnet' is not configured for agent 'codex'"
     );

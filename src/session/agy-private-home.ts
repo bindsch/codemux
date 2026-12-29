@@ -1,5 +1,5 @@
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
-import { existsSync, lstatSync, mkdirSync, readlinkSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { AGY_SESSION_HOME_PREFIX, markAgyPrivateHome } from "../adapters/agy-homes.js";
@@ -47,12 +47,31 @@ export function settledAgyHarnessHome(privateHomeDir: string, sessionId: string)
 export const AGY_API_KEY_SESSION_REFUSAL = "this agy session was created by an earlier codemux on an API key (GEMINI_API_KEY or GOOGLE_API_KEY); " +
   "codemux 2.3.0 and later run agy on its sign-in only and cannot resume it; start a new session";
 
+/** agy saves its file token by writing a new file and renaming it, which
+ * replaces the link in the private home (agy 1.6.5 on Linux). The link is
+ * put back over that file in one step. The file is never read or used: the
+ * child can write it, so it could name another account. */
+function relinkRewrittenToken(token: string, destination: string): boolean {
+  if (lstatSync(destination, { throwIfNoEntry: false })?.isFile() !== true) return false;
+  const link = `${destination}.codemux-${process.pid}-${crypto.randomUUID()}`;
+  symlinkSync(token, link);
+  try { renameSync(link, destination); }
+  catch (error) {
+    unlinkSync(link);
+    // It became a directory since the check above: refused by the caller.
+    if ((error as NodeJS.ErrnoException).code === "EISDIR") return false;
+    throw error;
+  }
+  return true;
+}
+
 /** Resume checks filesystem links only; native login status remains agy's.
  * A home written by 2.0.3 (marker `token` or `keychain`) carried private
  * login copies, not links: it is moved to the native links first
  * (agy-legacy-home.ts), then verified like any other home. A link the
- * operator's login gained since the last turn is added; a link that points
- * elsewhere, or a file in a link's place, refuses. */
+ * operator's login gained since the last turn is added, and a file token that agy
+ * rewrote is linked again. A link that points elsewhere, or anything else
+ * in a link's place, refuses. */
 export function verifyAgySessionPrivateHome(
   dir: string, options: AgySessionHomeOptions
 ): AgySessionResumeLogin {
@@ -105,7 +124,15 @@ export function verifyAgySessionPrivateHome(
     }
     let target: string;
     try { target = readlinkSync(destination); }
-    catch { throw new UsageRefusalError(`the resumed agy login link was replaced: the private home holds its own file or directory at ${destination}, where the link to ${path} belongs; start a new session`); }
+    catch {
+      if (rel === AGY_FILE_TOKEN) {
+        // A parent that became a link would put the rename outside the home,
+        // on the operator's own token.
+        ensureAgyLinkParent(dir, rel);
+        if (relinkRewrittenToken(path, destination)) continue;
+      }
+      throw new UsageRefusalError(`the resumed agy login link was replaced: the private home holds its own file or directory at ${destination}, where the link to ${path} belongs; start a new session`);
+    }
     if (target !== path) throw new UsageRefusalError(`the resumed agy login link changed: ${destination}; start a new session`);
   }
   // With no operator token the loop above never looked at the token's place.

@@ -1,15 +1,15 @@
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { scodeAccountHome } from "./account-home.js";
 import { agyLoginPaths, agyTokenGrantable, AGY_FILE_TOKEN } from "./agy-auth.js";
 import { nativeLoginPaths } from "./native-login-paths.js";
 import { grantsAgyFileToken, grantsLoginStore } from "./sandbox-login-policy.js";
 import { claudeLoginPaths } from "./claude-login.js";
-import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import type { AgentId, AutonomyLevel } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
 import { assertStrictExecutables, containsPath, needsWrappedExecutableGrant, strictCommandPaths, StrictSandboxRefusalError } from "./sandbox-command.js";
+import { linuxBlockPath, linuxInstallGrants } from "./sandbox-linux.js";
 import { strictRuntimeGrants } from "./sandbox-runtime-grants.js";
 import { playwrightSandboxGrants } from "./playwright-sandbox.js";
 import { providerNetEnvironment } from "./provider-net-env.js";
@@ -224,12 +224,15 @@ export function buildScodeCommand(
       }
     }
   }
-  for (const blocked of [...blockedPaths, ...withheldToken]) {
+  // The caller's own blocks stay as given; scode judges them.
+  const callerBlocks = options?.callerBlockPaths ?? blockedPaths;
+  const blockArguments = [...blockedPaths, ...withheldToken].map((blocked) => {
     if (!blocked.startsWith("/") || blocked.includes("\0")) {
       throw new Error("sandbox block path must be an absolute non-NUL path");
     }
-    scodeCmd.push("--block", blocked);
-  }
+    return platform === "linux" && !callerBlocks.includes(blocked) ? linuxBlockPath(blocked) : blocked;
+  });
+  for (const blocked of new Set(blockArguments)) scodeCmd.push("--block", blocked);
   for (const directory of [...(options?.harnessStateDirs ?? []), ...nativePaths]) {
     if (!directory.startsWith("/") || directory.includes("\0")) {
       throw new Error("sandbox harness state directory must be an absolute non-NUL path");
@@ -260,27 +263,27 @@ export function buildScodeCommand(
       const blockedStore = stores.some((store) => containsPath(store, path));
       const wrapped = allowReadOnlyExecutables && strict && index > 0 && needsWrappedExecutableGrant(path, blocks);
       if (!blockedStore && !wrapped) continue;
-      // Session turns map only StrictSandboxRefusalError to exit 64.
-      try {
-        assertNoCallerBlockOverStateDirs(options?.callerBlockPaths ?? blockedPaths, [path]);
-      } catch (error) {
-        if (error instanceof UsageRefusalError) throw new StrictSandboxRefusalError(error.message);
-        throw error;
-      }
+      assertNoCallerBlockOverGrants(callerBlocks, [path]);
       const target = allowReadOnlyExecutables ? readOnlyGrants : grants;
       if (target.includes(path)) continue;
       target.push(path);
       scodeCmd.push(allowReadOnlyExecutables ? "--allow-ro" : "--allow", path);
     }
   }
+  if (platform === "linux" && allowReadOnlyExecutables) {
+    const programs = strictCommandPaths(command).filter((path) => path.startsWith("/")).map(canonicalSandboxBlockPath);
+    const install = linuxInstallGrants({ command, programs, cwd: canonicalSandboxBlockPath(cwd ?? process.cwd()), environment,
+      strict: strict === true, granted: [...grants, ...readOnlyGrants].map(canonicalSandboxBlockPath), blocked: [...blockedPaths, ...(options?.harnessHomeBlockedPaths ?? [])].map(canonicalSandboxBlockPath) })
+      .filter((path) => !readOnlyGrants.includes(path) && !(strict && path === programs[0]));
+    assertNoCallerBlockOverGrants(callerBlocks, install);
+    for (const path of install) {
+      readOnlyGrants.push(path);
+      scodeCmd.push("--allow-ro", path);
+    }
+  }
   if (options?.strict && trust !== "untrusted") {
     const runtimePaths = strictRuntimeGrants(options.agentId, command, environment);
-    try {
-      assertNoCallerBlockOverStateDirs(options?.callerBlockPaths ?? blockedPaths, runtimePaths);
-    } catch (error) {
-      if (error instanceof UsageRefusalError) throw new StrictSandboxRefusalError(error.message);
-      throw error;
-    }
+    assertNoCallerBlockOverGrants(callerBlocks, runtimePaths);
     // Runtime detection must not reopen launcher isolation blocks. Private
     // state beneath an intentional parent block already has its own allow.
     const blocks = blockedPaths.map(canonicalSandboxBlockPath);
@@ -420,6 +423,16 @@ export function assertNoCallerBlockOverStateDirs(
         );
       }
     }
+  }
+}
+
+/** The same check for a grant of the launch itself. Session turns map only
+ * StrictSandboxRefusalError to exit 64. */
+function assertNoCallerBlockOverGrants(callerBlockPaths: readonly string[], grants: readonly string[]): void {
+  try {
+    assertNoCallerBlockOverStateDirs(callerBlockPaths, grants);
+  } catch (error) {
+    throw error instanceof UsageRefusalError ? new StrictSandboxRefusalError(error.message) : error;
   }
 }
 

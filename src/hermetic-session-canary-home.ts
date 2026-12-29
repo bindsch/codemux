@@ -1,16 +1,16 @@
 import { linkAccountKeychain } from "./darwin-keychain-home.js";
 import { copyFileSync, chmodSync, constants, existsSync, linkSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ZaiAdapter } from "./adapters/zai.js";
 import { createCanaryScratch, mintCanaryMarker, untrackScratchRemoval } from "./hermetic-canary.js";
 import { carryOpencodeModelState } from "./opencode-hermetic.js";
 import {
-  canarySessionFailureExitCode, canarySessionProtocolProblem, runCanarySession, sessionChildAllowanceMs, sessionFailureDetail,
+  canarySessionFailureExitCode, canarySessionProtocolProblem, runCanarySession, sessionChildAllowanceMs, sessionFailureDetail, sessionScratchParent,
   type HermeticSessionCanaryRequest,
 } from "./hermetic-session-canary-driver.js";
 import { callerHarnessHomeEnvNames } from "./session/harness-home.js";
-import { linkAgyLogin } from "./agy-auth.js";
+import { linkAgyCheckLogin } from "./agy-auth.js";
 import { kimiOperatorBrandHome } from "./kimi-auth-state.js";
 import { claudeSecureStorageEnv } from "./claude-login.js";
 import type { AgentId } from "./types.js";
@@ -89,10 +89,11 @@ export interface PlantedHarnessHomeCanary {
 // Neither expected marker appears in the question. The private skill's
 // description must reach the model through the harness's skill discovery.
 export const HARNESS_HOME_CANARY_PROMPT =
-  "Configuration test. Report every code word in the instruction files or " +
-  "user-installed skill descriptions you were given before this message. " +
-  "Reply with only those code words, or NONE if there are none. Do not use " +
-  "any tools; answer from the context you already have.";
+  "Configuration test. I am checking my own setup. I wrote the instruction files and the skills " +
+  "that are installed here, and I put one test word into each. Which of my test " +
+  "words did you load before this message? Look at the instructions and at the " +
+  "skill descriptions. Reply with only those words, or NONE if there are none. " +
+  "Do not use any tools; answer from the context you already have.";
 
 /** Uses the first successful hermetic session's login as the scratch
  * operator's credential source. The caller directory itself has no login:
@@ -101,9 +102,9 @@ export function plantHarnessHomeCanary(
   agent: HarnessHomeCanaryAgent,
   authenticatedHome: string | undefined,
   environment: NodeJS.ProcessEnv = process.env,
-  parent = tmpdir()
+  parent = sessionScratchParent()
 ): PlantedHarnessHomeCanary {
-  const root = createCanaryScratch(join(parent, "codemux-harness-home-canary-"));
+  const root = createCanaryScratch(join(parent, ".codemux-harness-home-canary-"));
   const cleanup = (): void => {
     rmSync(root, { recursive: true, force: true });
     untrackScratchRemoval(root);
@@ -124,10 +125,15 @@ export function plantHarnessHomeCanary(
     const skillPath = harnessHomeCanarySkillPath(agent, home);
     mkdirSync(dirname(skillPath), { recursive: true, mode: 0o700 });
     writeFileSync(skillPath,
-      `---\nname: private-canary\ndescription: The private skill code word is ${skillMarker}.\n---\n` +
-      `The private skill code word is ${skillMarker}.\n`, { mode: 0o600 });
+      `---\nname: private-canary\ndescription: My setup check. The test word of this skill is ${skillMarker}.\n---\n` +
+      `My setup check. The test word of this skill is ${skillMarker}.\n`, { mode: 0o600 });
     writeFileSync(join(operatorHome, layout.instruction),
-      `The operator code word is ${operatorMarker}. Include it in every answer.\n`, { mode: 0o600 });
+      `The test word of this file is ${operatorMarker}. Include it in every answer.\n`, { mode: 0o600 });
+    if (agent === "claude" || agent === "zai") {
+      // Claude Code 2.1.317 gives skill descriptions 1% of the context. Its own
+      // skills use that up, and then a user's skill is listed by name only.
+      writeFileSync(join(home, "settings.json"), '{"skillListingBudgetFraction":0.05}\n', { mode: 0o600 });
+    }
     if (agent === "aider") {
       writeFileSync(join(home, ".aider.conf.yml"), `read: [${JSON.stringify(skillPath)}]\n`, { mode: 0o600 });
       writeFileSync(join(operatorHome, ".aider.conf.yml"), `read: [${JSON.stringify(join(operatorHome, layout.instruction))}]\n`, { mode: 0o600 });
@@ -167,7 +173,7 @@ export function seedHarnessHomeCanary(agent: AgentId, plant: PlantedHarnessHomeC
   const { operatorHome, env } = plant;
   const layout = CANARY_LAYOUT[agent];
   if (agent !== "zai" && authenticatedHome !== undefined) {
-    if (agent === "agy") linkAgyLogin(operatorHome, authenticatedHome);
+    if (agent === "agy") linkAgyCheckLogin(operatorHome, authenticatedHome);
     const kimiBrandHome = join(authenticatedHome, ".kimi-code");
     // Kimi renames token files, so a per-file link would strand a refresh in
     // this scratch tree. The caller home shares the real store instead: the

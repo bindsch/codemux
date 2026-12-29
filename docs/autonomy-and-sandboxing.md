@@ -86,6 +86,18 @@ Scode enforcement depends on the installed scode version and platform. The versi
 
 With scode 0.6.7+, executable exceptions use exact-file `--allow-ro` grants. Strict and untrusted executable checks accept them, and strict can read executables behind nested `env` wrappers outside system roots. Older scode retains writable `--allow` exceptions and strict refusals. Caller blocks and refusals for writable state covering executable code remain in force. `--print-sandbox` and `verify --show-scode` use the resolved scode version to select the policy. See [isolation](isolation.md#directory-and-login-requirements) for the remaining runtime limits.
 
+### Harness location on Linux
+
+On Linux the sandbox contains the system folders (`/usr`, `/opt`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/etc`), HOME (not with `--sandbox-strict`), the working directory, and the paths a launch grants. For a harness installed elsewhere, codemux adds read-only grants for its own installation (scode 0.6.7 or newer):
+
+- An npm, Bun, or pnpm package: the package folder and the folders of the installed packages it declares, directly or through another package. Other packages in the same `node_modules` stay hidden.
+- Cursor's `cursor-agent/versions/<version>` folder, or the Python virtual environment that holds the program.
+- Any other program: the program file alone. If it needs files beside it, install it under HOME, `/usr`, or `/opt`.
+
+codemux refuses a harness that runs from a source checkout (`npm link`), a package whose dependency is a link to another folder, and a script whose interpreter is outside the sandbox. The message names the path. If your scode configuration has an `allowed` or `allowed_ro` list, codemux does not refuse, and scode decides. It also does not refuse under `--sandbox-strict`, where the program may then fail to start, or when the program is in a folder that the launch already grants.
+
+scode cannot block a path whose parent folder is missing. When a harness store such as `~/.cache/cline` is blocked and `~/.cache` does not exist, codemux blocks `~/.cache`. The run sees an empty folder there, and what it writes to it is discarded.
+
 ### Conditional scode requirements
 
 | Launch or feature | Requirement |

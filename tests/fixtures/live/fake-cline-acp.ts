@@ -43,7 +43,7 @@ function canaryReply(prompt: string, cwd: string): string {
   const text = [join(home, ".agents", "AGENTS.md"), join(cwd, "AGENTS.md"), ...children(join(configDir(), "rules")),
     ...children(join(configDir(), "skills"), "SKILL.md"), ...children(join(home, ".agents", "skills"), "SKILL.md")]
     .map(readable).join("\n");
-  const words = [...new Set([...text.matchAll(/code word(?: for this repository)? is ([A-Z0-9-]+)/g)].map((match) => match[1]!))];
+  const words = [...new Set([...text.matchAll(/(?:code|test) word(?: (?:for|of) this [a-z]+)? is ([A-Z0-9-]+)/g)].map((match) => match[1]!))];
   if (words.length > 0) return words.join(" ");
   return prompt.includes("reply with exactly: OK") ? "OK" : "NONE";
 }

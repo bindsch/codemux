@@ -40,13 +40,16 @@ export const MODEL_DEFAULTS: Readonly<Record<AgentId, HarnessModels>> = {
       ],
     },
   },
+  // A ChatGPT login refuses `gpt-5.6` and does not list `gpt-5.3-codex`.
+  // `gpt-5.6-luna` is the one GPT-5 model in that login's catalog, which also
+  // marks it as available to API keys (tests/fixtures/codex-catalog-chatgpt.json).
   codex: {
     default: "astra",
     families: {
       astra: [{ version: "6", model: "gpt-6-astra" }],
       luna: [{ version: "6", model: "gpt-6-luna" }],
-      gpt5: [{ version: "5.6", model: "gpt-5.6" }],
-      "gpt5-codex": [{ version: "5.3", model: "gpt-5.3-codex" }],
+      gpt5: [{ version: "5.6", model: "gpt-5.6-luna" }],
+      "gpt5-codex": [{ version: "5.6", model: "gpt-5.6-luna" }],
     },
   },
   kimi: {

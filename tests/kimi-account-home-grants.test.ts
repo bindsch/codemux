@@ -4,6 +4,7 @@
 // session check on macOS, live gate of 2026-12-24).
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { grantKimiSessionLogin, kimiAccountHomeGrants } from "../src/session/kimi-account-home-grants.js";
 import type { SandboxOptions } from "../src/sandbox.js";
@@ -127,4 +128,18 @@ test("an account store that is itself a link is granted by where it resolves", (
   rmSync(join(f.real, "credentials"), { recursive: true });
   symlinkSync(dotfiles, join(f.real, "credentials"), "dir");
   expect(kimiAccountHomeGrants({ HOME: f.standIn }, f.brand, [f.account])).toEqual([dotfiles, join(f.real, "oauth")]);
+});
+
+test("a brand home that is no session check never grants the working directory's own folders (review 2026-12-29)", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "codemux-kimi-cwd-")));
+  const before = process.cwd();
+  try {
+    const account = join(root, "account"), brand = join(root, "brand"), project = join(root, "project");
+    for (const dir of [join(account, ".kimi-code/credentials"), brand, join(project, "credentials"), join(project, "oauth")]) mkdirSync(dir, { recursive: true });
+    // A sandboxed run can write the brand home, so it can point there.
+    symlinkSync(join(project, "credentials"), join(brand, "credentials"));
+    symlinkSync(join(project, "oauth"), join(brand, "oauth"));
+    process.chdir(project);
+    for (const platform of ["linux", "darwin"] as const) expect(kimiAccountHomeGrants({ HOME: root }, brand, [account], platform)).toEqual([]);
+  } finally { process.chdir(before); rmSync(root, { recursive: true, force: true }); }
 });

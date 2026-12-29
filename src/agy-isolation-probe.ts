@@ -14,8 +14,8 @@ export type AgyProbeMode = typeof AGY_PROBE_MODES[number];
 export { summarizeAgyStream as summarizeAgyProbe } from "./agy-stream.js";
 
 /** All planted operator state stays inside scratch, including private homes. */
-export function plantAgyCanary() {
-  const root = mkdtempSync(join(tmpdir(), ".codemux-agy-check-"));
+export function plantAgyCanary(parent = tmpdir()) {
+  const root = mkdtempSync(join(parent, ".codemux-agy-check-"));
   trackScratchRemoval(root);
   const cleanup = () => {
     rmSync(root, { recursive: true, force: true });

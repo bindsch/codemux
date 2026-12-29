@@ -18,7 +18,7 @@ import {
   sessionCanary,
   type SessionCanaryGuards,
 } from "../src/hermetic-session-canary.js";
-import { runCanarySession, sessionCanaryCredentialSource } from "../src/hermetic-session-canary-driver.js";
+import { runCanarySession, sessionCanaryCredentialSource, sessionScratchParent } from "../src/hermetic-session-canary-driver.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/live/fake-codemux-session.ts", import.meta.url));
 
@@ -422,7 +422,7 @@ test("plantSessionCanary carries agy's planted server name as a secret", () => {
   const plantedHome = planted.env.HOME!;
   try {
     // Compared by resolved path: on macOS the temp directory is a link.
-    expect(realpathSync(plantedHome).startsWith(realpathSync(tmpdir()))).toBe(true);
+    expect(realpathSync(plantedHome).startsWith(realpathSync(sessionScratchParent()))).toBe(true);
     expect(readFileSync(join(plantedHome, ".gemini", "GEMINI.md"), "utf8")).toContain(planted.marker);
     expect(planted.secrets).toHaveLength(1);
     expect(planted.secrets[0]).toMatch(/^codemux-planted-/);

@@ -1,5 +1,6 @@
 import { nativeLoginPaths } from "../src/native-login-paths.js";
 import { expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { applyHarnessHomeSandboxBlocks, harnessHomeBlockedPaths } from "../src/launch/harness-home-sandbox.js";
 import { buildScodeCommand, type SandboxOptions } from "../src/sandbox.js";
@@ -10,6 +11,8 @@ import fixture from "./fixtures/live/live-gate-2.0.1-failures.json";
 
 test("live K denial: reopen the executable inside the blocked store, never the store", () => {
   const operator = join(process.cwd(), "scratch/fix/operator");
+  // On Linux a store in a missing home is blocked at the missing folder.
+  mkdirSync(operator, { recursive: true });
   const binary = fixture.opencodeK.replace("env: ", "").replace(": Operation not permitted", "")
     .replace("<operator>", operator);
   const privateHome = join(process.cwd(), "scratch/fix/caller");

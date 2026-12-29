@@ -11,6 +11,7 @@ import { AiderAdapter } from "../src/adapters/aider.js";
 import { OpencodeAdapter } from "../src/adapters/opencode.js";
 import { PLAYWRIGHT_MCP_AGENT_LIST } from "../src/mcp.js";
 import { PiAdapter } from "../src/adapters/pi.js";
+import { enforceNonEmptyResult } from "../src/result-empty.js";
 import { QwenAdapter } from "../src/adapters/qwen.js";
 import type { RunRequest } from "../src/types.js";
 
@@ -325,6 +326,15 @@ describe("QwenAdapter", () => {
       sandboxed: true,
     })).toEqual(["/fake/qwen-coder", "--", "legacy prompt"]);
     expect(fallback.requiresSandboxForAutonomy("read-only")).toBe(true);
+  });
+
+  test("a plain qwen-coder run returns its stdout as the answer", () => {
+    const legacy = new QwenAdapter((name) => name === "qwen-coder" ? "/fake/qwen-coder" : null);
+    const request = { agent: "qwen" as const, prompt: "p", autonomy: "read-only" as const, sandboxed: true };
+    const run = (stdout: string) =>
+      enforceNonEmptyResult(legacy.processRunResult({ stdout, stderr: "", exitCode: 0, success: true }, request), request, 0);
+    expect(run("the answer\n")).toEqual({ stdout: "the answer\n", stderr: "", exitCode: 0, success: true });
+    expect(run("\n")).toMatchObject({ exitCode: 1, success: false });
   });
 
   test("mapAutonomy returns approval mode flags", () => {

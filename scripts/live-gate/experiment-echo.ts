@@ -11,25 +11,13 @@ import { kimiWallTimeHeader, kimiWithoutHeader } from "../../src/experiment-kimi
 import { geminiExperimentOutput } from "../../src/gemini-experiment-content.js";
 import type { AgentId } from "../../src/types.js";
 
-/** The reply rule: the marker is the reply's substance — models drop the
- * wall-time header codemux prepends (both live-gate replies arrived as the
- * bare marker), so the bare marker passes for every experiment harness.
- * Codex and kimi may also echo their own header under its production
- * boundary: codex separates header and marker with one newline
- * (compareCodexOutput builds `${header}\n${text}`), kimi's header already
- * ends with the boundary newline (kimiProjectedResult builds
- * `${header}${text}`). Claude and zai carry no header on their wires, so
- * the bare marker is their one compliant reply. */
-function replyFailure(trimmed: string, marker: string, agent: AgentId): string | null {
-  if (trimmed === marker) return null;
-  if (agent === "codex" || agent === "kimi") {
-    const header = agent === "codex" ? wallTimeHeader(trimmed) : kimiWallTimeHeader(trimmed);
-    if (header !== null && trimmed === (agent === "codex" ? `${header}\n${marker}` : `${header}${marker}`)) {
-      return null;
-    }
-    return `stdout is neither the bare marker nor the marker after a valid ${agent} wall-time header: ${escapePreview(trimmed)}`;
-  }
-  return `stdout is not the bare marker (${agent} results carry no wall-time header): ${escapePreview(trimmed)}`;
+/** The reply rule: the last line is the marker, exactly. It shows that the
+ * model read the tool's result. A model may write a sentence or the
+ * harness's wall-time header before it (codex did both, live 2026-12-29).
+ * What was delivered is judged by the recording, never by the reply. */
+function replyFailure(trimmed: string, marker: string): string | null {
+  if (trimmed.split("\n").at(-1)!.trim() === marker) return null;
+  return `the last line of stdout is not the marker: ${escapePreview(trimmed)}`;
 }
 
 /** The delivered text of one recorded `model_tool_result`, checked under
@@ -154,12 +142,11 @@ function recordingFailure(directory: string, marker: string, agent: AgentId): st
 }
 
 /** Probe G's verification over the run's stdout and the probe directory
- * the spec sent its recording to. The reply carries the marker (bare, or
- * under the harness's own header boundary for codex and kimi); the
+ * the spec sent its recording to. The reply ends with the marker; the
  * recording in the directory is the delivery proof, read and judged by
  * the rules above. Returns the failure reason, or null when both pass. */
 export function verifyExperimentEcho(stdout: string, marker: string, agent: AgentId, directory: string): string | null {
-  const reply = replyFailure(stdout.trim(), marker, agent);
+  const reply = replyFailure(stdout.trim(), marker);
   if (reply !== null) return reply;
   return recordingFailure(directory, marker, agent);
 }

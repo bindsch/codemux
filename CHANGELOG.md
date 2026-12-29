@@ -25,7 +25,7 @@ immutable notes and engineering evidence.
 
 - A session resumed without `-m` gets the model it was recorded with. Before, codemux passed no model on such a resume, and the harness could continue on another one.
 
-- The versions of the built-in aliases now come from the table of the default models. No alias changed.
+- The versions of the built-in aliases now come from the table of the default models. Three aliases changed on Codex (see Fixed).
 
 ### Added
 
@@ -38,6 +38,20 @@ immutable notes and engineering evidence.
 - The `gemini` agent. It still works, and each launch prints one warning on stderr. It will be removed in the next major release; use `agy` (Antigravity CLI). Since 2026-06-18 the Gemini CLI serves only Gemini Code Assist Standard/Enterprise licenses and paid API or Vertex keys, and it is not tuned for Gemini 4 ([README](https://github.com/google-gemini/gemini-cli)).
 
 ### Fixed
+
+- The aliases `gpt5`, `gpt5-codex`, and `gpt53` now resolve to `gpt-5.6-luna` on Codex. Before, `gpt5` was `gpt-5.6`, which a ChatGPT login refuses ("The 'gpt-5.6' model is not supported when using Codex with a ChatGPT account"), and the other two were `gpt-5.3-codex`, which is not in that login's catalog either. An API key that offers an old model still gets it by its full name, for example `-m gpt-5.6`.
+
+- On Linux, a sandboxed harness installed outside HOME, `/usr`, and `/opt` failed with exit 127, because the sandbox did not contain its program. codemux now grants the harness's own installed package and the packages it depends on, read-only (scode 0.6.7 or newer). It refuses an installation that it cannot grant safely and names the path.
+
+- On Linux, a launch with `--harness-home` failed with "cannot enforce Linux block because its parent does not exist" when a folder such as `~/.cache` was missing. codemux now blocks the missing parent folder.
+
+- On Linux, `check --hermetic --session` could not pass for Claude, Codex, Kimi, and agy. The Kimi and agy sessions did not find a harness installed in the real home, the Claude comparison session could not see its configuration directory and login, and the Codex sessions stopped at the missing folder. The Kimi and agy sessions did not reach the operator's login. The Claude session with `--harness-home` failed on every platform, because Claude Code 2.1.317 dropped the description of the test skill.
+
+- On Linux, a hermetic agy session could not be resumed ("the resumed agy login link was replaced"), because agy 1.6 saves its login by replacing codemux's link with a new file. codemux puts the link to the operator's login back and does not use that file.
+
+- A plain run on the legacy `qwen-coder` program failed with "exited 0 with an empty answer" although it had answered. It returns the program's output now.
+
+- A session with `--harness-home` that uses a provider override, or runs Z.AI, removed only its own agent's login from the directory. A login that a session of another agent had linked there stayed readable. codemux now removes the logins of all agents. The next session with a login links it again. A login entry that an earlier codemux version left without a record is not deleted: codemux refuses the launch and names the path when the entry leads to a login at its present place.
 
 - `--no-web` works on Cursor. codemux passed the two web tools in `--exclude-tools`, and cursor-agent 2026.12.23 still offered them: in live runs the model fetched a page at `--auto medium`, and searched and fetched at `--auto high`. The run now names the tools it allows, without the web tools and the subagent tool.
 

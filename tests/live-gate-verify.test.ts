@@ -170,50 +170,21 @@ const gateDirectory = (recordingText?: string): string => {
   return directory;
 };
 
-test("probe G's reply rule accepts the bare marker and the harness's own header echo", () => {
-  // Finding 2: both live-gate replies arrived as the bare marker — models
-  // drop the wall-time header codemux prepends — so the bare marker passes
-  // for every experiment harness and the header rule stays only for a
-  // harness that echoed its own header. The headers still differ by
-  // harness (round 15, blocker): codex spells `Wall time: N.NNNN
-  // seconds\nOutput:` (four decimals), kimi `Wall time: N.NNN seconds\n`
-  // (three decimals, no Output: line).
-  const codexDirectory = gateDirectory(codexGood);
-  const kimiDirectory = gateDirectory(kimiGood);
-  const claudeDirectory = gateDirectory(claudeGood);
-  const zaiDirectory = gateDirectory(claudeGood);
-  const directories = [codexDirectory, kimiDirectory, claudeDirectory, zaiDirectory];
+test("probe G's reply must end with the marker on its own line; text before it does not matter", () => {
+  const directories = { codex: gateDirectory(codexGood), kimi: gateDirectory(kimiGood), claude: gateDirectory(claudeGood), zai: gateDirectory(claudeGood) };
   try {
-    // Codex: bare marker and its own header echo pass, in either recorded
-    // form (items, or one header-prefixed string); the marker glued
-    // straight after `Output:` (round 18, edges 6) and kimi's header
-    // shape fail.
-    expect(verifyExperimentEcho(MARKER, MARKER, "codex", codexDirectory)).toBeNull();
-    expect(verifyExperimentEcho(`${CODEX_HEADER}\n${MARKER}`, MARKER, "codex", codexDirectory)).toBeNull();
-    expect(verifyExperimentEcho(`${CODEX_HEADER}${MARKER}`, MARKER, "codex", codexDirectory))
-      .toContain("neither the bare marker");
-    expect(verifyExperimentEcho(`${KIMI_HEADER}${MARKER}`, MARKER, "codex", codexDirectory))
-      .toContain("neither the bare marker");
-    // Kimi: bare marker and its own glued header pass; a doubled newline
-    // and codex's four-decimal Output: shape fail, and a wrong marker
-    // after a valid header still fails.
-    expect(verifyExperimentEcho(MARKER, MARKER, "kimi", kimiDirectory)).toBeNull();
-    expect(verifyExperimentEcho(`${KIMI_HEADER}${MARKER}`, MARKER, "kimi", kimiDirectory)).toBeNull();
-    expect(verifyExperimentEcho(`${KIMI_HEADER}\n${MARKER}`, MARKER, "kimi", kimiDirectory))
-      .toContain("neither the bare marker");
-    expect(verifyExperimentEcho(`${CODEX_HEADER}\n${MARKER}`, MARKER, "kimi", kimiDirectory))
-      .toContain("neither the bare marker");
-    expect(verifyExperimentEcho(`${KIMI_HEADER}WRONG-MARKER`, MARKER, "kimi", kimiDirectory))
-      .toContain("neither the bare marker");
-    // Claude and zai carry no header on their wires: the bare marker is
-    // their one compliant reply, with or without the trailing newline.
-    expect(verifyExperimentEcho(MARKER, MARKER, "claude", claudeDirectory)).toBeNull();
-    expect(verifyExperimentEcho(`${MARKER}\n`, MARKER, "zai", zaiDirectory)).toBeNull();
-    expect(verifyExperimentEcho(`${CODEX_HEADER}\n${MARKER}`, MARKER, "claude", claudeDirectory))
-      .toContain("not the bare marker");
-    expect(verifyExperimentEcho("WRONG-MARKER", MARKER, "zai", zaiDirectory)).toContain("not the bare marker");
+    for (const [agent, directory] of Object.entries(directories) as [keyof typeof directories, string][]) {
+      for (const reply of [MARKER, `${MARKER}\n`, `${CODEX_HEADER}\n${MARKER}`, `${KIMI_HEADER}${MARKER}`,
+        // Codex, live 2026-12-29: the recording was right, the reply had a sentence first.
+        `I\u2019ll call the tool with \`gate\`.\n\n${CODEX_HEADER}\n${MARKER}`]) {
+        expect(verifyExperimentEcho(reply, MARKER, agent, directory)).toBeNull();
+      }
+      for (const reply of ["", "WRONG-MARKER", `${CODEX_HEADER}${MARKER}`, `${KIMI_HEADER}WRONG-MARKER`, `${MARKER} is what it said`, `${MARKER}\nDone.`]) {
+        expect(verifyExperimentEcho(reply, MARKER, agent, directory)).toContain("the last line of stdout is not the marker");
+      }
+    }
   } finally {
-    for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+    for (const directory of Object.values(directories)) rmSync(directory, { recursive: true, force: true });
   }
 });
 
@@ -233,7 +204,7 @@ test("probe G proves delivery from the recording, and fails without it (finding 
     { label: "opencode delivered the bare marker as content", agent: "opencode", recording: relayDelivered([{ type: "text", text: MARKER }]), reply: MARKER, failure: "" },
     { label: "opencode delivered text is not the bare marker", agent: "opencode", recording: relayDelivered([{ type: "text", text: "WRONG" }]), reply: MARKER, failure: "is not the bare marker" },
     { label: "claude recording without its SDK block", agent: "claude", recording: relayDelivered([{ type: "text", text: MARKER }]), reply: MARKER, failure: "is not the bare marker" },
-    { label: "a reply without the marker", agent: "codex", recording: codexGood, reply: "WRONG-MARKER", failure: "neither the bare marker" },
+    { label: "a reply without the marker", agent: "codex", recording: codexGood, reply: "WRONG-MARKER", failure: "the last line of stdout is not the marker" },
     { label: "no recording at all", agent: "claude", reply: MARKER, failure: "holds no experiment recording" },
     { label: "a comparison that found the result changed", agent: "claude", recording: recording(
       { kind: "model_tool_result", tool_use_id: "t1", block: { type: "tool_result", content: MARKER } },

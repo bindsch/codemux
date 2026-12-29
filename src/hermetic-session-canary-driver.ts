@@ -11,7 +11,7 @@
  */
 
 import { claudeCredentialTarget } from "./credentials.js";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { signalProcess } from "./process-runner.js";
 import { forceKillDelayMs } from "./process-runner-exit.js";
@@ -47,6 +47,13 @@ export const sessionCanary = {
   command: sessionCanaryCommand,
   credentialSource: sessionCanaryCredentialSource,
 };
+
+/** Where the session checks plant the operator's state. The Linux sandbox
+ * shows HOME and the working directory, not the temporary directory, which can
+ * also be on another filesystem, where a login file cannot be hard-linked. */
+export function sessionScratchParent(platform: NodeJS.Platform = process.platform): string {
+  return platform === "linux" ? process.env.HOME || homedir() : tmpdir();
+}
 
 export interface SessionRun {
   exitCode: number | null;

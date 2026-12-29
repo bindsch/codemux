@@ -249,6 +249,8 @@ describe("caller-managed harness home sandbox policy", () => {
 
   test("print and spawn resolution carry identical blocks and allows without launching a process", async () => {
     const operatorHome = directory("resolver-operator");
+    // With these present, Linux blocks each store by its own path (sandbox-linux.ts).
+    for (const base of [".config", ".local/share", ".local/state", ".cache"]) mkdirSync(join(operatorHome, base), { recursive: true });
     const privateHome = directory("resolver-private");
     const sandboxOptions: SandboxOptions = { fsMode: "ro" };
     const paths = harnessHomeBlockedPaths({ HOME: operatorHome });

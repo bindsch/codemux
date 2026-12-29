@@ -1,5 +1,5 @@
 import {
-  closeSync, existsSync, fchmodSync, lstatSync, openSync, readlinkSync,
+  closeSync, existsSync, fchmodSync, linkSync, lstatSync, openSync, readlinkSync,
   realpathSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -315,4 +315,17 @@ export function removeRetiredAgyMirror(stateDir: string): void {
       // Absent or not removable: nothing depends on it.
     }
   }
+}
+
+/** The login of a session check's stand-in operator home. On Linux the
+ * sandbox hides that home's `.gemini`, and with it a link inside: a private
+ * home that links to the link could not reach the token. A hard link is the
+ * operator's own file, so nothing is copied and a refresh stays shared. */
+export function linkAgyCheckLogin(home: string, source: string, platform = process.platform): void {
+  linkAgyLogin(home, source, platform);
+  const link = join(home, AGY_FILE_TOKEN);
+  if (platform !== "linux" || lstatSync(link, { throwIfNoEntry: false }) === undefined || !agyTokenGrantable(link)) return;
+  const token = realpathSync(link);
+  unlinkSync(link);
+  linkSync(token, link);
 }

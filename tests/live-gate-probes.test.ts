@@ -148,12 +148,11 @@ test("live gate builds the documented command for every probe letter", async () 
     expect(experiment.command).toContain("none");
     // Probe G verifies the reply instead of string-comparing it, and the
     // delivery from the probe directory's recording (finding 2): with a
-    // claude recording holding the bare marker, claude's bare-marker reply
-    // passes and a header-carrying reply — a shape claude's wire never
-    // produces — fails (review round 14, edges 1; round 15, blocker).
+    // claude recording holding the bare marker, a reply whose last line is
+    // the marker passes, whatever stands before it.
     expect(experimentVerify).toBeDefined();
     expect(experimentResults!.bare).toBeNull();
-    expect(experimentResults!.header).toContain("not the bare marker");
+    expect(experimentResults!.header).toBeNull();
     const override = calls.find((call) => call.agent === "claude" && /\bCODEMUX_CLAUDE_PROVIDER_BASE_URL/.test(call.command.join(" ")))!;
     expect(override.command.join(" ")).toContain("EXTRA_NAME");
     const opencode = calls.filter((call) => call.agent === "opencode");

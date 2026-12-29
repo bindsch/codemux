@@ -302,7 +302,8 @@ export class QwenAdapter extends BaseAdapter {
   }
 
   override processRunResult(result: RunResult, request: RunRequest, context?: RunContext): RunResult {
-    if (this.isLegacyBinary) return { ...result, reply: "" }; // No verifiable assistant-answer carrier.
+    // qwen-coder prints its answer as plain text; no envelope can carry it.
+    if (this.isLegacyBinary) return request.resultJson ? { ...result, reply: "" } : result;
     if (context?.experimentQwen) return { ...qwenExperimentResult(result, request, context.experimentQwen.recordingPath),
       scanSurface: context.experimentQwen.scanSurface };
     // The run launched with --output-format stream-json; qwenResult

@@ -14,7 +14,8 @@ const run = (stdout: string) => ({ stdout, stderr: "", exitCode: 0, success: tru
 test("legacy qwen-coder retains its unstructured plain output contract", () => {
   const adapter = new QwenAdapter((name) => name === "qwen-coder" ? "/synthetic/qwen-coder" : null, {});
   const result = run("Done\n");
-  expect(adapter.processRunResult(result, { agent: "qwen", prompt: "p" })).toEqual({ ...result, reply: "" });
+  expect(adapter.processRunResult(result, { agent: "qwen", prompt: "p" })).toEqual(result);
+  expect(adapter.processRunResult(result, { agent: "qwen", prompt: "p", resultJson: true })).toEqual({ ...result, reply: "" });
 });
 
 test.each([

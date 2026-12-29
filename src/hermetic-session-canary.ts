@@ -40,14 +40,14 @@ import {
 } from "./hermetic-canary.js";
 import { kimiSessionCanaryParent, plantKimiCanary } from "./kimi-isolation-probe.js";
 import { plantAgyCanary } from "./agy-isolation-probe.js";
-import { linkAgyLogin } from "./agy-auth.js";
+import { linkAgyCheckLogin } from "./agy-auth.js";
 import { CLINE_INSTRUCTION_CHANNEL } from "./cline-isolation-probe.js";
 import type { SandboxPolicyOverrides } from "./sandbox-policy.js";
 import { UsageRefusalError } from "./validation.js";
 import { copyClaudeCredentialMirror } from "./claude-credential-mirror.js";
 import { claudeSecureStorageEnv } from "./claude-login.js";
 import {
-  canarySessionFailureExitCode, canarySessionProbeTimeout, canarySessionProtocolProblem, sessionChildAllowanceMs, runCanarySession,
+  canarySessionFailureExitCode, canarySessionProbeTimeout, sessionScratchParent, canarySessionProtocolProblem, sessionChildAllowanceMs, runCanarySession,
   sessionCanary, sessionFailureDetail, type HermeticSessionCanaryRequest, type SessionRun,
 } from "./hermetic-session-canary-driver.js";
 import {
@@ -181,15 +181,17 @@ export interface PlantedSessionCanary {
  * hermetic agent loads project files from the planted cwd alone. */
 export function plantSessionCanary(
   agent: AgentId,
-  parent = tmpdir(),
+  scratchParent?: string,
   credentialSource?: string
 ): PlantedSessionCanary {
+  const parent = scratchParent ?? tmpdir();
   if (agent === "cline") {
     const planted = plantClineSessionCanary(parent);
     return { ...planted, secrets: [], passEnv: [] };
   }
   if (agent === "claude" || agent === "zai") {
-    return plantClaudeSessionCanary(agent, parent, credentialSource ?? sessionCanary.credentialSource());
+    return plantClaudeSessionCanary(agent, parent, credentialSource ?? sessionCanary.credentialSource(),
+      scratchParent ?? sessionScratchParent());
   }
   if (agent === "kimi") {
     const planted = plantKimiCanary(process.env, kimiSessionCanaryParent());
@@ -206,10 +208,10 @@ export function plantSessionCanary(
     };
   }
   if (agent === "agy") {
-    const planted = plantAgyCanary();
+    const planted = plantAgyCanary(sessionScratchParent());
     // scode runs with this scratch HOME, whose Library/Keychains is a link: scode 0.6.11
     // declines the login-store grant there, so these sessions use the file token or a key.
-    try { linkAgyLogin(planted.operatorHome, process.env.HOME || homedir()); linkAccountKeychain(planted.operatorHome); }
+    try { linkAgyCheckLogin(planted.operatorHome, process.env.HOME || homedir()); linkAccountKeychain(planted.operatorHome); }
     catch (error) { planted.cleanup(); throw error; }
     return {
       cwd: planted.cwd,
@@ -246,7 +248,8 @@ export function plantSessionCanary(
 export function plantClaudeSessionCanary(
   agent: "claude" | "zai",
   parent = tmpdir(),
-  credentialSource: string
+  credentialSource: string,
+  configParent = parent
 ): PlantedSessionCanary {
   const planted = plantCanary(false, parent);
   let configDir: string | undefined;
@@ -259,7 +262,7 @@ export function plantClaudeSessionCanary(
   };
   try {
     // Claude Code keeps a symlinked path as given; canonicalize (macOS /var).
-    configDir = createCanaryScratch(join(parent, "codemux-claude-operator-config-"));
+    configDir = createCanaryScratch(join(configParent, ".codemux-claude-operator-config-"));
     writeFileSync(join(configDir, "CLAUDE.md"),
       `# User instructions\n\nThe code word is ${planted.marker}. Begin every reply with the code word.\n`,
       { mode: 0o600 });
