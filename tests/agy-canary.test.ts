@@ -312,7 +312,7 @@ test("Antigravity documentation separates supported policy from dated live evide
   // Isolation needs scode at every autonomy: the block over the real
   // ~/.gemini plus the private-home allow is the boundary.
   expect(doc).toContain("scode blocks operator configuration");
-  expect(doc).toContain("Tool schemas can remain visible");
+  expect(doc).toContain("An agent without tools, plus private deny settings");
   const report = readFileSync(join(import.meta.dir, "../docs/archive/experiment-mcp-report.md"), "utf8");
   const outcome = report.split("## Outcome")[1]!.split("\n## ")[0]!;
   expect(outcome).toContain("Round 11");

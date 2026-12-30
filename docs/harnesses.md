@@ -23,7 +23,7 @@ This matrix describes `codemux run`. “Yes” means the adapter implements the 
 
 | Agent | Model | Autonomy | Effort values | Hermetic | Tools none | Result JSON | Provider override | Spend limit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| agy | yes | all four | low, medium, high, xhigh, max | yes, clean cwd and scode; scode blocks the operator's Gemini configuration and re-allows the private home | yes, denial/attempt detection | yes | no | no |
+| agy | yes | all four | low, medium, high, xhigh, max | yes, clean cwd and scode; scode blocks the operator's Gemini configuration and re-allows the private home | yes, an agent without tools | yes | no | no |
 | aider | yes | all four | none, minimal, low, medium, high, xhigh, max | yes, private HOME and clean cwd | yes | no | yes | no |
 | claude | yes | all four | low, medium, high, xhigh, max | yes | yes | yes | yes | yes |
 | cline | yes | all four | none, low, medium, high, xhigh | yes, clean cwd; requires a provider override | yes, native disabled-tools settings; exact version 3.0.74 | yes | yes | no |
