@@ -8,12 +8,12 @@ import { LimitBeforeStartError } from "../version-probe-timeout.js";
 
 /**
  * The scode probes one sandboxed launch can make before the harness is
- * spawned, which is when a run's `--timeout` starts. scode's own script needs
- * none: its version and options are read from the file
+ * spawned. A run's `--timeout` starts before them and covers them. scode's own
+ * script needs none: its version and options are read from the file
  * (src/cli-runtime/scode-self.ts). A wrapper around scode is run, each time
- * under SCODE_VERSION_TIMEOUT_MS (src/cli-runtime/scode.ts). A caller that bounds a whole `codemux` process (the
- * live gate and the session check, through src/launch/probe-allowance.ts)
- * adds this many bounds per launch. tests/scode-preamble-probes.test.ts
+ * under SCODE_VERSION_TIMEOUT_MS (src/cli-runtime/scode.ts). A caller that
+ * bounds a whole `codemux` process (the live gate and the session check,
+ * through src/launch/probe-allowance.ts) adds this many bounds per launch. tests/scode-preamble-probes.test.ts
  * counts the probes of a real sandboxed run against these numbers.
  *
  * `--version`, at most twice: before the harness version probe

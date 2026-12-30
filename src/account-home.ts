@@ -22,7 +22,7 @@ export function parseDsclHome(output: string): string | null {
 
 /** scode's own parse of the same output (${line#NFSHomeDirectory: }): it
  * reads the one-line form only, and falls back to HOME for the other. */
-function parseDsclHomeAsScode(output: string): string {
+export function parseDsclHomeAsScode(output: string): string {
   return output.replace(/^NFSHomeDirectory: /, "").replace(/\n$/, "");
 }
 

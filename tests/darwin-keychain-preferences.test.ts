@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseDsclHome } from "../src/account-home.js";
+import { parseDsclHome, parseDsclHomeAsScode } from "../src/account-home.js";
 import { KEYCHAIN_DIRECTORY, LOGIN_KEYCHAIN, SECURITY_PREFERENCES, defaultKeychainResolves, guardChildKeychainHomes, linkAccountKeychain } from "../src/darwin-keychain-home.js";
 import { PLUTIL, expandRecordedKeychain, recordedDefaultKeychain, recordedKeychain } from "../src/darwin-keychain-preferences.js";
 import { UsageRefusalError } from "../src/validation.js";
@@ -13,6 +13,19 @@ import { NO_DEFAULT_KEYCHAIN, darwinWith, defaultKeychain, fakeAccountHome, scra
 // every platform, and the real /usr/bin/plutil on macOS).
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+describe("parseDsclHomeAsScode", () => {
+  test("reads the one-line form", () => {
+    expect(parseDsclHomeAsScode("NFSHomeDirectory: /Users/alex\n")).toBe("/Users/alex");
+    expect(parseDsclHomeAsScode("NFSHomeDirectory: /Users/alex")).toBe("/Users/alex");
+  });
+
+  // scode takes the whole output as the home then, which is no absolute path.
+  test("does not find a home with spaces, or a missing one", () => {
+    expect(parseDsclHomeAsScode("NFSHomeDirectory:\n /Users/alex smith\n").startsWith("/")).toBe(false);
+    expect(parseDsclHomeAsScode("").startsWith("/")).toBe(false);
+  });
+});
 
 describe("parseDsclHome", () => {
   test("a home without spaces is on the key's line", () => {
