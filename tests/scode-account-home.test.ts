@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { accountHome } from "../src/account-home.js";
+import { accountHome, parseDsclHomeAsScode } from "../src/account-home.js";
 import { applyHarnessHomeSandboxBlocks } from "../src/launch/harness-home-sandbox.js";
 import { buildScodeCommand, scodeAccountHomeBlock, type SandboxOptions } from "../src/sandbox.js";
 
@@ -51,4 +51,17 @@ test.skipIf(accountHome() === null)("a synthetic HOME grants the harness binary 
   } finally {
     rmSync(synthetic, { recursive: true, force: true });
   }
+});
+
+describe("parseDsclHomeAsScode", () => {
+  test("reads the one-line form", () => {
+    expect(parseDsclHomeAsScode("NFSHomeDirectory: /Users/alex\n")).toBe("/Users/alex");
+    expect(parseDsclHomeAsScode("NFSHomeDirectory: /Users/alex")).toBe("/Users/alex");
+  });
+
+  // scode takes the whole output as the home then, which is no absolute path.
+  test("does not find a home with spaces, or a missing one", () => {
+    expect(parseDsclHomeAsScode("NFSHomeDirectory:\n /Users/alex smith\n").startsWith("/")).toBe(false);
+    expect(parseDsclHomeAsScode("").startsWith("/")).toBe(false);
+  });
 });

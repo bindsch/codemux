@@ -247,16 +247,22 @@ describe("CLI - kimi sessions", () => {
       join(binDir, "kimi"),
       `#!/bin/sh\nif [ "$1" = "--version" ]; then printf '2.5.2\\n'; exit 0; fi\nexec bun '${FAKE_KIMI}' "$@"\n`
     );
+    const failing = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then sleep 0.3; exit 1; fi\nexit 1\n";
     writeFileSync(
       join(binDir, "scode"),
       // On macOS the launch gate reads the version once before the session
       // starts (the floor is checked before any harness probe); that first
-      // probe is answered. Every later one, the turn's, stalls and fails.
-      // Elsewhere there is no early probe, and every probe stalls and fails.
+      // probe is answered, and scode is replaced by the failing one: the
+      // answer of an unchanged file would be reused. Elsewhere there is no
+      // early probe, and every probe stalls and fails.
       process.platform === "darwin"
-        ? `#!/bin/sh\nif [ "$1" = "--version" ]; then\n  if [ ! -e '${binDir}/probed' ]; then : > '${binDir}/probed'; echo 'scode 0.6.11'; exit 0; fi\n  sleep 0.3; exit 1\nfi\nexit 1\n`
-        : "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then sleep 0.3; exit 1; fi\nexit 1\n"
+        ? `#!/bin/sh\nif [ "$1" = "--version" ]; then mv '${binDir}/scode-next' '${binDir}/scode'; echo 'scode 0.6.11'; exit 0; fi\nexit 1\n`
+        : failing
     );
+    if (process.platform === "darwin") {
+      writeFileSync(join(binDir, "scode-next"), failing);
+      chmodSync(join(binDir, "scode-next"), 0o755);
+    }
     chmodSync(join(binDir, "kimi"), 0o755);
     chmodSync(join(binDir, "scode"), 0o755);
     try {
