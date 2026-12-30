@@ -15,6 +15,7 @@ import { linkAgyLogin, removeRetiredAgyMirror } from "../agy-auth.js";
 import { callLogPath } from "../call-log.js";
 import { assertNoAgyProjectExecutionConfig } from "../project-safety.js";
 import { AGY_DENIED_ACTIONS, headlessMediumSettings } from "./agy-settings.js";
+import { AGY_TOOL_FREE_AGENT, plantAgyToolFreeAgent, ranToolFreeAgent } from "./agy-tool-free.js";
 import { plantAgyPlaywrightMcpConfig } from "../agy-playwright-mcp.js";
 import { refuseAgyExperiment } from "../agy-experiment-run.js";
 import { UsageRefusalError, validateWorkingDirectory } from "../validation.js";
@@ -190,9 +191,12 @@ export class AgyAdapter extends BaseAdapter {
           headlessMediumSettings(join(realHome, ".gemini/antigravity-cli/settings.json")), { flag: "wx", mode: 0o600 });
         return context;
       }
-      if (context.agyProbe!.mode === "tools") writeFileSync(join(state, "settings.json"), JSON.stringify({
-        permissions: { deny: AGY_DENIED_ACTIONS.map((action) => `${action}(*)`) },
-      }), { mode: 0o600 });
+      if (context.agyProbe!.mode === "tools") {
+        plantAgyToolFreeAgent(home);
+        writeFileSync(join(state, "settings.json"), JSON.stringify({
+          permissions: { deny: AGY_DENIED_ACTIONS.map((action) => `${action}(*)`) },
+        }), { mode: 0o600 });
+      }
       if (context.agyProbe!.mode === "control") {
         // Copy only the planted control channels, never the operator's configuration.
         for (const name of ["GEMINI.md", "antigravity-cli/settings.json"]) {
@@ -256,7 +260,7 @@ export class AgyAdapter extends BaseAdapter {
     if (mode === "tools-control") {
       cmd.push("--dangerously-skip-permissions");
     } else if (request.tools === "none") {
-      cmd.push("--mode=plan");
+      cmd.push("--mode=plan", `--agent=${AGY_TOOL_FREE_AGENT}`);
     } else if (request.autonomy) {
       cmd.push(...this.mapAutonomy(request.autonomy));
     }
@@ -324,9 +328,11 @@ export class AgyAdapter extends BaseAdapter {
       const advice = claudeLoginAdvice(!normalized.success, `${result.stderr}\n${envelope}`, true);
       if (advice) normalized = { ...normalized, stderr: `${normalized.stderr}\n${advice}\n` };
     }
-    if (summary.malformed || (request.tools === "none" && summary.possibleToolActivity)) {
-      const reason = summary.malformed ? "malformed native event stream" :
-        agyToolsNoneRefusal(summary.attemptedActions);
+    // An agy that ignores --agent would run with its default tools.
+    const withTools = request.tools === "none" && normalized.success && !ranToolFreeAgent(summary.init);
+    if (summary.malformed || (request.tools === "none" && summary.possibleToolActivity) || withTools) {
+      const reason = summary.malformed ? "malformed native event stream" : summary.possibleToolActivity
+        ? agyToolsNoneRefusal(summary.attemptedActions) : "--tools none did not start the agent without tools; update agy";
       normalized = { ...normalized, success: false, exitCode: result.exitCode || 1,
         stderr: `${normalized.stderr}\ncodemux: agy ${reason}\n` };
     }

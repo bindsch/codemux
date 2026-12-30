@@ -13,6 +13,12 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-30
+
+### Fixed
+
+- `--tools none` on agy (Antigravity) removes every tool, web search included. Before, agy could still search the web, and codemux then failed the run ("forbids attempted actions"). agy now runs an agent without tools, and a run fails when agy does not say that it used that agent. `check -a agy --tools none` accepts that proof.
+
 ## [2.4.1] - 2026-12-30
 
 ### Added

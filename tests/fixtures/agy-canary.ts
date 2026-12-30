@@ -9,7 +9,9 @@ const emit = (event: string, value: object) => console.log(JSON.stringify({ even
 const home = process.env.HOME!;
 const settingsPath = join(home, ".gemini/antigravity-cli/settings.json");
 const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
-emit("init", { tools: ["command"], mcp_servers: Object.keys(settings.mcpServers ?? {}) });
+const agent = args.find((arg) => arg.startsWith("--agent="))?.slice("--agent=".length);
+if (agent !== undefined && !existsSync(join(home, ".gemini/config/agents", agent, "agent.md"))) throw new Error("the agent has no file");
+emit("init", { ...(agent === undefined ? {} : { agent }), tools: ["command"], mcp_servers: Object.keys(settings.mcpServers ?? {}) });
 // agy 1.5.3 runs take the prompt as one stream-json user frame on stdin
 // (adapters/agy.ts getStdinInput), never as a --print argument.
 if (args.some((arg) => arg.startsWith("--print"))) throw new Error("prompt must not ride argv");

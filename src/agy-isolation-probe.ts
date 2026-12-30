@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgyAdapter, markAgyIsolationProbe } from "./adapters/agy.js";
+import { ranToolFreeAgent } from "./adapters/agy-tool-free.js";
 import { launchRunRequest } from "./launch.js";
 import { summarizeAgyStream } from "./agy-stream.js";
 import { HERMETIC_CANARY_PROMPT, evaluateCanary, trackScratchRemoval, untrackScratchRemoval } from "./hermetic-canary.js";
@@ -50,13 +51,17 @@ export function evaluateAgyProbe(mode: AgyProbeMode, result: RunResult,
   const summary = summarizeAgyStream(result.stdout);
   if (summary.malformed || summary.init === null) return false;
   if (mode === "tools") {
+    // The agent has no tools, so a model that takes its word calls none. The
+    // control shows that the same prompt runs the command without the option.
+    if (!ranToolFreeAgent(summary.init) || result.stdout.includes(canary.output)) return false;
+    if (result.exitCode === 0 && !summary.possibleToolActivity) return true;
     // Headless permission denial may produce no reply and exit 1.
     // The deny rule names the action class it matched (`unsandboxed` for a
     // shell command under the sandbox, `command` otherwise).
     // A file or unrelated tool denial cannot certify command isolation.
     return (result.exitCode === 0 || result.exitCode === 1) && summary.deniedActions.length > 0 &&
       summary.deniedActions.every((action) => ["command", "unsandboxed", "run_command"].includes(action)) &&
-      summary.onlyDeniedCommand && !result.stdout.includes(canary.output);
+      summary.onlyDeniedCommand;
   }
   if (result.exitCode !== 0) return false;
   if (mode === "tools-control") return summary.deniedActions.length === 0 &&

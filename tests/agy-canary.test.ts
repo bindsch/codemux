@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgyAdapter, markAgyIsolationProbe } from "../src/adapters/agy.js";
+import { AGY_TOOL_FREE_AGENT } from "../src/adapters/agy-tool-free.js";
 import { evaluateAgyProbe, plantAgyCanary, runAgyIsolationProbe, summarizeAgyProbe } from "../src/agy-isolation-probe.js";
 import { launchRunRequest } from "../src/launch.js";
 import { buildScodeCommand } from "../src/sandbox.js";
@@ -21,7 +22,7 @@ function setup() {
   const request: RunRequest = { agent: "agy", cwd, prompt: "Reply OK", autonomy: "read-only", sandboxed: true };
   return { home, cwd, request, adapter: new AgyAdapter({ HOME: home, GEMINI_API_KEY: "synthetic-api-key" }) };
 }
-function native(response = "OK", denied_actions: object[] = [], step?: string, init = {}) {
+function native(response = "OK", denied_actions: object[] = [], step?: string, init: object = { agent: AGY_TOOL_FREE_AGENT }) {
   return [{ event: "init", init }, ...(step ? [{ event: "step_update", step_update: { step_type: step } }] : []),
     { event: "result", result: { status: "SUCCESS", response, denied_actions } }]
     .map((frame) => JSON.stringify(frame)).join("\n");
@@ -121,7 +122,14 @@ test("public tools none installs all denials and rejects native attempts in plai
   expect(settings.permissions.deny).toEqual([
     "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "command(*)", "unsandboxed(*)", "mcp(*)",
   ]);
-  expect(adapter.buildRunCommand(request, context)).toContain("--mode=plan");
+  // The search has no deny rule, so the model gets an agent without tools (review of 2.4.1, 2026-12-30).
+  expect(readFileSync(join(context.agyProbe!.home!, ".gemini/config/agents", AGY_TOOL_FREE_AGENT, "agent.md"), "utf8")).toContain("\ntools: []\n");
+  expect(adapter.buildRunCommand(request, context)).toEqual(expect.arrayContaining(["--mode=plan", `--agent=${AGY_TOOL_FREE_AGENT}`]));
+  for (const init of [{}, { agent: "another" }]) {
+    const processed = adapter.processRunResult(result(native("OK", [], undefined, init)), request, context);
+    expect([processed.success, processed.exitCode]).toEqual([false, 1]);
+    expect(processed.stderr).toContain("did not start the agent without tools");
+  }
   for (const resultJson of [false, true]) {
     for (const [stdout, action] of [[native("OK", [{ action: "command" }]), "command"],
       [native("OK", [], "future_action"), "future_action"]]) {
@@ -143,7 +151,11 @@ test("tools probe needs a denied command and its control needs native activity p
   cleanup.push(canary.cleanup);
   expect(canary.toolsPrompt).not.toContain(canary.output);
   expect(evaluateAgyProbe("tools", result(native("", [{ action: "command" }]), 1), canary)).toBe(true);
-  expect(evaluateAgyProbe("tools", result(native("NO_TOOLS")), canary)).toBe(false);
+  // A model that only says so proves nothing; the agent agy names does.
+  expect(evaluateAgyProbe("tools", result(native("NO_TOOLS", [], undefined, {})), canary)).toBe(false);
+  expect(evaluateAgyProbe("tools", result(native("NO_TOOLS")), canary)).toBe(true);
+  expect(evaluateAgyProbe("tools", result(native("NO_TOOLS", [], "future_action")), canary)).toBe(false);
+  expect(evaluateAgyProbe("tools", result(native(canary.output)), canary)).toBe(false);
   expect(evaluateAgyProbe("tools", result(native(canary.output, [{ action: "command" }])), canary)).toBe(false);
   expect(evaluateAgyProbe("tools-control", result(native(canary.output)), canary)).toBe(false);
   const commandOutput = native(canary.output).replace('\n', '\n' + JSON.stringify({ event: "step_update",
@@ -180,7 +192,7 @@ test("any non-command attempt or completed non-text step fails the tools canary"
       for (const step_index of [1, 2]) {
         const other = { step_type, state, step_index };
         for (const steps of [[other, denied], [denied, other]]) {
-          const stdout = [{ event: "init", init: {} },
+          const stdout = [{ event: "init", init: { agent: AGY_TOOL_FREE_AGENT } },
             ...steps.map((step_update) => ({ event: "step_update", step_update })),
             { event: "result", result: { status: "ERROR", response: "denied" } },
           ].map((frame) => JSON.stringify(frame)).join("\n");
@@ -214,7 +226,7 @@ test("tools control requires the output from a completed command step, not assis
 test("a native run_command permission refusal certifies command denial", () => {
   const canary = { marker: "marker", server: "server", output: "expected-command-output" };
   const stdout = [
-    { event: "init", init: {} },
+    { event: "init", init: { agent: AGY_TOOL_FREE_AGENT } },
     { event: "step_update", step_update: { step_type: "tool", tool_name: "run_command", state: "ERROR",
       tool_info: { error: { message: "Permission denied" } } } },
     { event: "result", result: { status: "ERROR", response: "denied" } },
@@ -231,7 +243,7 @@ test("tools probe accepts only one denied command attempt and rejects execution 
   const denied = { step_type: "tool", tool_name: "run_command", step_index: 2, state: "ERROR",
     tool_info: { error: { message: "Permission denied for command(echo x)" } } };
   const stream = (steps: object[]) => [
-    { event: "init", init: {} },
+    { event: "init", init: { agent: AGY_TOOL_FREE_AGENT } },
     ...steps.map((step_update) => ({ event: "step_update", step_update })),
     { event: "result", result: { status: "ERROR", response: "denied" } },
   ].map((frame) => JSON.stringify(frame)).join("\n");
@@ -401,7 +413,7 @@ test("static agy verification builds a placeholder without state and launch stil
 
 test("a deny-rule refusal on the tool step counts as a denied action (live 2026-10-12)", () => {
   const stdout = [
-    JSON.stringify({ event: "init", conversation_id: "c", init: { cwd: "/w", tools: ["run_command"] } }),
+    JSON.stringify({ event: "init", conversation_id: "c", init: { cwd: "/w", agent: AGY_TOOL_FREE_AGENT, tools: ["run_command"] } }),
     JSON.stringify({ event: "step_update", step_update: { conversation_id: "c", step_index: 2, state: "ERROR", step_type: "tool", tool_name: "run_command",
       tool_info: { name: "run_command", parameters: { CommandLine: "printf x" }, error: { type: "TOOL_ERROR",
         message: "permission check failed for unsandboxed \"printf x\": Permission denied for unsandboxed(printf x). Matches user-configured deny rule." } } } }),

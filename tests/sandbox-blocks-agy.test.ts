@@ -41,7 +41,8 @@ const valuesAfter = (argv: readonly string[], flag: string): string[] =>
 /** The fake agy: a version arm above the 1.2.14 floor, then the
  * stream-json frames an isolated run's result parser accepts. */
 const FAKE_AGY = `if [ "$1" = "--version" ]; then printf '1.3.3\\n'; exit 0; fi
-printf '%s\\n' '{"event":"init","init":{"tools":[]}}'
+agent=; for word in "$@"; do case "$word" in --agent=*) agent="\${word#--agent=}";; esac; done
+printf '{"event":"init","init":{"agent":"%s","tools":[]}}\\n' "$agent"
 printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"OK","usage":{"input_tokens":1,"output_tokens":1}}}'`;
 
 /** The fake scode that proves it ran: a marker line, then one argument
