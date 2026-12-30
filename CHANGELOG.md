@@ -18,6 +18,7 @@ immutable notes and engineering evidence.
 ### Fixed
 
 - `--tools none` on agy (Antigravity) no longer offers the model web search, files, or commands. Before, agy could still search the web, and codemux then failed the run ("forbids attempted actions"). agy now runs an agent without tools, and a run fails when agy does not say that it used that agent. `check -a agy --tools none` accepts that proof.
+- js-yaml 4.3.3, which reads codemux's settings files, fixes a denial of service by a crafted file (GHSA-2xrw-5p2q-h55j).
 
 ## [2.4.1] - 2026-12-30
 
