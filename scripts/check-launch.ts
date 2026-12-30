@@ -76,12 +76,14 @@ for (const usagemux of Object.keys(USAGEMUX) as (keyof typeof USAGEMUX)[]) {
 // them have started. If codemux queued a launch, or capped how many run, the
 // last ones would never start. The time limit only ends that wait. It grows
 // with the launches per processor: GitHub's four needed 3 times the time one
-// launch takes alone for each of them.
+// launch takes alone for each of them. The version command answers here, and
+// hangs in the launches above: 200 more waiting processes would test the
+// machine's process limit.
 const alone = await best("claude", runArguments("claude", true), { usagemux: "hangs", versionSeconds: 60 });
 const limitMs = LIMIT_MS + 5 * (alone.startedMs ?? LIMIT_MS) * Math.ceil(TOGETHER / PROCESSORS);
 const shared = mkdtempSync(join(tmpdir(), "codemux-together-"));
 const allStarted = join(shared, "all-started");
-const fixtures = Array.from({ length: TOGETHER }, () => launchFixture("claude", { usagemux: "hangs", versionSeconds: 60, agentUntil: allStarted }));
+const fixtures = Array.from({ length: TOGETHER }, () => launchFixture("claude", { usagemux: "hangs", agentUntil: allStarted }));
 try {
   const markers = fixtures.map((fixture) => join(fixture.cwd, "started"));
   // A launch that cannot start at all is one of the errors below: every other

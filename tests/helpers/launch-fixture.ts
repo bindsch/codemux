@@ -43,7 +43,9 @@ export interface LaunchFixtureOptions {
   agentSeconds?: number;
   /** The agent works, after it has read its prompt, until this file exists.
    * It also ends when the file's directory is gone, and after 15 minutes, so
-   * that a check that was stopped leaves no agent behind. */
+   * that a check that was stopped leaves no agent behind. It waits as one
+   * process: hundreds of agents wait at once, and a small Mac allows about
+   * 1,300 processes for a user. */
   agentUntil?: string;
 }
 
@@ -81,8 +83,7 @@ read -r _ || :
 : > "${join(cwd, "started")}"
 echo "agent" >> "${log}"
 ${options.agentSeconds === undefined ? "" : `exec /bin/sleep ${options.agentSeconds}`}
-${options.agentUntil === undefined ? "" : `n=0
-while [ ! -e "${options.agentUntil}" ] && [ -d "${dirname(options.agentUntil)}" ] && [ "$n" -lt 900 ]; do /bin/sleep 1; n=$((n + 1)); done`}
+${options.agentUntil === undefined ? "" : `exec /usr/bin/perl -e 'for (1 .. 900) { last if -e $ARGV[0] || !-d $ARGV[1]; sleep 1 } print "OK\\n"' "${options.agentUntil}" "${dirname(options.agentUntil)}"`}
 echo OK
 `);
   if (USAGEMUX[usagemux] !== null) program("usagemux", `#!/bin/sh\necho usagemux >> "${log}"\n${USAGEMUX[usagemux]}\n`);
