@@ -11,7 +11,7 @@ import {
   type TerminationTarget,
 } from "./process-tree.js";
 import { SIGNAL_EXIT_CODE, validateTimeout } from "./process-runner.js";
-import { forceKillDelayMs } from "./process-runner-exit.js";
+import { FORCE_KILL_DELAY_MS } from "./process-runner-exit.js";
 import { beginGuardedWait, endGuardedWait } from "./process-runner-signals.js";
 
 /** The window inside which three SIGINTs count as the burst that forces the
@@ -92,7 +92,7 @@ export async function guardedWait(
       return; // the existing descendant grace deadline still owns SIGKILL
     }
     // One read of the grace: the SIGKILL timer and the deadline agree.
-    const graceMs = forceKillDelayMs();
+    const graceMs = FORCE_KILL_DELAY_MS;
     forceKillTimer = forceKillAfterGrace(target, "process", graceMs);
     // Measured from SIGTERM delivery, after the table read inside it, so a
     // slow enumeration cannot eat into the grace period.

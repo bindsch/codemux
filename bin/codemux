@@ -18,7 +18,7 @@ codemux_pinned_bun=
 # (NixOS keeps coreutils under /run/current-system/sw/bin; review round 26).
 tool_dirs='/usr/bin /bin /run/current-system/sw/bin /usr/local/bin /opt/homebrew/bin'
 
-# stat_uid_mode <path>: prints "<uid> <mode string>" for the path's TARGET
+# stat_uid_mode <path>...: prints "<uid> <mode string>" for each path's TARGET
 # when it is a symlink. The dialect is decided per stat binary, before
 # that binary checks any path: the two variants share no flags. On GNU
 # coreutils stat, -f means --file-system and the BSD format string is read
@@ -42,15 +42,21 @@ tool_dirs='/usr/bin /bin /run/current-system/sw/bin /usr/local/bin /opt/homebrew
 # mode (a symlink's own mode is always 0777, which would read as
 # world-writable).
 define_stat_uid_mode() {
-  case $("$stat_tool" --version 2>/dev/null || "$stat_tool" --help 2>&1 || true) in
+  # macOS's own stat, on the read-only system volume, is a BSD stat: asking
+  # it would start two processes.
+  stat_dialect=
+  case $stat_tool in
+    /usr/bin/stat) [ ! -f /System/Library/CoreServices/SystemVersion.plist ] || stat_dialect=bsd ;;
+  esac
+  case ${stat_dialect:-$("$stat_tool" --version 2>/dev/null || "$stat_tool" --help 2>&1 || true)} in
     *"GNU coreutils"*|*"uutils coreutils"*|*BusyBox*|*oybox*)
       stat_uid_mode() {
-        "$stat_tool" -L -c '%u %A' "$1" 2>/dev/null
+        "$stat_tool" -L -c '%u %A' "$@" 2>/dev/null
       }
       ;;
     *)
       stat_uid_mode() {
-        "$stat_tool" -L -f '%u %Sp' "$1" 2>/dev/null
+        "$stat_tool" -L -f '%u %Sp' "$@" 2>/dev/null
       }
       ;;
   esac
@@ -144,27 +150,66 @@ trusted_tool() {
   echo "codemux: no trusted $trusted_name found in $tool_dirs" >&2
   exit 1
 }
-stat_tool=$(trusted_tool stat)
-# A stat resolved past the existence probe (the probe failed the rule)
-# redecides the dialect BEFORE id and readlink are judged with it: GNU and
-# BSD stat share no flags, and a trusted stat of the other dialect would
-# otherwise fail every id and readlink candidate's output-shape check
-# (review round 28, contracts 2).
-if [ "$stat_tool" != "$stat_probe" ]; then
-  define_stat_uid_mode
+# all_trusted "<kind>..." <path>...: true when every path passes the rule of
+# its kind, judged with one stat call. The kinds are the rules stated at
+# trusted_tool and check_trusted: file (no group or world write bit), dir (not
+# world-writable), and above (not world-writable without the sticky bit).
+# Anything else, a failed or unreadable stat included, is false: the full
+# checks then run one path at a time, and decide and explain. A start on a
+# loaded machine pays for every process, and the full checks need about 30.
+all_trusted() {
+  trusted_kinds=$1
+  shift
+  trusted_count=$#
+  trusted_lines=$(stat_uid_mode "$@") || return 1
+  set -f
+  set -- $trusted_lines
+  set +f
+  [ "$#" -eq $((trusted_count * 2)) ] || return 1
+  for trusted_kind in $trusted_kinds; do
+    case $1 in
+      "" | *[!0-9]*) return 1 ;;
+    esac
+    [ "$1" = "$owner_uid" ] || [ "$1" = 0 ] || return 1
+    [ "${#2}" -eq 10 ] || return 1
+    case $trusted_kind:$2 in
+      file:?????w????* | file:????????w?*) return 1 ;;
+      dir:????????w?*) return 1 ;;
+      above:????????w[!tT]) return 1 ;;
+    esac
+    shift 2
+  done
+}
+
+readlink_probe=$(first_existing_tool readlink) || readlink_probe=
+if [ -n "$readlink_probe" ] && [ -n "$owner_uid" ] &&
+  all_trusted "file above file above file above" "$stat_probe" "${stat_probe%/*}" \
+    "$id_probe" "${id_probe%/*}" "$readlink_probe" "${readlink_probe%/*}"; then
+  id_tool=$id_probe
+  readlink_tool=$readlink_probe
+else
+  stat_tool=$(trusted_tool stat)
+  # A stat resolved past the existence probe (the probe failed the rule)
+  # redecides the dialect BEFORE id and readlink are judged with it: GNU and
+  # BSD stat share no flags, and a trusted stat of the other dialect would
+  # otherwise fail every id and readlink candidate's output-shape check
+  # (review round 28, contracts 2).
+  if [ "$stat_tool" != "$stat_probe" ]; then
+    define_stat_uid_mode
+  fi
+  id_tool=$(trusted_tool id)
+  # The ownership baseline every owned-by-user-or-root judgment uses is
+  # re-taken from the validated id, not left at the existence probe's answer
+  # (round 32, contracts 1); a non-numeric answer refuses.
+  owner_uid=$("$id_tool" -u) || owner_uid=
+  case $owner_uid in
+    "" | *[!0-9]*)
+      echo "codemux: $id_tool -u did not answer a numeric uid; cannot verify the runtime" >&2
+      exit 1
+      ;;
+  esac
+  readlink_tool=$(trusted_tool readlink)
 fi
-id_tool=$(trusted_tool id)
-# The ownership baseline every owned-by-user-or-root judgment uses is
-# re-taken from the validated id, not left at the existence probe's answer
-# (round 32, contracts 1); a non-numeric answer refuses.
-owner_uid=$("$id_tool" -u) || owner_uid=
-case $owner_uid in
-  "" | *[!0-9]*)
-    echo "codemux: $id_tool -u did not answer a numeric uid; cannot verify the runtime" >&2
-    exit 1
-    ;;
-esac
-readlink_tool=$(trusted_tool readlink)
 
 
 # Bun otherwise trusts bunfig.toml and .env from the caller's working tree.
@@ -368,33 +413,55 @@ check_trusted() {
     exit 1
   fi
 }
-if [ -z "$codemux_pinned_bun" ]; then
-  check_trusted directory "PATH entry directory" "$bun_found_in"
-fi
-check_trusted directory "directory" "$bun_dir"
-check_trusted file "file" "$bun_path"
-# The directory checks above say nothing about bun_dir's parents: a
-# trusted directory beneath a world-writable non-sticky parent can be
-# renamed and replaced by any other user between the check and the exec.
-# Every ancestor up to / is held to the ancestor rule in check_trusted,
-# on both spellings of the directory: bun_dir as spelled (whose ancestors
-# can rename the spelled path) and bun_dir as resolved (the real
-# directory the exec reaches through a symlinked component, whose own
-# ancestors the spelled walk never visits — checked once more when the
-# two spellings differ, the doubled ancestors being harmless re-stats).
-walk_ancestors() {
-  walk_dir=$1
-  while [ "$walk_dir" != "/" ]; do
-    walk_dir=${walk_dir%/*}
-    [ -z "$walk_dir" ] && walk_dir=/
-    check_trusted ancestor "ancestor directory" "$walk_dir"
-  done
-}
-walk_ancestors "$bun_dir"
 bun_resolved_dir=$(CDPATH='' cd -P -- "$bun_dir" && pwd)
-if [ "$bun_resolved_dir" != "$bun_dir" ]; then
-  walk_ancestors "$bun_resolved_dir"
+# The checks below, asked of one stat call; they run when it finds a fault.
+bun_all_trusted() {
+  bun_kinds="dir file"
+  set -- "$bun_dir" "$bun_path"
+  if [ -z "$codemux_pinned_bun" ]; then
+    bun_kinds="$bun_kinds dir"
+    set -- "$@" "$bun_found_in"
+  fi
+  for walk_dir in "$bun_dir" "$bun_resolved_dir"; do
+    while [ "$walk_dir" != "/" ]; do
+      walk_dir=${walk_dir%/*}
+      [ -z "$walk_dir" ] && walk_dir=/
+      bun_kinds="$bun_kinds above"
+      set -- "$@" "$walk_dir"
+    done
+  done
+  all_trusted "$bun_kinds" "$@"
+}
+if ! bun_all_trusted; then
+  if [ -z "$codemux_pinned_bun" ]; then
+    check_trusted directory "PATH entry directory" "$bun_found_in"
+  fi
+  check_trusted directory "directory" "$bun_dir"
+  check_trusted file "file" "$bun_path"
+  # The directory checks above say nothing about bun_dir's parents: a
+  # trusted directory beneath a world-writable non-sticky parent can be
+  # renamed and replaced by any other user between the check and the exec.
+  # Every ancestor up to / is held to the ancestor rule in check_trusted,
+  # on both spellings of the directory: bun_dir as spelled (whose ancestors
+  # can rename the spelled path) and bun_dir as resolved (the real
+  # directory the exec reaches through a symlinked component, whose own
+  # ancestors the spelled walk never visits — checked once more when the
+  # two spellings differ, the doubled ancestors being harmless re-stats).
+  walk_ancestors() {
+    walk_dir=$1
+    while [ "$walk_dir" != "/" ]; do
+      walk_dir=${walk_dir%/*}
+      [ -z "$walk_dir" ] && walk_dir=/
+      check_trusted ancestor "ancestor directory" "$walk_dir"
+    done
+  }
+  walk_ancestors "$bun_dir"
+  if [ "$bun_resolved_dir" != "$bun_dir" ]; then
+    walk_ancestors "$bun_resolved_dir"
+  fi
 fi
 
-exec "$bun_path" --no-env-file --no-install --config="$package_root/bunfig.runtime.toml" \
+# --smol: a smaller heap, about a third less memory per run. codemux waits
+# while its agent works, and hundreds of runs can wait at once.
+exec "$bun_path" --no-env-file --no-install --smol --config="$package_root/bunfig.runtime.toml" \
   "$package_root/src/index.ts" "$@"

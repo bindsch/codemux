@@ -37,6 +37,9 @@ export interface UsageResult {
   subscriptionRenewsAt: string | null;
   subscriptionExpiresAt: string | null;
   message: string | null;
+  /** When this reading was taken; null when none is stored. Only a usagemux
+   * that knows `snapshot --cached` sends it. */
+  fetchedAt?: string | null;
 }
 
 export interface UsageSnapshot {
@@ -48,16 +51,8 @@ export interface UsageSnapshot {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const assertExactKeys = (
-  value: Record<string, unknown>,
-  allowed: readonly string[],
-  label: string
-): void => {
-  const allowedSet = new Set(allowed);
-  for (const key of Object.keys(value)) {
-    if (!allowedSet.has(key)) throw new Error(`${label} contains unknown field '${key}'`);
-  }
-};
+// A field this version does not know is ignored: usagemux adds fields, and a
+// reading must not become unreadable for it.
 
 const requireNullableString = (value: unknown, field: string): string | null => {
   if (value === null) return null;
@@ -94,11 +89,6 @@ const requireTimestamp = (value: unknown, field: string): string => {
 
 const parseWindow = (value: unknown): UsageWindow => {
   if (!isRecord(value)) throw new Error("usage window must be an object");
-  assertExactKeys(
-    value,
-    ["kind", "usedPercent", "remainingPercent", "windowMinutes", "resetsAt", "placeholder"],
-    "usage window"
-  );
   if (typeof value.kind !== "string" || value.kind.length === 0) {
     throw new Error("kind must be a non-empty string");
   }
@@ -143,7 +133,6 @@ const parseWindow = (value: unknown): UsageWindow => {
 const parseCredits = (value: unknown): UsageCredits | null => {
   if (value === null) return null;
   if (!isRecord(value)) throw new Error("credits must be an object or null");
-  assertExactKeys(value, ["remaining", "unit"], "credits");
   if (typeof value.unit !== "string" || value.unit.length === 0) {
     throw new Error("credits.unit must be a non-empty string");
   }
@@ -155,23 +144,6 @@ const parseCredits = (value: unknown): UsageCredits | null => {
 
 const parseResult = (value: unknown): UsageResult => {
   if (!isRecord(value)) throw new Error("usage result must be an object");
-  assertExactKeys(
-    value,
-    [
-      "client",
-      "provider",
-      "status",
-      "source",
-      "plan",
-      "account",
-      "windows",
-      "credits",
-      "subscriptionRenewsAt",
-      "subscriptionExpiresAt",
-      "message",
-    ],
-    "usage result"
-  );
   if (typeof value.client !== "string" || !AGENT_IDS.includes(value.client as AgentId)) {
     throw new Error(`unknown usage client '${String(value.client)}'`);
   }
@@ -196,6 +168,8 @@ const parseResult = (value: unknown): UsageResult => {
   if (subscriptionExpiresAt !== null) {
     requireTimestamp(subscriptionExpiresAt, "subscriptionExpiresAt");
   }
+  const fetchedAt = value.fetchedAt === undefined ? undefined : requireNullableString(value.fetchedAt, "fetchedAt");
+  if (fetchedAt != null) requireTimestamp(fetchedAt, "fetchedAt");
   return {
     client: value.client as AgentId,
     provider: requireNullableString(value.provider, "provider"),
@@ -208,6 +182,7 @@ const parseResult = (value: unknown): UsageResult => {
     subscriptionRenewsAt,
     subscriptionExpiresAt,
     message: requireNullableString(value.message, "message"),
+    ...(fetchedAt === undefined ? {} : { fetchedAt }),
   };
 };
 
@@ -220,7 +195,6 @@ export const parseUsageSnapshot = (text: string): UsageSnapshot => {
     throw new Error(`usagemux returned invalid JSON${detail}`);
   }
   if (!isRecord(value)) throw new Error("usagemux response must be an object");
-  assertExactKeys(value, ["schemaVersion", "generatedAt", "results"], "usagemux response");
   if (value.schemaVersion !== USAGEMUX_PROTOCOL_VERSION) {
     throw new Error(
       `unsupported usagemux protocol version '${String(value.schemaVersion)}'`

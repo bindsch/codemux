@@ -162,7 +162,7 @@ describe("usage protocol", () => {
       .toThrow("remainingPercent must be a number from 0 to 100 or null");
   });
 
-  test("requires RFC 3339 timestamps and rejects unknown protocol fields", () => {
+  test("requires RFC 3339 timestamps and ignores unknown protocol fields", () => {
     expect(() => parseUsageSnapshot(JSON.stringify({
       ...VALID_SNAPSHOT,
       generatedAt: "2026-08-03",
@@ -170,7 +170,7 @@ describe("usage protocol", () => {
     expect(() => parseUsageSnapshot(JSON.stringify({
       ...VALID_SNAPSHOT,
       extra: true,
-    }))).toThrow("usagemux response contains unknown field 'extra'");
+    }))).not.toThrow(); // a newer usagemux may send more
     expect(() => parseUsageSnapshot(JSON.stringify({
       ...VALID_SNAPSHOT,
       results: [{

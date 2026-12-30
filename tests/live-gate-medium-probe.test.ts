@@ -19,7 +19,7 @@ test("live gate prepares private nonce files and gives the outer deadline the ve
     async run(command: string[], expected: string, timeout: number, prefix?: string) {
       calls.push(command);
       expect(command[0]).toBe(join(ROOT, "bin/codemux"));
-      expect(timeout).toBe(12 + 120 + 150 + 30); // --timeout, a 30 s version probe and its 90 s retry, five scode probes, the grace
+      expect(timeout).toBe(12 + 30 + 120 + 30); // --timeout, a 30 s version check, four scode probes, the grace
       expect(command.slice(1, 3)).toEqual(["run", "-a"]);
       expect(command).not.toContain("--no-sandbox");
       expect(command).toContain("--timeout");

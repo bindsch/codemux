@@ -1,6 +1,7 @@
 // ProbeRunner behavior for the live gate: output matching, capture,
 // cancellation, timeouts, signals, and report directories.
 // scripts/live-gate/runner.ts owns the runner.
+import { slowStartLine } from "../src/startup-timing.js";
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -69,15 +70,13 @@ test("live gate never reports a launch line or a missing-default note as the dia
   // launch line, hid the real error.
   const source = (file: string): string => readFileSync(join(import.meta.dir, "../src", file), "utf8");
   expect(source("check-command.ts")).toContain("`Hermetic probe (planted code word ${canary.marker})...`");
-  expect(source("run-slots.ts")).toContain("codemux: all ${count} run slots are in use; waiting for one (");
+  const slow = slowStartLine(12_000, [{ name: "claude version", ms: 11_000 }])!;
   const before = [...printed.filter((line) => !line.endsWith("...")), "quota gate: skipped, claude runs through the provider override at p.example"];
   const report = async (lines: string[]): Promise<string> => (await new ProbeRunner().run(
     [process.execPath, "-e", `process.stderr.write(${JSON.stringify(`${lines.join("\n")}\n`)}); process.exit(7);`], "OK", 5)).stderr;
   for (const launch of [...launches, "Hermetic probe (planted code word ab12)..."]) {
-    expect(await report([...before, launch, "codemux: all 8 run slots are in use; waiting for one (X=0 skips the limit)", "actual problem"])).toBe("actual problem");
+    expect(await report([...before, launch, slow, "actual problem"])).toBe("actual problem");
   }
-  expect(source("run-slots.ts")).toContain("`codemux: run slots are unavailable (");
-  expect(await report([launches[0]!, "codemux: run slots are unavailable (EACCES); launching without the cap", "actual problem"])).toBe("actual problem");
   // A harness line of the same shape names no agent, and erases nothing.
   for (const similar of ["Running with fallback...", "Checking dependencies...", "Starting server (port 1)..."]) {
     expect(await report([launches[0]!, "actual problem", similar])).toBe("actual problem");

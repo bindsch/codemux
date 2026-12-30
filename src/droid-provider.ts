@@ -32,13 +32,12 @@ import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
   readdirSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { pidProbeAlive } from "./process-table.js";
-import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook } from "./safe-remove.js";
+import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook, upkeepUnder, type RemoveOld } from "./safe-remove.js";
 import type { ProviderOverride } from "./provider-override.js";
 import type { ReasoningEffort } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
@@ -89,7 +88,7 @@ export function droidProviderModelId(model: string): string {
 const STALE_DIR_MS = 2 * 86_400_000;
 
 /** Removes directories left behind by codemux processes that no longer exist. */
-function sweepStaleDirectories(parent: string): void {
+function sweepStaleDirectories(parent: string, remove: RemoveOld): void {
   let entries: string[];
   try {
     entries = readdirSync(parent);
@@ -113,7 +112,7 @@ function sweepStaleDirectories(parent: string): void {
     // stays, the sweep moves on, and the operator learns why (an entry the
     // sweep cannot remove is never cleaned up by retrying it either).
     try {
-      rmSync(path, { recursive: true, force: true });
+      remove(path);
     } catch (error) {
       const detail = error instanceof Error ? `: ${error.message}` : "";
       console.error(`droid: could not remove the stale provider settings directory ${path}${detail}`);
@@ -251,7 +250,7 @@ function writeDroidSettingsFile(
   // with a symlink, pointing the sweep's rm elsewhere; the record also lets
   // the finalizer revalidate the parent (src/safe-remove.ts).
   const parentRecord = recordTrustedParent(parent);
-  sweepStaleDirectories(parent);
+  upkeepUnder(parentRecord, (remove) => sweepStaleDirectories(parent, remove));
   const dir = join(parent, `${prefix}${process.pid}-${randomBytes(6).toString("hex")}`);
   // Guarded from the directory's creation to its finalizer's registration
   // (review round 123): a write that fails here removes the just-made

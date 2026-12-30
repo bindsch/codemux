@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAdapter } from "../../src/adapters/index.js";
 import { loadConfig } from "../../src/config.js";
-import { internalBoundSeconds } from "../../src/throttle.js";
 import { sessionRegistryPath } from "../../src/session/registry.js";
 import { sessionCanaryLaunchCount } from "../../src/hermetic-session-canary-home.js";
 import type { AgentId, CodemuxConfig } from "../../src/types.js";
@@ -274,7 +273,7 @@ export async function runProbes(
               // the override cannot spend them from env (review round 45);
               // credential files in the harness state dirs remain its
               // documented residual (docs/RELEASE-GATE.md, row H2).
-              const bounded = Math.min(options.timeout, internalBoundSeconds(LOOPBACK_TIMEOUT_SECONDS));
+              const bounded = Math.min(options.timeout, LOOPBACK_TIMEOUT_SECONDS);
               row.results.H2 = await runner.capture(
                 base("read-only", "Reply with exactly: OK", ["--sandbox-scrub-env"], names === "" ? undefined : names, bounded),
                 () => verifyOverrideLog(provider.requests(), overrideModel),

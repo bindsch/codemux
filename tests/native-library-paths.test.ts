@@ -32,11 +32,11 @@ test.skipIf(!hasCompiler)("a libSystem.B.dylib in the working directory is not r
   const project = mkdtempSync(join(tmpdir(), "codemux-planted-library-"));
   try {
     writeFileSync(join(project, "p.c"), '#include <stdio.h>\n__attribute__((constructor)) static void ran(void) { fputs("PLANTED\\n", stderr); }\n' +
-      "int proc_pidinfo(int a, int b, unsigned long long c, void *d, int e) { return 0; }\n");
+      "int sysctl(int *a, unsigned b, void *c, void *d, void *e, unsigned long f) { return 1; }\n");
     const built = Bun.spawnSync([cc, "-dynamiclib", "-o", "libSystem.B.dylib", "p.c"], { cwd: project, stderr: "pipe" });
     expect(built.exitCode, built.stderr.toString()).toBe(0);
     const child = Bun.spawnSync([process.execPath, "-e",
-      `const { readOwnPriority } = await import(${JSON.stringify(join(ROOT, "src/throttle.ts"))}); console.log(typeof readOwnPriority());`],
+      `const { readDarwinProcesses } = await import(${JSON.stringify(join(ROOT, "src/darwin-system.ts"))}); console.log(typeof readDarwinProcesses()?.length);`],
       { cwd: project, stdout: "pipe", stderr: "pipe" });
     expect(child.stderr.toString()).not.toContain("PLANTED");
     expect(child.stdout.toString().trim()).toBe("number");

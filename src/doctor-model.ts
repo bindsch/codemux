@@ -101,18 +101,6 @@ export interface MachineCheckReport {
   exitCode: number;
 }
 
-/** Per-client usage timeouts (audit D6): claude's CodexBar answers in
- * about 31 s here, agy's probe is the slowest usagemux has, the rest
- * answer well inside 30 s. The machine check includes agy (audit D12),
- * and so does `codemux usage` by default since 2.0.4. */
-export const USAGE_CLIENT_TIMEOUT_SECONDS: Readonly<Partial<Record<AgentId, number>>> = {
-  claude: 60,
-  agy: 90,
-};
-
-export const usageClientTimeoutSeconds = (agent: AgentId): number =>
-  USAGE_CLIENT_TIMEOUT_SECONDS[agent] ?? 30;
-
 /** Validates `--only`/`--skip` and returns the selected agent ids in
  * adapter order. Throws a UsageRefusalError naming the valid ids. */
 export function validateAgentFilter(

@@ -13,6 +13,48 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-30
+
+Three contracts change in this minor release: low quota no longer refuses a launch, parallel runs are no longer limited, and `--timeout` covers the whole command. The first two broke rules 3 and 4 of the [design requirements](https://github.com/bindsch/codemux/blob/main/docs/REQUIREMENTS.md). The [release notes of 2.3.6](https://github.com/bindsch/codemux/releases/tag/v2.3.6) announced them under "Coming in 2.4.0". They are an approved exception to rule 1, which asks for a major version.
+
+### Changed
+
+- A launch starts its agent in about 0.1 s of codemux's own time, instead of 0.7 s on an idle Mac and up to several minutes on a loaded one. It started twelve programs before the agent, and the launcher script about 30 more. Now it starts none it waits for in most launches. `codemux --version` takes 0.04 s instead of 0.2 s.
+
+- Low quota no longer refuses a launch, and no launch waits for a usage reading. Before, `run`, `check`, `tui`, and `session` waited for usagemux, up to 65 s and up to 320 s at background priority, and refused with exit 64 when a bounding window had less than 10 percent left. They now warn from usagemux's last stored reading, beside the agent. `--quota-ceiling` sets when the warning is printed and refuses nothing. The warning needs a usagemux with `snapshot --cached`; with 1.2.0 there is none. See [quota gate](https://github.com/bindsch/codemux/blob/main/docs/quota.md#quota-gate).
+
+- `run` checks a harness version that it has not stored beside the agent, not before it, unless the version decides whether the launch is safe. A version that codemux refuses then ends a run that has started. A check that times out is not repeated.
+
+- `--timeout` of `run` counts from the start of codemux. Before, it counted from the start of the agent, so the whole command could take much longer. The limit covers the checks before the start too: when it ends during them, the agent does not start and codemux exits 124. Reading a prompt from stdin still has the same limit once more.
+
+- Every harness gets 8 s between SIGTERM and SIGKILL. It was 2 s, and 8 s at background priority. Stopping codemux takes at most 13 s, so a program that stops it should wait 15 s before it kills it. `session` keeps its own `--shutdown-grace`.
+
+- An unknown key in `config.yaml` is ignored with one line. Before, it stopped every command that starts an agent, also after going back to an older version. An unknown key with "sandbox" in its name still does.
+
+- A run uses less memory while its agent works: about 50 MB instead of 70 MB.
+
+- `codemux doctor` shows usagemux's stored usage readings with their age and asks no provider. Before, it waited for a live reading of every agent, up to four minutes on a loaded Mac. `usagemux snapshot` asks the providers.
+
+- A launch no longer prints that a harness is newer than the audited release, that codemux runs at background priority, or that usagemux is not installed. `codemux doctor` still reports the first and the last.
+
+- When more than 10 s pass before the agent starts, codemux prints one line on stderr with the time of each step.
+
+- Leftovers of earlier runs are removed while the agent runs, not before it starts.
+
+- codemux accepts a usagemux reading with fields it does not know.
+
+### Removed
+
+- The limit on parallel runs. The `runSlots` setting is accepted and ignored with one line; `CODEMUX_RUN_SLOTS` and `CODEMUX_RUN_SLOT_DIR` are ignored. A run no longer exits 124 with `run_slot_timeout` or `preflight_timeout`.
+
+- The longer time limits at background priority. `CODEMUX_THROTTLE_FACTOR` is ignored.
+
+### Fixed
+
+- A launch was refused with "`scode --version` did not answer within 120000ms" although scode had printed its version and exited. An answer that is complete when the program ends with exit 0 is now accepted, also just after the time limit.
+
+- On macOS every short command was followed by `/bin/ps -A`, which could take 20 s and stopped everything else in codemux meanwhile. The process table and the account home now come from the system without starting a program.
+
 ## [2.3.6] - 2026-12-28
 
 ### Changed

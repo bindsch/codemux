@@ -19,6 +19,7 @@
  * kimi no-tools file's rule (src/kimi-no-tools.ts).
  */
 
+import { upkeep } from "./upkeep.js";
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -99,7 +100,7 @@ export function writeOpenhandsTaskFile(
   // so a bare rm removed the same-named file wherever the replacement
   // pointed.
   const parentRecord: TrustedParentRecord = recordTrustedParent(parent);
-  sweepStaleFiles(parent, parentRecord);
+  upkeep(() => sweepStaleFiles(parent, parentRecord));
   assertTrustedParentUnchanged(parentRecord, "the openhands task file parent");
   const path = join(parent, `${FILE_PREFIX}${process.pid}-${randomBytes(6).toString("hex")}.txt`);
   // The create is exclusive, and EEXIST removes nothing: an entry

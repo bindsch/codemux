@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { gateOnResult } from "../src/quota-gate.js";
+import { gateOnResult } from "./helpers/quota-gate.js";
 import { formatResetTime } from "../src/usage-protocol.js";
 import { POLICY, captureWarnings, refusal, result, window } from "./helpers/quota-gate.js";
 

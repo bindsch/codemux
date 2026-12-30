@@ -28,14 +28,13 @@ import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
   readdirSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pidProbeAlive } from "./process-table.js";
-import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook } from "./safe-remove.js";
+import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook, upkeepUnder, type RemoveOld } from "./safe-remove.js";
 import type { ReasoningEffort } from "./types.js";
 
 export interface QwenEffortSettings {
@@ -78,7 +77,7 @@ export function qwenBrandHome(environment: NodeJS.ProcessEnv): string {
 const STALE_DIR_MS = 2 * 86_400_000;
 
 /** Removes directories left behind by codemux processes that no longer exist. */
-function sweepStaleDirectories(parent: string): void {
+function sweepStaleDirectories(parent: string, remove: RemoveOld): void {
   let entries: string[];
   try {
     entries = readdirSync(parent);
@@ -101,7 +100,7 @@ function sweepStaleDirectories(parent: string): void {
     // One bad entry must not block the run, or every later run: the entry
     // stays, the sweep moves on, and the operator learns why.
     try {
-      rmSync(path, { recursive: true, force: true });
+      remove(path);
     } catch (error) {
       const detail = error instanceof Error ? `: ${error.message}` : "";
       console.error(`qwen: could not remove the stale effort settings directory ${path}${detail}`);
@@ -163,7 +162,7 @@ function writeSettings(
   // with a symlink, pointing the sweep's rm elsewhere; the record also lets
   // the finalizer revalidate the parent (src/safe-remove.ts).
   const parentRecord = recordTrustedParent(parent);
-  sweepStaleDirectories(parent);
+  upkeepUnder(parentRecord, (remove) => sweepStaleDirectories(parent, remove));
   const dir = join(parent, `${DIR_PREFIX}${process.pid}-${randomBytes(6).toString("hex")}`);
   const path = join(dir, "settings.json");
   // Created outside the guard: a mkdir that fails made nothing, and what

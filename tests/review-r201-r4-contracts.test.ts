@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { isWeekly, gateOnResult } from "../src/quota-gate.js";
+import { isWeekly } from "../src/quota-gate.js";
+import { gateOnResult } from "./helpers/quota-gate.js";
 import { POLICY, captureWarnings, result, window } from "./helpers/quota-gate.js";
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 

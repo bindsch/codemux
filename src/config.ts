@@ -36,8 +36,6 @@ const DEFAULT_CONFIG: CodemuxConfig = {
 };
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
-/** The largest `runSlots` value (src/run-slots.ts). */
-export const MAX_RUN_SLOTS = 256;
 const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** Parses the `quota` key: `false` disables the gate globally; a mapping
@@ -47,7 +45,7 @@ const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
  * per-agent map ({default: 60, claude: 90}) — the gate passes it to the
  * process runner as milliseconds, and 0 or a fraction would make that
  * runner's own validation fire inside the gate's fail-open catch. */
-function parseQuotaConfig(value: unknown): QuotaPolicy | false {
+function parseQuotaConfig(value: unknown, ignored: string[]): QuotaPolicy | false {
   if (value === undefined) return { ...DEFAULT_QUOTA_POLICY };
   if (value === false) return false;
   if (!isRecord(value)) {
@@ -62,11 +60,7 @@ function parseQuotaConfig(value: unknown): QuotaPolicy | false {
       key !== "timeoutSeconds" &&
       key !== "spendsFrom"
   );
-  if (unknownKeys.length > 0) {
-    throw new ConfigError(
-      `unknown quota setting${unknownKeys.length === 1 ? "" : "s"}: ${unknownKeys.join(", ")}`
-    );
-  }
+  ignored.push(...unknownKeys.map((key) => `quota.${key}`));
   const policy: QuotaPolicy = { ...DEFAULT_QUOTA_POLICY };
   for (const key of ["minRemainingPercent", "weeklyWarnUsedPercent"] as const) {
     const setting = value[key];
@@ -195,7 +189,7 @@ function cloneConfig(config: CodemuxConfig): CodemuxConfig {
     ...(config.defaults === undefined ? {} : { defaults: { ...config.defaults } }),
     models: cloneModels(config.models),
     quota: config.quota === false ? false : { ...config.quota },
-    ...(config.runSlots === undefined ? {} : { runSlots: config.runSlots }),
+    ...(config.ignoredKeys === undefined ? {} : { ignoredKeys: [...config.ignoredKeys] }),
   };
 }
 
@@ -273,11 +267,13 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
     const unknownKeys = Object.keys(userConfig).filter(
       (key) => key !== "defaultAgent" && key !== "models" && key !== "defaults" && key !== "quota" && key !== "runSlots" && key !== "sandboxNoLoginStore" && key !== "sandboxLoginStore"
     );
-    if (unknownKeys.length > 0) {
-      throw new ConfigError(
-        `unknown configuration key${unknownKeys.length === 1 ? "" : "s"}: ${unknownKeys.join(", ")}`
-      );
-    }
+    // Ignored with one line, not refused: a settings file written for a newer
+    // release must not stop every command after going back to this one.
+    // A misspelled sandbox setting could open what it was meant to close.
+    const unsafe = unknownKeys.filter((key) => /sandbox/i.test(key));
+    if (unsafe.length > 0) throw new ConfigError(`unknown configuration key${unsafe.length === 1 ? "" : "s"}: ${unsafe.join(", ")}`);
+    const ignoredKeys = [...unknownKeys];
+    if (userConfig.runSlots !== undefined) ignoredKeys.push("runSlots");
 
     const configuredDefaultAgent = userConfig.defaultAgent;
     let defaultAgent = DEFAULT_CONFIG.defaultAgent;
@@ -296,14 +292,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
 
     const models = mergeModelMappings(DEFAULT_CONFIG.models, userConfig.models);
     const defaults = userConfig.defaults === undefined ? undefined : parseModelDefaults(userConfig.defaults, models);
-    const quota = parseQuotaConfig(userConfig.quota);
-    const runSlots = userConfig.runSlots;
-    if (
-      runSlots !== undefined &&
-      (typeof runSlots !== "number" || !Number.isInteger(runSlots) || runSlots < 1 || runSlots > MAX_RUN_SLOTS)
-    ) {
-      throw new ConfigError(`runSlots must be an integer from 1 to ${MAX_RUN_SLOTS}`);
-    }
+    const quota = parseQuotaConfig(userConfig.quota, ignoredKeys);
     if (userConfig.sandboxLoginStore !== undefined && typeof userConfig.sandboxLoginStore !== "boolean") {
       throw new ConfigError("sandboxLoginStore must be a boolean");
     }
@@ -316,7 +305,7 @@ export function loadConfig(configPathOverride?: string): CodemuxConfig {
       ...(defaults === undefined ? {} : { defaults }),
       models,
       quota,
-      ...(runSlots === undefined ? {} : { runSlots: runSlots as number }),
+      ...(ignoredKeys.length === 0 ? {} : { ignoredKeys }),
       ...(userConfig.sandboxLoginStore === undefined ? {} : { sandboxLoginStore: userConfig.sandboxLoginStore as boolean }),
       ...(userConfig.sandboxNoLoginStore === undefined ? {} : { sandboxNoLoginStore: userConfig.sandboxNoLoginStore as boolean }),
     };

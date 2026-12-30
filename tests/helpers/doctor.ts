@@ -98,6 +98,8 @@ export function fakeScodeHelp(): string {
 }
 
 export interface FakeUsagemuxOptions {
+  /** When the stored reading was taken; now by default. */
+  fetchedAt?: string;
   version?: string;
   /** The snapshot's generatedAt; the current time unless a test wants a stale one. */
   generatedAt?: string;
@@ -119,6 +121,7 @@ export function fakeUsagemux(options: FakeUsagemuxOptions = {}): string {
   const account = options.account ?? "acct-1";
   const message = options.message ?? null;
   const messageJson = message === null ? "null" : JSON.stringify(message);
+  const fetchedAt = options.fetchedAt ?? `$(date -u +%Y-%m-%dT%H:%M:%S.000Z)`;
   const generatedAt = options.generatedAt === undefined ? `$(date -u +%Y-%m-%dT%H:%M:%S.000Z)` : options.generatedAt;
   return [
     `if [ "$1" = "--version" ]; then printf 'usagemux ${version}\\n'; exit 0; fi`,
@@ -126,8 +129,8 @@ export function fakeUsagemux(options: FakeUsagemuxOptions = {}): string {
     `for argument in "$@"; do if [ "$previous" = "--client" ]; then client="$argument"; fi; previous="$argument"; done`,
     `timeout=""; previous=""`,
     `for argument in "$@"; do if [ "$previous" = "--timeout" ]; then timeout="$argument"; fi; previous="$argument"; done`,
-    `printf '%s\\n' "client=$client timeout=$timeout" >> "$(dirname "$0")/usagemux-calls.log"`,
-    `printf '{"schemaVersion":"1","generatedAt":"'"${generatedAt}"'","results":[{"client":"%s","provider":"codex","status":"${status}","source":"codex-cli","plan":"plus","account":"${account}","windows":[{"kind":"primary","usedPercent":${used},"remainingPercent":${remaining},"windowMinutes":10080,"resetsAt":"2026-11-07T09:00:00.000Z"}],"credits":{"remaining":12.5,"unit":"credits"},"subscriptionRenewsAt":"2026-12-03T10:00:00.000Z","subscriptionExpiresAt":null,"message":${messageJson}}]}' "$client"`,
+    `printf '%s\\n' "client=$client timeout=$timeout arguments=$*" >> "$(dirname "$0")/usagemux-calls.log"`,
+    `printf '{"schemaVersion":"1","generatedAt":"'"${generatedAt}"'","results":[{"client":"%s","provider":"codex","status":"${status}","fetchedAt":"'"${fetchedAt}"'","source":"codex-cli","plan":"plus","account":"${account}","windows":[{"kind":"primary","usedPercent":${used},"remainingPercent":${remaining},"windowMinutes":10080,"resetsAt":"2026-11-07T09:00:00.000Z"}],"credits":{"remaining":12.5,"unit":"credits"},"subscriptionRenewsAt":"2026-12-03T10:00:00.000Z","subscriptionExpiresAt":null,"message":${messageJson}}]}' "$client"`,
     `exit 0`,
   ].join("\n");
 }

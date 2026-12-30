@@ -27,6 +27,7 @@ Run `codemux --version` to identify an installed release.
 
 ## Contribute
 
+- [Requirements](REQUIREMENTS.md): binding design rules; agents start at [AGENTS.md](../AGENTS.md).
 - [Architecture](architecture.md): adapters, launch paths, drivers, trusted state.
 - [Testing](TESTING.md): unit tests, installed contracts, paid probes.
 - [Full release gate](RELEASE-GATE.md): automated verification and required live harness probes.

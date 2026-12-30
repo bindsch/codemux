@@ -24,7 +24,7 @@ export enum ExperimentFailureCode {
   Protocol = "protocol",
   /** The harness exited 0 without an answer (result-empty.ts). */
   EmptyAnswer = "empty_answer",
-  /** The version probe timed out twice, so no harness ran (exit 75). */
+  /** The version probe timed out, so no harness ran (exit 75). */
   VersionProbeTimeout = "version_probe_timeout",
 }
 

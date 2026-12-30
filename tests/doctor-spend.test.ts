@@ -253,6 +253,37 @@ describe("the spend stage", () => {
       forced.cleanup();
     }
   });
+
+  test("a reading too old for a launch is no sign of headroom: --spend needs --spend-unreadable (review 2026-12-30)", async () => {
+    const base = {
+      scode: fakeScodeHelp(),
+      usagemux: fakeUsagemux({ fetchedAt: new Date(Date.now() - 3 * 60 * 60_000).toISOString() }),
+      claude: claudeGreen,
+      codemux: fakeCodemux(),
+    };
+    const plain = createFakeBinaryEnv({ ...base });
+    const forced = createFakeBinaryEnv({ ...base });
+    try {
+      probeThrough(plain.env);
+      const without = await runDoctor(["--only", "claude", "--spend"], {
+        path: plain.env.PATH!,
+        home: fixtureHome(claudeHome, homes),
+      });
+      expect(without.output).toContain("| OK |");
+      expect(readPathMarker(plain.env, "codemux-calls.log")).toBe("");
+
+      probeThrough(forced.env);
+      const withFlag = await runDoctor(["--only", "claude", "--spend", "--spend-unreadable"], {
+        path: forced.env.PATH!,
+        home: fixtureHome(claudeHome, homes),
+      });
+      expect(withFlag.exitCode).toBe(0);
+      expect(readPathMarker(forced.env, "codemux-calls.log")).toContain("-a claude");
+    } finally {
+      plain.cleanup();
+      forced.cleanup();
+    }
+  });
 });
 
 describe("the --format json spelling", () => {

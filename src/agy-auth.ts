@@ -320,7 +320,8 @@ export function removeRetiredAgyMirror(stateDir: string): void {
 /** The login of a session check's stand-in operator home. On Linux the
  * sandbox hides that home's `.gemini`, and with it a link inside: a private
  * home that links to the link could not reach the token. A hard link is the
- * operator's own file, so nothing is copied and a refresh stays shared. */
+ * operator's own file, so nothing is copied. A refresh that agy saves by renaming a new file
+ * over the link stays in the check's home, which is then removed. */
 export function linkAgyCheckLogin(home: string, source: string, platform = process.platform): void {
   linkAgyLogin(home, source, platform);
   const link = join(home, AGY_FILE_TOKEN);

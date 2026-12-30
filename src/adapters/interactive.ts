@@ -1,3 +1,4 @@
+import { agentStarts } from "../startup-timing.js";
 import type { BaseAdapter } from "./base.js";
 import { withKimiPrivateState } from "../kimi-auth-state.js";
 import type { AutonomyLevel, ReasoningEffort } from "../types.js";
@@ -76,6 +77,7 @@ export async function runInteractive(
   // The spawn rides the wait itself (review round 223): guardedWait
   // installs its signal handlers before running it, so a SIGTERM or SIGHUP
   // cannot land between the spawn and the handlers and orphan the child.
+  agentStarts();
   return await withKimiPrivateState(originalCommand, env, workdir, () => {
     // The keychain-home check runs before the executable re-check, so no file
     // work sits between that re-check and the spawn (the spawn repeats it at no cost).

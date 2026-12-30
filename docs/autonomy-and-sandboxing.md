@@ -94,7 +94,7 @@ On Linux the sandbox contains the system folders (`/usr`, `/opt`, `/lib`, `/lib6
 - Cursor's `cursor-agent/versions/<version>` folder, or the Python virtual environment that holds the program.
 - Any other program: the program file alone. If it needs files beside it, install it under HOME, `/usr`, or `/opt`.
 
-codemux refuses a harness that runs from a source checkout (`npm link`), a package whose dependency is a link to another folder, and a script whose interpreter is outside the sandbox. The message names the path. If your scode configuration has an `allowed` or `allowed_ro` list, codemux does not refuse, and scode decides. It also does not refuse under `--sandbox-strict`, where the program may then fail to start, or when the program is in a folder that the launch already grants.
+codemux refuses a harness that runs from a source checkout (`npm link`), a package whose dependency is a link to another folder (links inside a pnpm or Bun package store are followed), and a script whose interpreter is outside the sandbox. The message names the path. If your scode configuration has an `allowed` or `allowed_ro` list, codemux does not refuse, and scode decides. It also does not refuse under `--sandbox-strict`, where the program may then fail to start, or when the program is in a folder that the launch already grants.
 
 scode cannot block a path whose parent folder is missing. When a harness store such as `~/.cache/cline` is blocked and `~/.cache` does not exist, codemux blocks `~/.cache`. The run sees an empty folder there, and what it writes to it is discarded.
 

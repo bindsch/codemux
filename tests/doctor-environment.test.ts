@@ -295,7 +295,7 @@ describe("config, alias, and usagemux rows", () => {
     expect(quotaDetail(getDefaultConfig())).toContain("ceiling");
     // A per-agent map is spelled out, never `[object Object]` (review round 50).
     const mapped = { ...getDefaultConfig(), quota: { ...(getDefaultConfig().quota as Exclude<ReturnType<typeof getDefaultConfig>["quota"], false>), timeoutSeconds: { default: 60, claude: 90 } } };
-    expect(quotaDetail(mapped as never)).toContain("timeout default 60 s, claude 90 s");
+    expect(quotaDetail(mapped as never)).not.toContain("timeout");
   });
 
   test("the usagemux row: missing, unreadable, stale, and current", () => {

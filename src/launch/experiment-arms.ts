@@ -78,7 +78,7 @@ export async function prepareExperimentRuns(
   if (!request.experimentMcp) return;
   // The shared feature-floor accessor refuses an experiment harness without a recorded floor.
   context.harnessVersion = await assertHarnessSupported(adapter.id, adapter.binaryName, options.cwd, envArg,
-    request.autonomy, true, request.passthroughEnv, featureFloor(adapter.id, "experiment-mcp"), undefined, context.experimentCodex?.needsVersion === true);
+    request.autonomy, true, request.passthroughEnv, featureFloor(adapter.id, "experiment-mcp"), context.experimentCodex?.needsVersion === true, undefined, options.printSandbox === true);
   try { await context.experimentCodex?.prepare(context.harnessVersion); }
   finally {
     context.experimentRecording ??= context.experimentCodex?.startedRecordingPath;

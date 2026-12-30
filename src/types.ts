@@ -226,10 +226,6 @@ export interface CodemuxResultBlock {
   /** True when the harness reported a max-tokens or length stop on the
    * last message: the answer is likely truncated (stderr says so too). */
   truncated: boolean;
-  /** Set only on codemux's own envelope for a run that timed out waiting
-   * for a run slot or in the checks after it (failure_code
-   * run_slot_timeout or preflight_timeout): the timeout, in seconds. */
-  timeout_seconds?: number | null;
 }
 
 export interface AdapterCapabilities {
@@ -323,7 +319,7 @@ export interface CodemuxConfig {
     [alias: string]: ModelMapping;
   };
   quota: QuotaPolicy | false;
-  /** Per-user cap on concurrent `run` launches on this machine
-   * (src/run-slots.ts); absent means no cap. */
-  runSlots?: number;
+  /** Keys of the user's file that this version ignores: `runSlots`, which
+   * older versions used, and keys it does not know. */
+  ignoredKeys?: string[];
 }

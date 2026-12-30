@@ -11,13 +11,13 @@ import { kimiWallTimeHeader, kimiWithoutHeader } from "../../src/experiment-kimi
 import { geminiExperimentOutput } from "../../src/gemini-experiment-content.js";
 import type { AgentId } from "../../src/types.js";
 
-/** The reply rule: the last line is the marker, exactly. It shows that the
+/** The reply rule: the last line ends with the marker. It shows that the
  * model read the tool's result. A model may write a sentence or the
  * harness's wall-time header before it (codex did both, live 2026-12-29).
  * What was delivered is judged by the recording, never by the reply. */
 function replyFailure(trimmed: string, marker: string): string | null {
-  if (trimmed.split("\n").at(-1)!.trim() === marker) return null;
-  return `the last line of stdout is not the marker: ${escapePreview(trimmed)}`;
+  if (trimmed.endsWith(marker)) return null;
+  return `stdout does not end with the marker: ${escapePreview(trimmed)}`;
 }
 
 /** The delivered text of one recorded `model_tool_result`, checked under

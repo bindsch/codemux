@@ -8,7 +8,6 @@ import {
   resolveSandboxOptionsForAgent,
   type SandboxPolicyOverrides,
 } from "./sandbox-policy.js";
-import { internalBoundMs } from "./throttle.js";
 import { verifiedScodeCommand, type VerifiedScodeFeatures } from "./verify-scode.js";
 import {
   AUTONOMY_LEVELS,
@@ -37,7 +36,7 @@ function platformTempRoot(): string {
     const proc = Bun.spawnSync(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], {
       stdout: "pipe",
       stderr: "ignore",
-      timeout: internalBoundMs(2_000),
+      timeout: 2_000,
     });
     if (proc.exitCode === 0) {
       const dir = proc.stdout.toString().trim();

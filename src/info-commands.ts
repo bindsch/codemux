@@ -345,7 +345,7 @@ export function registerInfoCommands(
     .option("--spend-unreadable", "Spend on harnesses whose usage row is unreadable too")
     .option("--only <agents>", "Check only these agents (comma-separated)")
     .option("--skip <agents>", "Skip these agents (comma-separated)")
-    .option("--timeout <seconds>", "Per-probe bound in seconds for one version verdict (default: 10, scaled at background priority)")
+    .option("--timeout <seconds>", "Per-probe bound in seconds for one version verdict (default: 10)")
     .option("--strict", "Treat warnings as broken for the exit code")
     .option("--capabilities", "Print only the per-harness capabilities block (the pre-2.0 output)")
     .action(async (options) => {

@@ -57,18 +57,10 @@ const unkillable = (child: ReturnType<typeof Bun.spawn>): ReturnType<typeof Bun.
   },
 });
 
-/** Runs `body` with unscaled bounds. */
-async function unscaled<T>(body: () => Promise<T>): Promise<T> {
-  const factor = process.env.CODEMUX_THROTTLE_FACTOR;
-  process.env.CODEMUX_THROTTLE_FACTOR = "off";
-  try { return await body(); }
-  finally { if (factor === undefined) delete process.env.CODEMUX_THROTTLE_FACTOR; else process.env.CODEMUX_THROTTLE_FACTOR = factor; }
-}
-
 test("an interactive wait returns after its SIGKILL although the child never reports an exit", async () => {
   const before = unreferenced;
   const spawn = () => unkillable(Bun.spawn(["/bin/sleep", "30"], { stdio: ["ignore", "ignore", "ignore"], detached: true }));
-  expect(await unscaled(() => guardedWait(spawn, 50))).toBe(124);
+  expect(await guardedWait(spawn, 50)).toBe(124);
   expect(unreferenced).toBeGreaterThan(before);
 }, 60_000);
 
@@ -80,12 +72,10 @@ for (const stop of ["requestStop", "escalateStop"] as const) {
     try {
       proc = new SessionProcess({ command: ["/bin/sleep", "30"], cwd: import.meta.dir, env: { PATH: "/usr/bin:/bin" }, graceMs: 20, onLine: () => {}, onFatal: () => {} });
     } finally { Bun.spawn = spawn; }
-    await unscaled(async () => {
-      proc[stop]();
-      expect(await proc.exited).toEqual({ code: null, signal: "SIGKILL" });
-      await proc.settled;
-      expect(unreferenced).toBeGreaterThan(before);
-    });
+    proc[stop]();
+    expect(await proc.exited).toEqual({ code: null, signal: "SIGKILL" });
+    await proc.settled;
+    expect(unreferenced).toBeGreaterThan(before);
   }, 60_000);
 }
 
@@ -103,6 +93,8 @@ test("every wait on a child's exit is one of the bounded or unkilled ones", () =
     "src/process-stdin.ts": [1, "watches, nothing waits"],
     "src/process-tree.ts": [1, "watches, nothing waits"],
     "src/session/process.ts": [5, "boundedExit; every session driver waits on this class"],
+    "src/beside.ts": [1, "the child is unreferenced and nothing waits for it"],
+    "scripts/check-launch.ts": [1, "a gate script's own codemux child: nothing is killed"],
     "scripts/live-gate/runner.ts": [2, "races abandonedExit"],
   };
   const root = join(import.meta.dir, "..");

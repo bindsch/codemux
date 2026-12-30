@@ -1,3 +1,4 @@
+import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -25,6 +26,7 @@ import {
   removeUnderTrustedParent,
   removeUnderTrustedParentOrThrow,
   reportingHook,
+  upkeepUnder,
 } from "../src/safe-remove.js";
 
 // Review round 96, whole tree, finding 3: every finalizer that recursively
@@ -370,4 +372,36 @@ describe("cleanup revalidates the parent before a recursive removal", () => {
       console.error = realError;
     }
   });
+});
+
+test("a sweep under a folder that was replaced since does nothing, and every late sweep checks (review 2026-12-30)", () => {
+  const root = mkdtempSync(join(tmpdir(), "codemux-upkeep-under-"));
+  try {
+    const parent = join(root, "parent"), other = join(root, "other");
+    mkdirSync(parent); mkdirSync(other);
+    const record = recordTrustedParent(parent);
+    let swept = 0;
+    upkeepUnder(record, () => { swept += 1; });
+    expect(swept).toBe(1);
+    renameSync(parent, join(root, "moved"));
+    symlinkSync(other, parent);
+    expect(() => upkeepUnder(record, () => { swept += 1; })).toThrow("was replaced after it was recorded");
+    expect(swept).toBe(1);
+    // Replaced in the middle of a sweep: the next removal checks again.
+    rmSync(parent); renameSync(join(root, "moved"), parent);
+    writeFileSync(join(other, "old"), "kept");
+    expect(() => upkeepUnder(record, (remove) => {
+      renameSync(parent, join(root, "moved"));
+      symlinkSync(other, parent);
+      remove(join(parent, "old"));
+    })).toThrow("was replaced after it was recorded");
+    expect(existsSync(join(other, "old"))).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  // A sweep gets the record itself, or runs under it.
+  const unchecked: string[] = [];
+  for (const file of new Glob("**/*.ts").scanSync(join(import.meta.dir, "../src"))) {
+    const text = readFileSync(join(import.meta.dir, "../src", file), "utf8");
+    for (const [line] of text.matchAll(/upkeep\(\(\) => sweep.*/g)) if (!/ecord/.test(line)) unchecked.push(`${file}: ${line}`);
+  }
+  expect(unchecked).toEqual([]);
 });

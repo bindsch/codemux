@@ -316,9 +316,7 @@ describe("doctor usage rows over a fake usagemux", () => {
       expect(result.exitCode).toBe(0);
       expect(result.output).toContain("| QUOTA-UNREADABLE |");
       expect(result.output).toContain("sign in to the CLI");
-      // claude's own remedy names the timeout knob; the message is the
-      // remedy for every other harness.
-      expect(result.output).toContain("timeoutSeconds: 60");
+      expect(result.output).toContain("usagemux snapshot --client claude asks the provider now");
       expect(result.output).toContain("codexbar: unreachable");
     } finally {
       fake.cleanup();
@@ -362,40 +360,45 @@ describe("doctor usage rows over a fake usagemux", () => {
     }
   });
 
-  test("per-client timeouts reach usagemux, including agy", async () => {
-    const fake = createFakeBinaryEnv(
-      greenBase({
-        claude: claudeGreen,
-        agy: `if [ "$1" = "--version" ]; then printf '1.4.12\\n'; exit 0; fi`,
-        codex: `if [ "$1" = "--version" ]; then printf 'codex-cli 0.166.0\\n'; exit 0; fi`,
-      })
-    );
+  test("doctor reads stored readings and asks no provider (a live one took four minutes per agent on 2026-12-29)", async () => {
+    const fake = createFakeBinaryEnv(greenBase({ claude: claudeGreen }));
     try {
-      const result = await runDoctor(["--only", "claude,agy,codex"], {
-        path: fake.env.PATH!,
-        home: fixtureHome(
-          {
-            ...claudeHome(),
-            ".gemini/antigravity-cli/antigravity-oauth-token": "present",
-            ".codex/auth.json": '{"auth_mode":"chatgpt","tokens":{"refresh_token":"present"}}',
-          },
-          homes
-        ),
-        env: { CODEMUX_THROTTLE_FACTOR: "off" }, // the timeouts below are the unscaled ones
-      });
+      const result = await runDoctor(["--only", "claude"], { path: fake.env.PATH!, home: fixtureHome(claudeHome(), homes) });
       expect(result.exitCode).toBe(0);
-      const calls = readPathMarker(fake.env, "usagemux-calls.log");
-      // usagemux gets what a launch gives it, 60 s, or the client's longer
-      // known answer time (agy 90; review rounds 44, 54).
-      expect(calls).toContain("client=claude timeout=60");
-      expect(calls).toContain("client=agy timeout=90");
-      // The budget is the longer of the gate's configured 60 s and the
-      // client's known answer time (review round 44), so codex waits 60 s here.
-      expect(calls).toContain("client=codex timeout=60");
-      expect(result.output).toMatch(/\[\d+\.\d s\]/);
-    } finally {
-      fake.cleanup();
-    }
+      const calls = readPathMarker(fake.env, "usagemux-calls.log").trim().split("\n");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain("arguments=snapshot --cached --client claude --format json");
+      expect(result.output).toContain("[read just now]");
+    } finally { fake.cleanup(); }
+  });
+
+  test("a reading from the future decides nothing, as at a launch (review 2026-12-30)", async () => {
+    const fetchedAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const fake = createFakeBinaryEnv(greenBase({ claude: claudeGreen, usagemux: fakeUsagemux({ remainingPercent: 5, usedPercent: 95, fetchedAt }) }));
+    try {
+      const result = await runDoctor(["--only", "claude"], { path: fake.env.PATH!, home: fixtureHome(claudeHome(), homes) });
+      expect(result.output).toContain("gate: proceed [read in the future: check the clock]");
+      expect(result.output).not.toContain("| QUOTA-LOW |");
+    } finally { fake.cleanup(); }
+  });
+
+  test("a usagemux without stored readings is named as too old", async () => {
+    const old = `if [ "$1" = "--version" ]; then printf 'usagemux 1.2.0\\n'; exit 0; fi\necho 'Unknown option "--cached".' >&2; exit 64`;
+    const fake = createFakeBinaryEnv(greenBase({ claude: claudeGreen, usagemux: old }));
+    try {
+      const result = await runDoctor(["--only", "claude"], { path: fake.env.PATH!, home: fixtureHome(claudeHome(), homes) });
+      expect(result.output).toContain("unreadable (stored readings need usagemux 1.3.0 or newer; upgrade usagemux)");
+    } finally { fake.cleanup(); }
+  });
+
+  test("a reading too old for a launch shows its age and decides nothing", async () => {
+    const fetchedAt = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+    const fake = createFakeBinaryEnv(greenBase({ claude: claudeGreen, usagemux: fakeUsagemux({ remainingPercent: 5, usedPercent: 95, fetchedAt }) }));
+    try {
+      const result = await runDoctor(["--only", "claude"], { path: fake.env.PATH!, home: fixtureHome(claudeHome(), homes) });
+      expect(result.output).toMatch(/gate: proceed \[read 1(79|80) min ago\]/);
+      expect(result.output).not.toContain("| QUOTA-LOW |");
+    } finally { fake.cleanup(); }
   });
 
   test("the keychain row is skipped under the test seam", async () => {

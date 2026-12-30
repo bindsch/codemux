@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readDarwinAccountHome } from "./darwin-system.js";
 
 // The account home from the password database, never from HOME. Bun's
 // os.userInfo().homedir returns HOME, so this reads what scode 0.6.6 reads:
@@ -30,6 +31,10 @@ function lookup(scodeParse = false): string | null {
   if (uid === undefined) return null;
   let home: string | undefined;
   if (process.platform === "darwin") {
+    // The user database through the C library: `id` and `dscl` are two
+    // processes per launch. scode falls back to HOME for a home with spaces.
+    const direct = readDarwinAccountHome(uid);
+    if (direct !== null) return scodeParse && direct.includes(" ") ? null : ownedDirectory(direct, uid);
     const user = spawnSync("/usr/bin/id", ["-un"], { encoding: "utf8" }).stdout?.trim();
     if (!user) return null;
     const line = spawnSync("/usr/bin/dscl", [".", "-read", `/Users/${user}`, "NFSHomeDirectory"], { encoding: "utf8" }).stdout ?? "";
@@ -40,7 +45,11 @@ function lookup(scodeParse = false): string | null {
       if (fields.length >= 7 && Number(fields[2]) === uid) { home = fields[5]; break; }
     }
   }
-  // scode's validity rule: absolute, not /, a directory the user owns.
+  return ownedDirectory(home, uid);
+}
+
+/** scode's validity rule: absolute, not /, a directory the user owns. */
+function ownedDirectory(home: string | undefined, uid: number): string | null {
   if (!home || !home.startsWith("/") || home === "/" || /[\0-\x1f\x7f]/.test(home)) return null;
   const stat = statSync(home, { throwIfNoEntry: false });
   if (!stat?.isDirectory() || stat.uid !== uid) return null;
@@ -58,7 +67,8 @@ export function accountHome(): string | null {
 /** The account home as scode itself reads it, for the account-home block
  * (sandbox.ts). A home with spaces prints on the next line; scode then
  * falls back to HOME and adds no account-home block, and this returns
- * null, so neither side blocks. */
+ * null, so neither side blocks. scode before 0.8.0 does not
+ * find an account of a network directory: then only codemux blocks its home. */
 export function scodeAccountHome(): string | null {
   if (cachedForScode === undefined) {
     try { cachedForScode = lookup(true); } catch { cachedForScode = null; }

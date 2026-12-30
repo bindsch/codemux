@@ -235,7 +235,7 @@ are warned about and ignored.
 | `--timeout <seconds>` | none | Whole-session deadline; expiry ends with a nonzero exit |
 | `--turn-timeout <seconds>` | none | Claude/ZAI/Codex/Aider/OpenCode/Copilot/Gemini/Pi/Cline; first expiry interrupts, second expiry on that same turn ends the session. Kimi stops its turn child through the shutdown grace |
 | `--permission-timeout <seconds>` | 300 | Deny an unanswered permission request |
-| `--shutdown-grace <seconds>` | 30 (scaled on [throttled hosts](harnesses.md#throttled-hosts)) | Grace before SIGTERM, then another grace before SIGKILL. Claude Code can take over 10 s to exit after a completed turn |
+| `--shutdown-grace <seconds>` | 30 | Grace before SIGTERM, then another grace before SIGKILL. Claude Code can take over 10 s to exit after a completed turn |
 | `--no-author-prefix` | prefix enabled | Preserve attribution events without prepending `[author] ` to harness text |
 | `--permission-policy <policy>` | `default` | `deny` immediately denies Claude/ZAI/Codex requests; Kimi/OpenCode/agy use native rules with `--hermetic`; OpenHands plants a PreToolUse hook that blocks every tool but `finish` and `think` in its hermetic home (refused with `--experiment-project-settings`). Aider sends negative stdin confirmations and suppresses yes-always grants. See [permissions](#permissions-and-attribution). Pass the flag again on resume; the registry does not store it |
 | `--hermetic` | Off | Accepted by Claude, ZAI, Codex, Agy, OpenCode, Aider, Kimi, Droid, Pi, Qwen, Gemini, Copilot, Goose, Cline, and OpenHands. Cline, Goose, and OpenHands require a provider override. Cursor refuses it. Private-home behavior and isolation conditions are described [below](#hermetic-sessions) |
@@ -243,8 +243,8 @@ are warned about and ignored.
 | `--final` | Off; requires an isolation mode | Remove a hermetic session's private home and transcript. A caller-owned `--harness-home` is always preserved |
 | `--sandbox-block <path>` | none | Repeatable; pass an extra scode `--block` for this session's children (absolute paths only), an operator-side extra on top of the project-settings blocks. Canonicalized once at flag parse (symlinks dereferenced, then deduplicated and sorted), and that same spelling is recorded and enforced by every child; a resume must carry every recorded block path and may add more |
 | `--print-sandbox` | Off; requires `--sandbox` | Available for Agy, Aider, Claude, Cline, Codex, Copilot, Cursor, Droid, Goose, Gemini, Kimi, OpenCode, OpenHands, Pi, Qwen, and ZAI. Print scode argv, one argument per line with control characters escaped (a newline prints as `\n`), and exit 0 without starting a session. Aider, Kimi, and OpenCode show a representative per-turn command with a prompt placeholder; Cline, Copilot, Cursor, Droid, Gemini, Goose, OpenHands, Pi, and Qwen print the representative first turn's command, since their session children spawn per turn. Fresh private homes and generated files use representative paths that need not exist. Previews create no directories or files, copy no credentials, modify no existing state, and run no stale-directory sweep; their finalizers are no-ops. The one exception is the macOS keychain link into a HOME that is not the account home, made before the harness `--version` probe ([isolation](isolation.md#private-homes-and-the-macos-default-keychain)). Resumed previews validate existing private homes and their parents without modifying them. Preview and credential-preflight grants never enter the policy used by real turns |
-| `--quota-ceiling <percent>` | config `quota.minRemainingPercent`, initially 10 | Refuse the session when a bounding usage window is below this percent remaining; overrides the config ceiling for this one session |
-| `--no-quota-gate` | gate on | Skip the pre-launch usagemux quota check for this session |
+| `--quota-ceiling <percent>` | config `quota.minRemainingPercent`, initially 10 | Warn when a usage window has less than this percent remaining. Low quota never refuses a session ([quota gate](quota.md#quota-gate)) |
+| `--no-quota-gate` | gate on | No usage query and no quota warning for this session |
 
 Every timeout accepts finite positive seconds up to **86400**, including
 fractions, and rounds upward to whole milliseconds. Zero disables nothing:
@@ -535,7 +535,7 @@ refused there.
 | 1 | Runtime/protocol/I/O failure or timeout; registry unavailable; unsupported installed harness version; Commander syntax error such as an unknown flag or missing value |
 | 64 | Explicit session usage/validation refusal, including unsupported agents, flags, timeout values, or containment settings |
 | 66 | No recorded entry for the requested resume ID |
-| 75 | The harness version probe timed out twice, so the session floor was not checked and no session started: a slow or throttled machine, not an unsupported harness. Run again; see [throttled hosts](harnesses.md#throttled-hosts) |
+| 75 | The harness version check timed out, so the session floor was not checked and no session started: a slow machine, not an unsupported harness. Run again. |
 | 78 | Resume policy/trust refusal, including a corrupt or untrusted registry or a live owner |
 | 143 | Codemux's signal-stop convention |
 

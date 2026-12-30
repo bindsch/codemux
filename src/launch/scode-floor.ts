@@ -4,28 +4,28 @@
 // floor again at the spawn; this one exists so that a refusal comes first.
 import { assertCompatibleScode, resolveScodeExecutableForEnv, scodeLaunchFloor, SCODE_MINIMUM_VERSION } from "../cli-runtime/scode.js";
 import type { AgentId } from "../types.js";
+import { LimitBeforeStartError } from "../version-probe-timeout.js";
 
 /**
  * The scode probes one sandboxed launch can make before the harness is
- * spawned, which is when a run's `--timeout` starts. Each runs under
- * SCODE_VERSION_TIMEOUT_MS (src/cli-runtime/scode.ts), scaled for a
- * throttled process. A caller that bounds a whole `codemux` process (the
+ * spawned, which is when a run's `--timeout` starts. scode's own script needs
+ * none: its version and options are read from the file
+ * (src/cli-runtime/scode-self.ts). A wrapper around scode is run, each time
+ * under SCODE_VERSION_TIMEOUT_MS (src/cli-runtime/scode.ts). A caller that bounds a whole `codemux` process (the
  * live gate and the session check, through src/launch/probe-allowance.ts)
- * adds this many bounds per launch. tests/scode-preamble-probes.test.ts counts the probes of a
- * real sandboxed run against these numbers.
+ * adds this many bounds per launch. tests/scode-preamble-probes.test.ts
+ * counts the probes of a real sandboxed run against these numbers.
  *
- * `--version`, three times: the launch gate before the harness version
- * probe (assertHarnessSupported in src/cli-runtime.ts, through
- * assertEarlyScodeFloor below), the launch itself (src/launch.ts, the same
- * function), and the shared runner at the spawn (runSandboxedWithStdin in
- * src/cli-runtime.ts, assertCompatibleScode).
+ * `--version`, at most twice: before the harness version probe
+ * (assertHarnessSupported in src/cli-runtime.ts), and once more when the
+ * launch adds variables to the environment that a wrapper could read.
  *
  * `--help`, at most twice: the keep-env capability when the launch injects
  * environment variables (resolveKeepEnvSandboxOptions) and the accounting
  * capability under `--sandbox-account` or `--sandbox-account-id`
  * (assertScodeSupportsAccounting).
  */
-export const SCODE_LAUNCH_VERSION_PROBES = 3;
+export const SCODE_LAUNCH_VERSION_PROBES = 2;
 export const SCODE_LAUNCH_HELP_PROBES = 2;
 export const SCODE_LAUNCH_PROBES = SCODE_LAUNCH_VERSION_PROBES + SCODE_LAUNCH_HELP_PROBES;
 
@@ -49,6 +49,7 @@ export async function assertEarlyScodeFloor(
   }
   try { await assertCompatibleScode(scode, cwd, env, ownFloor); }
   catch (error) {
+    if (error instanceof LimitBeforeStartError) throw error;
     throw new Error(`every sandboxed ${agent} run requires scode ${floor} or newer: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

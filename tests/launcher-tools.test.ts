@@ -330,6 +330,44 @@ describe("bin/codemux tool resolution", () => {
     expect(result.stdout.toString()).not.toContain("FAKE-BUN-RAN");
   });
 
+  // The start asks one stat call about every path at once (2026-12-29) and
+  // checks path by path only when that call finds a fault. This stat answers
+  // for many paths and says that those named FOREIGN belong to another user.
+  test.each([
+    ["the bun file", "bin", "FOREIGN-bun", "is owned by uid 54321"],
+    ["the PATH folder", "FOREIGN-bin", "bun", "is owned by uid 54321"],
+    ["a folder above it", "FOREIGN-top/bin", "bun", "is owned by uid 54321"],
+    ["nothing", "bin", "bun", null],
+  ])("a runtime where another user owns %s", (_what, folder, file, refusal) => {
+    const tools = fakeToolDir();
+    writeFileSync(join(tools, "stat"), `#!/bin/sh
+case "$1" in --version) echo 'stat (GNU coreutils) 9.4'; exit 0 ;; esac
+[ "$2" = "-c" ] || exit 1
+shift 3
+echo "$#" >> '${join(tools, "calls")}'
+for path in "$@"; do
+  line=$(/usr/bin/stat -L ${HOST_STAT_FORM} "$path") || exit 1
+  case "$path" in */FOREIGN-bun | */FOREIGN-bin | */FOREIGN-top) line="54321 \${line#* }" ;; esac
+  echo "$line"
+done
+`);
+    const root = realpathSync(tempDir("codemux-launcher-foreign-"));
+    const bin = join(root, folder);
+    mkdirSync(bin, { recursive: true, mode: 0o755 });
+    writeFileSync(join(bin, file), "#!/bin/sh\necho FAKE-BUN-RAN \"$@\"\n", { mode: 0o755 });
+    if (file !== "bun") symlinkSync(join(bin, file), join(bin, "bun"));
+    const result = runLauncher(launcherWithToolDirs(tools), bin);
+    const calls = readFileSync(join(tools, "calls"), "utf8").trim().split("\n").map(Number);
+    if (refusal === null) {
+      expect(result.stdout.toString()).toContain("FAKE-BUN-RAN");
+      expect(calls).toHaveLength(2); // the tools, then the runtime
+    } else {
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(refusal);
+      expect(result.stdout.toString()).not.toContain("FAKE-BUN-RAN");
+    }
+  });
+
   test("no stat in any tool directory refuses at the bootstrap", () => {
     const empty = tempDir("codemux-launcher-empty-");
     const bin = fakeBunDirectory();

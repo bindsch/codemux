@@ -118,11 +118,22 @@ describe("Config", () => {
     )).toThrow("Could not load config");
   });
 
-  test("loadConfig rejects unknown root keys", () => {
+  test("an unknown sandbox key stops the command: a misspelled one could open what it should close (review 2026-12-30)", () => {
     expect(() => withTempHome(
-      { ".config/codemux/config.yaml": "default_agent: codex\n" },
+      { ".config/codemux/config.yaml": "sandboxLoginStore: true\nsandboxNoLoginstore: true\n" },
       (configPath) => loadConfig(configPath)
-    )).toThrow("unknown configuration key: default_agent");
+    )).toThrow("unknown configuration key: sandboxNoLoginstore");
+  });
+
+  test("loadConfig ignores and names unknown root keys", () => {
+    // A file written for a newer release must not stop an older one.
+    const config = withTempHome(
+      { ".config/codemux/config.yaml": "default_agent: codex\nquota:\n  ceiling: 5\n  minRemainingPercent: 20\n" },
+      (configPath) => loadConfig(configPath)
+    );
+    expect(config.defaultAgent).toBe("claude");
+    expect(config.ignoredKeys).toEqual(["default_agent", "quota.ceiling"]);
+    expect(config.quota).toMatchObject({ minRemainingPercent: 20 });
   });
 
   test("an absent quota key means the default gate policy", () => {
@@ -160,11 +171,7 @@ describe("Config", () => {
     });
   });
 
-  test("quota rejects unknown settings and out-of-range values", () => {
-    expect(() => withTempHome(
-      { ".config/codemux/config.yaml": "quota:\n  ceiling: 5\n" },
-      (configPath) => loadConfig(configPath)
-    )).toThrow("unknown quota setting: ceiling");
+  test("quota rejects out-of-range values", () => {
     expect(() => withTempHome(
       { ".config/codemux/config.yaml": "quota:\n  minRemainingPercent: 101\n" },
       (configPath) => loadConfig(configPath)

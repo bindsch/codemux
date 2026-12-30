@@ -211,9 +211,9 @@ describe("the gate itself", () => {
     }
   });
 
-  test("a newer version warns but still runs", async () => {
+  test("a version newer than the audited one runs without a word", async () => {
     // Above maxAudited (1.19.5), and at `high` so the recorded break does not
-    // apply: the only thing left to report is that it is unaudited.
+    // apply. There is nothing to do about it at a launch; doctor reports it.
     const fake = fakeHarness("1.19.6");
     try {
       const warnings = await captureWarnings(() =>
@@ -222,7 +222,7 @@ describe("the gate itself", () => {
           probeEnvironment: probeEnvironment({}), override: false, autonomy: "high",
         })
       );
-      expect(warnings.join("\n")).toContain("newer than");
+      expect(warnings).toEqual([]);
     } finally {
       fake.cleanup();
     }

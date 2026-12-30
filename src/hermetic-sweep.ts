@@ -7,6 +7,7 @@
  * importer keeps one address.
  */
 
+import { upkeep } from "./upkeep.js";
 import { chmodSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { runDirectoryOwnerCheck } from "./run-directory-owner.js";
@@ -355,7 +356,7 @@ export function prepareRunDirParent(
   // round 292): the enumeration and the removals are separate steps, so
   // a writable parent swapped in between must be caught at the removal.
   const record = recordTrustedParent(parent);
-  sweepStaleRunDirs(parent, record, holdStateOf, spareEntry);
+  upkeep(() => sweepStaleRunDirs(parent, record, holdStateOf, spareEntry));
   // A parent the sweep found swapped kept its entries and reported; the
   // run must not create its home through the replacement either (review
   // round 295).

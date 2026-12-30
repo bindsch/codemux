@@ -176,18 +176,16 @@ describe("the session command's quota gate in process", () => {
   const gateSnapshot = (results: unknown[]) =>
     JSON.stringify({ schemaVersion: "1", generatedAt: new Date().toISOString(), results });
 
-  test("an absent usagemux with the gate on warns once and proceeds", async () => {
+  test("an absent usagemux prints nothing and the session proceeds", async () => {
     // The launch proceeds past the gate to the spawn, where the fake scode
-    // fails at once: the warning is the gate's, the failure the child's.
+    // fails at once.
     // (A --print-sandbox launch runs no gate at all; review round 56.)
     const outcome = await runSessionCommand(
       ["-a", "claude"],
       { claude: FAKE_CLAUDE, scode: "exit 9" },
       { quotaGate: true }
     );
-    expect(outcome.stderr).toContain(
-      "Warning: quota gate skipped: usagemux is not installed (optional usage integration)"
-    );
+    expect(outcome.stderr).not.toContain("usagemux");
     expect(outcome.exitCode).not.toBe(64);
   });
 
@@ -200,19 +198,6 @@ describe("the session command's quota gate in process", () => {
     expect(outcome.stderr).not.toContain("quota gate");
     expect(outcome.stdout).toContain("/claude");
     expect(outcome.exitCode).toBe(0);
-  });
-
-  test("a usagemux status error warns and the session proceeds", async () => {
-    // An error status carries no evidence of spent quota, so the gate
-    // warns and proceeds rather than blocking every launch (gateOnResult).
-    const snapshot = gateSnapshot([result({ status: "error", message: "login expired" })]);
-    const outcome = await runSessionCommand(
-      ["-a", "claude"],
-      { claude: FAKE_CLAUDE, scode: "exit 9", usagemux: `printf '%s' '${snapshot}'` },
-      { quotaGate: true }
-    );
-    expect(outcome.exitCode).not.toBe(64);
-    expect(outcome.stderr).toContain("Warning: quota gate: claude: usage unreadable (login expired); proceeding");
   });
 
   test("a healthy window passes the gate and the launch proceeds", async () => {

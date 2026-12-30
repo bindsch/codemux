@@ -6,7 +6,6 @@ import { assertSupportedHarnessVersion } from "../src/harness-compatibility.js";
 import { launchNeedsVersion } from "../src/launch/version-required.js";
 import * as outputProbe from "../src/output-probe.js";
 import type { AgentId } from "../src/types.js";
-import * as throttle from "../src/throttle.js";
 import { readUsagemuxVersion } from "../src/usage.js";
 import { VersionProbeTimeoutError } from "../src/version-probe-timeout.js";
 import { createFakeBinaryEnv } from "./helpers/cli.js";
@@ -34,13 +33,11 @@ test("Codex's tool-free catalog and Cline's tool inventory need the version, on 
   expect([needs("codex", "none", "read-only"), needs("codex", "none"), needs("codex", undefined, "low"),
     needs("codex", "none", "low", "spec.json"), needs("cline"), needs("claude", "none", "low")]).toEqual(Array(6).fill(false));
   for (const [file, request] of [["run-command.ts", "request"], ["check-command.ts", "baseRequest"], ["session/cli-launch.ts", "runLike"]] as const) {
-    expect(readFileSync(join(import.meta.dir, "../src", file), "utf8")).toContain(`launchNeedsVersion(${request})\n`);
+    expect(readFileSync(join(import.meta.dir, "../src", file), "utf8")).toContain(`launchNeedsVersion(${request}),`);
   }
 });
 
-// Review of 2026-12-28, round 6: the bound was 10 s at background priority
-// too, where a version probe that takes 0.3 s did not finish in 30 s.
-test("doctor's usagemux version probe has a scaled bound and one retry, and names both when it timed out", async () => {
+test("doctor's usagemux version probe has one retry, and names both when it timed out", async () => {
   const created = createFakeBinaryEnv({ usagemux: "exit 0" });
   const bounds: number[] = [];
   let replies: unknown[] = [];
@@ -48,17 +45,13 @@ test("doctor's usagemux version probe has a scaled bound and one retry, and name
     bounds.push(options.timeoutMs);
     return replies.shift() ?? await timedOut();
   }) as never);
-  /** The read of a codemux whose internal bounds are multiplied by `factor`. */
-  const read = async (factor: number) => {
-    const scaled = spyOn(throttle, "internalBoundMs").mockImplementation((ms) => ms * factor);
-    try { return await readUsagemuxVersion(import.meta.dir, created.env); } finally { scaled.mockRestore(); }
-  };
+  const read = () => readUsagemuxVersion(import.meta.dir, created.env);
   try {
-    expect(await read(1)).toEqual({ version: null, belowMinimum: false,
+    expect(await read()).toEqual({ version: null, belowMinimum: false,
       issue: "usagemux --version did not answer within 10 s, nor within 30 s on the retry" });
     expect(bounds.splice(0)).toEqual([10_000, 30_000]);
     replies = [await timedOut(), { stdout: "usagemux 99.0.0\n", stderr: "", exitCode: 0, success: true }];
-    expect(await read(4)).toEqual({ version: "99.0.0", belowMinimum: false, issue: null });
-    expect(bounds.splice(0)).toEqual([40_000, 120_000]);
+    expect(await read()).toEqual({ version: "99.0.0", belowMinimum: false, issue: null });
+    expect(bounds.splice(0)).toEqual([10_000, 30_000]);
   } finally { probe.mockRestore(); created.cleanup(); }
 });

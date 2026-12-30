@@ -1,4 +1,3 @@
-import { runSlotExemption } from "./environment.js";
 import { withProviderNetTargets } from "./provider-net.js";
 import { withEnvelopeCostEstimate } from "./cost-estimate.js";
 import type { BaseAdapter, RunContext } from "./adapters/base.js";
@@ -38,6 +37,7 @@ import type { AutonomyLevel, RunRequest, RunResult } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
 import { assertSandboxedLaunchAgreement, effectiveWorkingDirectory } from "./launch/constraints.js";
 import { enforceNonEmptyResult } from "./result-empty.js";
+import type { VersionCheck } from "./launch/version-check.js";
 
 export interface LaunchOptions {
   sandbox: boolean;
@@ -45,14 +45,14 @@ export interface LaunchOptions {
   /** The autonomy the caller asked for; it selects the scode policy. */
   requestedAutonomy: AutonomyLevel;
   timeoutMs?: number;
+  timeoutStartedAt?: number; // `run` counts from its own start; else the limit begins with the agent
   cwd?: string;
   /** Version already obtained by the CLI compatibility gate. */
   harnessVersion?: string | null;
+  versionCheck?: VersionCheck; // beside the agent, when no version is stored
   /** Which command asked for this launch: the call ledger's `kind` field.
    * Absent means "run" — the default caller. */
   kind?: "run" | "check";
-  /** Holds a run slot (src/run-slots.ts): the agent gets CODEMUX_RUN_SLOTS=0. */
-  runSlotHeld?: boolean;
   /** `--print-sandbox`: the launch resolves and prints its scode argv
    * instead of running the harness. The sandboxed path still runs its
    * preflight (probes, validation, option resolution) so the printed argv
@@ -204,8 +204,7 @@ export async function launchRunRequest(
           "cannot honor sandbox policy flags on a direct run; use the sandbox runner"
         );
       }
-      // An unset autonomy is pinned on an EFFECTIVE copy, never the caller's
-      // object: leaning on the autonomy refusal below alone left the run
+      // An unset autonomy is pinned on a copy, never the caller's object: leaning on the autonomy refusal below alone left the run
       // claiming no autonomy was requested, and the day an adapter enforces
       // read-only natively the run would sail into buildRunCommand with no
       // autonomy flags at all. The copy (rather than a write to the request)
@@ -237,7 +236,7 @@ export async function launchRunRequest(
       context = adapter.prepareRun(effective);
       if (adapter.id === "copilot" && effective.resultJson && !effective.experimentMcp) (adapter as CopilotAdapter).prepareCopilotModelRun(effective, context);
       if (options.harnessVersion !== undefined) context.harnessVersion = options.harnessVersion;
-      if (options.runSlotHeld) context.runSlotHeld = true;
+      options.versionCheck?.fill(context);
       releaseExitCleanup = registerRunExitCleanup(adapter, context);
       // A const for the receipt closures below: `context` is assigned by now, but its `let` type follows the variable.
       const runContext = context;
@@ -254,7 +253,8 @@ export async function launchRunRequest(
           recordInterruption();
           try { await cleanup(); }
           finally { appendInterruptedLaunchReceipt(provider, effective, options, runContext, startedAt); }
-        }
+        },
+        options.versionCheck?.refusal, options.timeoutStartedAt
       );
       captured = true;
       capturedResult = raw;
@@ -278,6 +278,7 @@ export async function launchRunRequest(
     context = adapter.prepareRun(request, sandboxOptions.trust, sandboxOptions, { printOnly: options.printSandbox === true });
     if (adapter.id === "copilot" && request.resultJson && !request.experimentMcp) (adapter as CopilotAdapter).prepareCopilotModelRun({ ...request, sandboxTrust: sandboxOptions.trust }, context, options.printSandbox);
     if (options.harnessVersion !== undefined) context.harnessVersion = options.harnessVersion;
+    options.versionCheck?.fill(context);
     if (!options.printSandbox) releaseExitCleanup = registerRunExitCleanup(adapter, context);
     if (context.agyProbe?.diagnostic && context.agyProbe.operatorHome) {
       // Shared temp storage is hidden. Expose only this check's HOME,
@@ -355,7 +356,6 @@ export async function launchRunRequest(
     const injectedEnv = {
       ...adapter.getEnv({ printOnly: options.printSandbox === true }),
       ...adapter.getRunEnv(request, context),
-      ...runSlotExemption(options.runSlotHeld === true),
     };
     const envArg = adapter.buildExecutionEnv(injectedEnv, request.passthroughEnv, { printOnly: options.printSandbox === true });
     // Probe the same binaries and environment that the sandbox runner resolves.
@@ -425,7 +425,7 @@ export async function launchRunRequest(
       redirectCheck,
       (command, checks, resolvedPolicy) => {
         if (adapter.id === "codex") codexCostBinding = { command, checks, env: envArg,
-          harnessVersion: runContext.harnessVersion,
+          get harnessVersion() { return runContext.harnessVersion; }, // it can arrive during the run
           onSignaled: async () => {
             recordInterruption();
             try { await cleanup(); }
@@ -435,7 +435,8 @@ export async function launchRunRequest(
             sandboxOptions: resolvedPolicy, envOmissions: adapter.getEnvOmissions() } };
       },
       // The adapter's stderr stop rule, as the direct path passes it.
-      adapter.stderrStopRule(request)
+      adapter.stderrStopRule(request),
+      options.versionCheck?.refusal, options.timeoutStartedAt
     );
     if (options.printSandbox) {
       // The argv was already printed inside the runner (after every probe

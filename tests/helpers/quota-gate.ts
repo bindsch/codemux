@@ -2,7 +2,8 @@
 // usage-result factories, and the refusal-capture helper. The gate lives
 // in src/quota-gate.ts; tests/quota-gate.test.ts owns the decision table.
 import { UsageRefusalError } from "../../src/validation.js";
-import type { QuotaPolicy } from "../../src/types.js";
+import { gateOutcomeOnResult } from "../../src/quota-gate.js";
+import type { AgentId, QuotaPolicy } from "../../src/types.js";
 import type { UsageResult, UsageWindow } from "../../src/usage-protocol.js";
 
 export const POLICY: QuotaPolicy = {
@@ -51,4 +52,12 @@ export const captureWarnings = (): { lines: string[]; restore: () => void } => {
   const original = console.error;
   console.error = (message?: unknown) => void lines.push(String(message));
   return { lines, restore: () => { console.error = original; } };
+};
+
+/** The quota rule on one reading, for the tests of its table: prints the
+ * notes and throws the text that a launch prints as a warning. */
+export const gateOnResult = (agent: AgentId, reading: UsageResult, policy: QuotaPolicy): void => {
+  const { refusal: refused, notes } = gateOutcomeOnResult(agent, reading, policy);
+  for (const note of notes) console.error(note);
+  if (refused !== null) throw new UsageRefusalError(refused);
 };

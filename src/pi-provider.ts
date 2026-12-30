@@ -36,7 +36,6 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -44,7 +43,7 @@ import {
 import { join } from "node:path";
 import { pidProbeAlive } from "./process-table.js";
 import type { ProviderOverride } from "./provider-override.js";
-import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook } from "./safe-remove.js";
+import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook, upkeepUnder, type RemoveOld } from "./safe-remove.js";
 import { UsageRefusalError } from "./validation.js";
 
 export interface PiProviderAgentDir {
@@ -102,7 +101,7 @@ export function piProviderBareModel(model: string): string {
 const STALE_DIR_MS = 2 * 86_400_000;
 
 /** Removes directories left behind by codemux processes that no longer exist. */
-function sweepStaleDirectories(parent: string): void {
+function sweepStaleDirectories(parent: string, remove: RemoveOld): void {
   let entries: string[];
   try {
     entries = readdirSync(parent);
@@ -126,7 +125,7 @@ function sweepStaleDirectories(parent: string): void {
     // stays, the sweep moves on, and the operator learns why (an entry the
     // sweep cannot remove is never cleaned up by retrying it either).
     try {
-      rmSync(path, { recursive: true, force: true });
+      remove(path);
     } catch (error) {
       const detail = error instanceof Error ? `: ${error.message}` : "";
       console.error(`pi: could not remove the stale agent directory ${path}${detail}`);
@@ -203,7 +202,7 @@ export function writePiProviderAgentDir(
   // record also lets the finalizer revalidate the parent
   // (src/safe-remove.ts).
   const parentRecord = recordTrustedParent(parent);
-  sweepStaleDirectories(parent);
+  upkeepUnder(parentRecord, (remove) => sweepStaleDirectories(parent, remove));
   const dir = join(parent, `${DIR_PREFIX}${process.pid}-${randomBytes(6).toString("hex")}`);
   // Guarded from the directory's creation to its finalizer's registration
   // (review round 123): a write that fails here removes the just-made
@@ -272,7 +271,7 @@ export function createPiHermeticAgentDir(
   const parent = join(realAgentDir, PARENT_DIR_NAME);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const parentRecord = recordTrustedParent(parent);
-  sweepStaleDirectories(parent);
+  upkeepUnder(parentRecord, (remove) => sweepStaleDirectories(parent, remove));
   const dir = join(parent, `${HERMETIC_PREFIX}${process.pid}-${randomBytes(6).toString("hex")}`);
   mkdirSync(dir, { mode: 0o700 });
   try {

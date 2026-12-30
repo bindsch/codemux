@@ -8,7 +8,6 @@ import type { ExperimentRelayCall } from "./experiment-relay.js";
 import type { JsonObject } from "./experiment-server.js";
 import { parseKimiStreamLine } from "./session/kimi-session.js";
 import { experimentToolTimeoutSeconds } from "./experiment-mcp.js";
-import { internalBoundMs } from "./throttle.js";
 
 export { kimiToolName } from "./experiment-kimi-content.js";
 export interface KimiEvidenceRelay {
@@ -78,7 +77,7 @@ export class ExperimentKimiEvidence {
   }
 
   resolveCallId(call: ExperimentRelayCall): Promise<string> {
-    const deadline = this.options.callIdTimeoutMs ?? internalBoundMs(CALL_ID_TIMEOUT_MS);
+    const deadline = this.options.callIdTimeoutMs ?? CALL_ID_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = (error?: ExperimentFailure, id?: string) => {

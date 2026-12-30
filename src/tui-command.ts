@@ -22,7 +22,8 @@ import { withKeepEnvExemption } from "./sandbox.js";
 import { attachPlaywrightSocketDir, finalizePlaywrightSocketDir, usesPlaywrightSandboxDirs } from "./playwright-sandbox.js";
 import type { ExecutableCheck } from "./executable-security.js";
 import { runSandboxed } from "./cli-runtime.js";
-import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
+import { resolveQuotaGate } from "./quota-gate.js";
+import { checkLaunchQuota } from "./launch-quota.js";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
 import type { GeminiAdapter } from "./adapters/gemini.js";
 import { prepareGeminiTuiLaunch } from "./gemini-tui.js";
@@ -84,9 +85,9 @@ export function registerTuiCommand(
     .option("--cwd <path>", "Working directory")
     .option(
       "--quota-ceiling <percent>",
-      "Refuse the launch when a bounding usage window is below this percent remaining; overrides the config quota ceiling for this invocation"
+      "Warn when a usage window has less than this percent remaining; low quota never refuses a launch"
     )
-    .option("--no-quota-gate", "Skip the pre-launch usagemux quota check for this invocation")
+    .option("--no-quota-gate", "No quota warning and no usage query for this invocation")
     .action(async (options, command) => {
       let finalizeTui: (() => void) | undefined;
       try {
@@ -225,13 +226,10 @@ export function registerTuiCommand(
           process.exit(1);
         }
 
-        // The quota gate: an interactive session spends from the same
-        // windows a run does, so it passes the same check — after every
-        // request check, before anything spawns. A provider override in
-        // force skips the native gate (assertQuotaHeadroomForLaunch).
+        // An interactive session spends from the windows a run does, so it
+        // makes the same quota check, after every request check.
         // A print-only launch spends nothing (review round 56).
-        if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
-
+        checkLaunchQuota(adapter, options.printSandbox ? null : quotaPolicy, undefined, true);
         announceLaunch("Starting", agentId, selection, Boolean(options.sandbox));
 
         // The environment the gate probes in is the one the launch will
@@ -240,15 +238,14 @@ export function registerTuiCommand(
         // getEnv is otherwise trust-pinned by the launch but never
         // version-gated. getTuiEnv is absent on purpose: it may need the
         // sandbox preparation that follows the gate.
-        const gateEnv = adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) });
         await assertHarnessSupported(
           agentId,
           adapter.binaryName,
           options.cwd,
-          gateEnv,
+          adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) }),
           autonomy,
           Boolean(options.sandbox),
-          passthroughEnv
+          passthroughEnv, undefined, undefined, undefined, Boolean(options.printSandbox)
         );
 
         // `sandboxOptions` resolves exactly when `options.sandbox` is set;

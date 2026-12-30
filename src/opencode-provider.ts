@@ -25,6 +25,7 @@
  * is gone.
  */
 
+import { upkeep } from "./upkeep.js";
 import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
@@ -212,7 +213,7 @@ export function writeOpencodeProviderConfig(
   // sweep makes and the finalizer revalidates the recorded parent
   // (src/safe-remove.ts; the sweep's guard is review round 381).
   const parentRecord = recordTrustedParent(parent);
-  sweepStaleDirectories(parent, parentRecord);
+  upkeep(() => sweepStaleDirectories(parent, parentRecord));
   // A parent the sweep found swapped kept its entries and reported; this
   // run's own directory must not be created through the replacement either
   // (the run-directory parent's rule, review round 295).

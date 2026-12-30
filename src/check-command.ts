@@ -30,7 +30,8 @@ import {
   runHermeticSessionCanary,
 } from "./hermetic-session-canary.js";
 import { launchRunRequest, type LaunchOptions } from "./launch.js";
-import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
+import { resolveQuotaGate } from "./quota-gate.js";
+import { checkLaunchQuota } from "./launch-quota.js";
 import { UsageRefusalError } from "./validation.js";
 import { AGENT_IDS, type AgentId, type CodemuxConfig, type RunRequest, type RunResult } from "./types.js";
 import { SESSION_AGENTS } from "./session/cli-agents.js";
@@ -99,9 +100,9 @@ export function registerCheckCommand(
     .option("--cwd <path>", "Working directory (incompatible with --hermetic and Agy isolation canaries)")
     .option(
       "--quota-ceiling <percent>",
-      "Refuse the probe when a bounding usage window is below this percent remaining; overrides the config quota ceiling for this invocation"
+      "Warn when a usage window has less than this percent remaining; low quota never refuses a launch"
     )
-    .option("--no-quota-gate", "Skip the pre-launch usagemux quota check for this invocation")
+    .option("--no-quota-gate", "No quota warning and no usage query for this invocation")
     .option(
       "--label <KEY=VALUE>",
       "Record a workflow label on the probe's ledger record (repeatable)",
@@ -283,10 +284,8 @@ export function registerCheckCommand(
           adapter.validateRunRequest(baseRequest);
         }
 
-        // The quota gate: a check spends real requests, so it passes the
-        // same gate a run does — after every request check, before any
-        // probe spawns. A provider override in force skips the native gate
-        // (assertQuotaHeadroomForLaunch).
+        // A check spends real requests, so it makes the quota check a run
+        // makes, after every request check (checkLaunchQuota).
         const quotaPolicy = resolveQuotaGate({
           config: config.quota,
           ceiling: options.quotaCeiling,
@@ -308,8 +307,9 @@ export function registerCheckCommand(
           process.exit(1);
         }
         // A print-only check spends nothing (review round 56).
-        if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
-
+        // The session check starts its agents in codemux processes of their own,
+        // so this one does not wait for a start here.
+        checkLaunchQuota(adapter, options.printSandbox ? null : quotaPolicy, undefined, options.session === true);
         const harnessVersion = await assertHarnessSupported(
           // The gate scans the child's built environment, not process.env
           // (round 401, item 9): an adapter-injected redirect name must be
@@ -317,7 +317,8 @@ export function registerCheckCommand(
           // is not — the same environment the run gates decide against.
           agentId, adapter.binaryName, options.cwd,
           adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) }),
-          autonomy, Boolean(options.sandbox), passthroughEnv, undefined, undefined, launchNeedsVersion(baseRequest)
+          autonomy, Boolean(options.sandbox), passthroughEnv, undefined, launchNeedsVersion(baseRequest),
+          undefined, Boolean(options.printSandbox)
         );
         launch.harnessVersion = harnessVersion;
         if (managedPlan) {

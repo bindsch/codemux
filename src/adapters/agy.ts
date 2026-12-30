@@ -1,3 +1,4 @@
+import { recordTrustedParent, upkeepUnder } from "../safe-remove.js";
 import { linkAccountKeychain } from "../darwin-keychain-home.js";
 import { BaseAdapter, type RunContext } from "./base.js";
 import { claudeLoginAdvice } from "../claude-login-advice.js";
@@ -164,11 +165,11 @@ export class AgyAdapter extends BaseAdapter {
       context.agyProbe!.home = canonicalSandboxBlockPath(join(realHome, ".gemini", ".codemux-isolation-probes", "preview"));
       return context;
     }
-    sweepStaleHomes(join(canonicalSandboxBlockPath(join(realHome, ".gemini")), ".codemux-isolation-probes"));
     const callLog = callLogPath({ HOME: realHome });
     if (callLog) removeRetiredAgyMirror(dirname(callLog));
     const home = createAgyProbeHome(context, realHome).home;
     try {
+      upkeepUnder(recordTrustedParent(dirname(home)), () => sweepStaleHomes(dirname(home)));
       const state = join(home, ".gemini", "antigravity-cli");
       mkdirSync(state, { recursive: true, mode: 0o700 });
       // Every private home links the operator's sign-in, with or without a

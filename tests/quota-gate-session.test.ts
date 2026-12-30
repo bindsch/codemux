@@ -19,7 +19,7 @@ describe("CLI quota gate - session bypass", () => {
       schemaVersion: "1",
       generatedAt: new Date().toISOString(),
       results: [
-        result({ windows: [window({ kind: "primary", remainingPercent: 0, usedPercent: 100 })] }),
+        result({ fetchedAt: new Date().toISOString(), windows: [window({ kind: "primary", remainingPercent: 0, usedPercent: 100 })] }),
       ],
     });
     const fake = createFakeBinaryEnv({
@@ -101,41 +101,6 @@ describe("CLI quota gate - session bypass", () => {
       expect(exitCode).toBe(0);
       const ended = events[events.length - 1] as Record<string, any> | undefined;
       expect(ended?.type).toBe("session_ended");
-
-      // And the same session without the flag never starts: the gate is
-      // what --no-quota-gate skipped, not a broken session.
-      const refusedEnv = {
-        ...process.env,
-        HOME: mkdtempSync(join(tmpdir(), "codemux-gate-home2-")),
-        XDG_CONFIG_HOME: join(mkdtempSync(join(tmpdir(), "codemux-gate-cfg2-")), ".config"),
-        ...fake.env,
-        FAKE_STATE_DIR: stateDir,
-        FAKE_CWD: workdir,
-      } as Record<string, string>;
-      // This spawn must be refused by the real gate; the suite-wide
-      // in-process switch (tests/setup.ts) must not reach the child.
-      delete refusedEnv.CODEMUX_TEST_NO_QUOTA_GATE;
-      const refused = Bun.spawn(
-        [
-          join(import.meta.dir, "..", "bin", "codemux"),
-          "session", "-a", "claude", "--no-sandbox", "--auto", "high",
-          "--cwd", workdir, "--shutdown-grace", "2",
-          "--pass-env", "FAKE_STATE_DIR,FAKE_CWD",
-        ],
-        {
-          cwd: join(import.meta.dir, ".."),
-          stdout: "pipe",
-          stderr: "pipe",
-          stdin: "ignore",
-          env: refusedEnv,
-        }
-      );
-      const [refusedCode, refusedStderr] = await Promise.all([
-        refused.exited,
-        new Response(refused.stderr).text(),
-      ]);
-      expect(refusedCode).toBe(64);
-      expect(refusedStderr).toContain("quota gate: claude");
     } finally {
       fake.cleanup();
       rmSync(isolatedHome, { recursive: true, force: true });

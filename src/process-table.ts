@@ -1,6 +1,6 @@
 import { readBoundedOutput, type OutputChild } from "./bounded-exit.js";
 import { readdirSync, readFileSync } from "node:fs";
-import { internalBoundMs } from "./throttle.js";
+import { psStartToken, readDarwinProcesses } from "./darwin-system.js";
 
 /**
  * Process enumeration for the runner's tree-scoped termination: which
@@ -69,10 +69,6 @@ export type ProcessTable = Map<number, ProcessEntry>;
 // session registry's owner checks and the run directory's owner check.
 export const PROCESS_TABLE_TIMEOUT_MS = 5_000;
 
-/** The bound in force: the constant, scaled for a throttled codemux, where
- * `/bin/ps -A` took 3 to 8 s (src/throttle.ts). */
-export const processTableBoundMs = (): number => internalBoundMs(PROCESS_TABLE_TIMEOUT_MS);
-
 /** The bound of a read of one process group (`ps -g <pgid>`), far cheaper
  * than the whole table. */
 export const PROCESS_GROUP_READ_MS = 1_000;
@@ -95,6 +91,8 @@ export function parseProcessGroupStates(exitCode: number | null, stdout: string)
  * are pending, and a synchronous read held them for up to its bound. */
 export async function readProcessGroupStates(pgid: number): Promise<string[] | null> {
   if (process.platform !== "darwin" || !Number.isInteger(pgid) || pgid <= 0 || pgid > MAX_PID) return null;
+  const processes = readDarwinProcesses();
+  if (processes !== null) return processes.filter((entry) => entry.pgid === pgid).map((entry) => (entry.zombie ? "Z" : "R"));
   try {
     const ps = Bun.spawn(["/bin/ps", "-x", "-o", "stat=", "-g", String(pgid)], {
       stdout: "pipe",
@@ -102,7 +100,7 @@ export async function readProcessGroupStates(pgid: number): Promise<string[] | n
       stdin: "ignore",
       env: psEnvironment(process.env),
     });
-    return await collectProcessGroupStates(ps, internalBoundMs(PROCESS_GROUP_READ_MS));
+    return await collectProcessGroupStates(ps, PROCESS_GROUP_READ_MS);
   } catch {
     return null;
   }
@@ -139,7 +137,8 @@ export function processTableReadable(): boolean {
 
 /**
  * Snapshot of `pid -> ppid` for every process on the host. Linux reads
- * `/proc` directly, with no spawn at all; macOS runs `/bin/ps` by absolute
+ * `/proc` and macOS asks the kernel (src/darwin-system.ts), with no spawn at
+ * all. Only when that macOS read fails does it run `/bin/ps`, by absolute
  * path, never via PATH, because this runs outside the scode sandbox with the
  * operator's environment and a PATH entry writable from inside the sandbox
  * would otherwise let an agent plant the binary the runner executes. Returns
@@ -150,16 +149,20 @@ export function processTableReadable(): boolean {
  */
 export function readProcessTable(timeoutMs?: number): ProcessTable {
   const table: ProcessTable = new Map();
-  // One read of the bound for the whole call: two reads can straddle the
-  // move to background priority (src/throttle.ts), and a full-length read
-  // that timed out would then count as shortened and lose its warning.
-  const boundMs = processTableBoundMs();
+  const boundMs = PROCESS_TABLE_TIMEOUT_MS;
   // A caller with a deadline passes what is left of it. A read that such
   // a shorter bound cut off is the caller's own choice, not a host that
   // cannot be read, and is the one failure that does not warn.
   const shortened = timeoutMs !== undefined && timeoutMs < boundMs;
   if (process.platform === "win32") return table;
   if (process.platform === "linux") return readProcTable(table);
+  const processes = readDarwinProcesses();
+  if (processes !== null) {
+    for (const { pid, ppid, pgid, zombie, startUs } of processes) {
+      if (!zombie) table.set(pid, { ppid, pgid, start: psStartToken(startUs) });
+    }
+    return table;
+  }
   let result: ReturnType<typeof Bun.spawnSync>;
   try {
     // -ww: unlimited width, so an exported COLUMNS cannot truncate the

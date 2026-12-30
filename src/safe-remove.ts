@@ -29,6 +29,7 @@
 import { type BigIntStats, lstatSync, realpathSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { assertTrustedDirectory } from "./hermetic-sweep.js";
+import { upkeep } from "./upkeep.js";
 
 /** A parent directory recorded at creation time for later revalidation. */
 export interface TrustedParentRecord {
@@ -79,6 +80,22 @@ export function assertTrustedParentUnchanged(record: TrustedParentRecord, what: 
     throw new Error(`${what} ${record.path} was replaced after it was recorded; refusing to use it`);
   }
 }
+
+/** Removes one old entry, when its directory is still the recorded one. */
+export type RemoveOld = (path: string, recursive?: boolean) => void;
+
+/** Upkeep under `record`'s directory. It can run beside the agent, which may
+ * have replaced the directory since, so its identity is checked first and
+ * again right before every removal. */
+export const upkeepUnder = (record: TrustedParentRecord, sweep: (remove: RemoveOld) => void): void =>
+  upkeep(() => {
+    const check = (): void => assertTrustedParentUnchanged(record, "the directory of old runs");
+    check();
+    sweep((path, recursive = true) => {
+      check();
+      rmSync(path, { recursive, force: true });
+    });
+  });
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

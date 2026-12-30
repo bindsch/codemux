@@ -28,7 +28,8 @@ import { populateKimiPolicySessionHome } from "../kimi-run-policy.js";
 import { applyAgyIsolationSandboxBlocks } from "../launch/agy-isolation-sandbox.js";
 import { attachPlaywrightSocketDir, usesPlaywrightSandboxDirs } from "../playwright-sandbox.js";
 import { announceLaunch, type ModelSelection } from "../model-selection.js";
-import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "../quota-gate.js";
+import { resolveQuotaGate } from "../quota-gate.js";
+import { checkLaunchQuota } from "../launch-quota.js";
 import {
   assertNoCallerBlockOverStateDirs,
   type SandboxOptions,
@@ -189,13 +190,12 @@ export async function prepareSessionLaunch({
     ceiling: options.quotaCeiling,
     disabled: options.quotaGate === false,
   });
-  if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
-  announceLaunch("Starting a session with", agentId, selection, Boolean(options.sandbox));
-
   // Pin before probing; app-server argv and spawn keep this executable identity.
   const harnessEnvironment = adapter.buildExecutionEnv(adapter.getEnv(), passthroughEnv);
   const codexCatalogBinary = agentId === "codex"
     ? pinCodexSessionCatalogBinary(runLike, adapter.binaryName, workdir, harnessEnvironment.PATH ?? "") : null;
+  checkLaunchQuota(adapter, options.printSandbox ? null : quotaPolicy);
+  announceLaunch("Starting a session with", agentId, selection, Boolean(options.sandbox));
   const harnessVersion = await assertHarnessSupported(
     agentId,
     codexCatalogBinary?.binary ?? adapter.binaryName,
@@ -204,7 +204,7 @@ export async function prepareSessionLaunch({
     autonomy,
     Boolean(options.sandbox),
     passthroughEnv,
-    sessionSupport.floor, undefined, launchNeedsVersion(runLike)
+    sessionSupport.floor, launchNeedsVersion(runLike), undefined, Boolean(options.printSandbox)
   );
   if (codexCatalogBinary !== null) assertCodexNoToolsCatalogVersion(harnessVersion);
   if (agentId === "cline" && runLike.tools === "none") assertClineToolVersion(harnessVersion);

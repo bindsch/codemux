@@ -32,7 +32,7 @@ import {
   shutdownRequested,
   crashSynthesisReason,
   drainFailureMessage,
-  defaultShutdownGraceMs,
+  DEFAULT_SHUTDOWN_GRACE_MS,
   type SessionChildOutcome,
   type SessionProcess,
   type SessionSignalGate,
@@ -255,7 +255,7 @@ export abstract class TurnDriverCore {
     let drain: SessionProcess | null = proc;
     if (drain === null && spawn !== null) {
       let late: SessionProcess | null = null;
-      const graceMs = this.options.spawnGraceMs ?? defaultShutdownGraceMs();
+      const graceMs = this.options.spawnGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
       const wait = await awaitSpawnWithGrace(spawn, graceMs);
       if (wait.kind === "landed") {
         late = wait.child;

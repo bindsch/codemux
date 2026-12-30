@@ -1,5 +1,5 @@
 import { validateProjectSettingsRequest } from "./claude-project-settings.js";
-import { launchNeedsVersion } from "./launch/version-required.js";
+import { harnessEnforcesLimit, launchNeedsVersion } from "./launch/version-required.js";
 import { loginStoreCliOptions, PROVIDER_NET_HELP } from "./cli-runtime/options.js";
 import {
   handleUnexpectedError,
@@ -20,15 +20,19 @@ import { PLAYWRIGHT_MCP_AGENT_LIST, supportsPlaywrightMcpAgent } from "./mcp.js"
 import type { Command } from "commander";
 import type { AgentId, CodemuxConfig, RunRequest } from "./types.js";
 import { assertExperimentMcpUnavailable, validateExperimentRequest } from "./experiment-mcp.js";
-import { launchInRunSlot, onPath, postWaitChecks, quotaRecheckFor, resolveRunSlots, watchBinaries } from "./run-slots.js";
+import { launchRunRequest } from "./launch.js";
+import { checkLaunchQuota } from "./launch-quota.js";
+import { startVersionCheck } from "./launch/version-check.js";
 import { ExperimentFailure } from "./experiment-records.js";
 import { experimentFailedResult } from "./result-envelope/experiment.js";
 import { readUtf8FileBounded } from "./file-io.js";
 import { parseTimeoutOption, parseToolsOption } from "./cli-runtime.js";
 import { collectLabel, LABELS_ENV, parseLabels } from "./labels.js";
-import { assertQuotaHeadroomForLaunch, resolveQuotaGate } from "./quota-gate.js";
+import { resolveQuotaGate } from "./quota-gate.js";
 import { UsageRefusalError, requireNonEmptyOption } from "./validation.js";
 import { agentsSupporting } from "./parity/index.js";
+import { commandStartedAt, limitStart, startupStep } from "./startup-timing.js";
+
 /** An empty, oversized, malformed, or ambiguous prompt is usage (exit 64).
  * A stdin producer that stalls past --timeout is a runtime error (exit 1). */
 const promptRefusal = (message: string): UsageRefusalError =>
@@ -132,7 +136,7 @@ export function registerRunCommand(
     .option("-f, --file <path>", "Read prompt from file, or from stdin with -")
     .option(
       "--timeout <seconds>",
-      "Timeout in seconds for each phase: stdin collection and subprocess execution have separate budgets; a run-slot wait counts against execution",
+      "Time limit in seconds from the start of codemux to the end of the agent; reading a prompt from stdin has the same limit once more",
       "1800"
     )
     .option("--pass-env <names>", "Pass comma-separated sensitive environment names")
@@ -197,9 +201,9 @@ export function registerRunCommand(
     .option("--cwd <path>", "Working directory")
     .option(
       "--quota-ceiling <percent>",
-      "Refuse the launch when a bounding usage window is below this percent remaining; overrides the config quota ceiling for this invocation"
+      "Warn when a usage window has less than this percent remaining; low quota never refuses a launch"
     )
-    .option("--no-quota-gate", "Skip the pre-launch usagemux quota check for this invocation")
+    .option("--no-quota-gate", "No quota warning and no usage query for this invocation")
     .action(async (options, command) => {
       let failureRequest: RunRequest | undefined;
       try {
@@ -269,6 +273,7 @@ export function registerRunCommand(
         // fail before anything consumes stdin. The spend limit parses
         // here for the same reason.
         const timeoutMs = parseTimeoutOption(options.timeout);
+        let timeoutStartedAt = commandStartedAt();
         const maxBudgetUsd = parseBudgetUsdOption(options.maxBudgetUsd);
 
         // The prompt resolves before the availability checks, with one
@@ -392,7 +397,6 @@ export function registerRunCommand(
           disabled: options.quotaGate === false,
         });
 
-        resolveRunSlots(config.runSlots, process.env); // an invalid CODEMUX_RUN_SLOTS is a request error
         // Availability comes after every request check (review round
         // 159): a malformed request is the caller's mistake, and an "is
         // not installed" line would misdirect them. It stays ahead of the
@@ -415,7 +419,8 @@ export function registerRunCommand(
 
         let prompt = earlyPrompt;
         if (readPromptFromStdin) {
-          prompt = await readStdinPrompt(MAX_PROMPT_FILE_BYTES, timeoutMs);
+          prompt = await startupStep("prompt from stdin", () => readStdinPrompt(MAX_PROMPT_FILE_BYTES, timeoutMs));
+          timeoutStartedAt = performance.now(); // a budget of its own, as documented (docs/cli.md)
           if (prompt.trim().length === 0) {
             throw promptRefusal("-f - read an empty prompt from stdin");
           }
@@ -428,49 +433,47 @@ export function registerRunCommand(
         request.prompt = prompt;
         adapter.validateRunRequest(request, { printOnly: Boolean(options.printSandbox) });
 
-        // The quota gate: after every request check, before anything spawns
-        // or is recorded. A refusal exits 64 and nothing runs. A provider
-        // override in force moves the spend off the native account, and the
-        // gate skips it with one stderr line (assertQuotaHeadroomForLaunch).
-        // A print-only launch spends nothing: the quota gate has nothing to
-        // protect and must not refuse the diagnostic (review round 55).
-        if (quotaPolicy !== null && !options.printSandbox) await assertQuotaHeadroomForLaunch(adapter, quotaPolicy);
-
+        // After every request check, beside the agent: low quota only warns. A
+        // print-only launch spends nothing (review round 55).
+        checkLaunchQuota(adapter, options.printSandbox ? null : quotaPolicy);
         announceLaunch("Running with", agentId, selection, Boolean(options.sandbox));
 
         // Refuse or warn before launch: a flag can survive an upstream release
-        // while the enforcement behind it does not.
+        // while the enforcement behind it does not. A version that is not
+        // stored is read beside the agent where that is safe.
         // The launch's environment from the adapter's own view, so an injected redirect
         // (OPENCODE_BIN_PATH) is the binary probed (round 338, item 14); getRunEnv needs
         // the run context prepareRun builds, which the gate precedes.
-        const probeEnv = adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) });
-        const checked: string[] = [];
+        limitStart(timeoutMs === undefined ? Infinity : timeoutStartedAt + timeoutMs);
+        const versionCheck = options.printSandbox ? undefined : startVersionCheck();
         const harnessVersion = await assertHarnessSupported(
           agentId,
           adapter.binaryName,
           options.cwd,
-          probeEnv,
+          adapter.buildExecutionEnv({}, passthroughEnv, { printOnly: Boolean(options.printSandbox) }),
           request.autonomy,
           Boolean(options.sandbox),
           // The names the launch keeps; one may choose the executable (OPENCODE_BIN_PATH).
-          passthroughEnv, undefined, checked, launchNeedsVersion(request)
+          passthroughEnv, undefined, launchNeedsVersion(request),
+          harnessEnforcesLimit(request) ? undefined : versionCheck?.beside, Boolean(options.printSandbox)
         );
-        const binaryChangedSince = watchBinaries(checked, onPath(adapter.binaryName, probeEnv.PATH ?? ""));
-        const preflight = postWaitChecks(agentId, binaryChangedSince, options.printSandbox ? null : quotaRecheckFor(adapter, quotaPolicy));
-        const result = await launchInRunSlot(config.runSlots, adapter, request, {
+        const result = await launchRunRequest(adapter, request, {
           sandbox: Boolean(options.sandbox),
           sandboxPolicyOverrides,
           requestedAutonomy: sandboxAutonomy,
-          timeoutMs,
+          timeoutMs, timeoutStartedAt,
           cwd: options.cwd,
           printSandbox: Boolean(options.printSandbox),
           harnessVersion,
-        }, { preflight });
+          versionCheck: versionCheck?.asked() ? versionCheck : undefined,
+        });
 
         process.stdout.write(result.stdout);
         if (result.stderr) {
           process.stderr.write(result.stderr);
         }
+        const unread = harnessVersion === null ? versionCheck?.unread(agentId) : null; // a stored one was checked
+        if (unread) console.error(unread);
 
         process.exitCode = result.exitCode;
         return;
@@ -485,6 +488,6 @@ export function registerRunCommand(
           return;
         }
         handleUnexpectedError(error);
-      }
+      } finally { limitStart(Infinity); }
     });
 }

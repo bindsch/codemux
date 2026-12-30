@@ -7,7 +7,7 @@ import { registerCheckCommand } from "../src/check-command.js";
 import * as cliRuntime from "../src/cli-runtime.js";
 import { getDefaultConfig } from "../src/config.js";
 import * as launcher from "../src/launch.js";
-import * as quotaGate from "../src/quota-gate.js";
+import * as launchQuota from "../src/launch-quota.js";
 import { createRunFakeBinaryEnv as createFakeBinaryEnv } from "./helpers/cli.js";
 
 const cases = [
@@ -36,7 +36,7 @@ test.each(cases)("Agy check --print-sandbox refuses $flags without invoking a bi
   let exitCode: string | number | null | undefined;
   const stopped = new Error("synthetic exit");
   const version = spyOn(cliRuntime, "assertHarnessSupported").mockResolvedValue("1.2.14");
-  const quota = spyOn(quotaGate, "assertQuotaHeadroomForLaunch").mockResolvedValue(undefined);
+  const quota = spyOn(launchQuota, "checkLaunchQuota").mockReturnValue(undefined);
   // Execute only the recording fixture if a probe reaches the launch path.
   // This prevents credential preparation even when the regression fails.
   const launch = spyOn(launcher, "launchRunRequest").mockImplementation(async () => {

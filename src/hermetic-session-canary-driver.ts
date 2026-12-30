@@ -14,9 +14,8 @@ import { claudeCredentialTarget } from "./credentials.js";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { signalProcess } from "./process-runner.js";
-import { forceKillDelayMs } from "./process-runner-exit.js";
-import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
-import { launchProbeAllowanceWith } from "./launch/probe-allowance.js";
+import { FORCE_KILL_DELAY_MS } from "./process-runner-exit.js";
+import { launchProbeAllowanceMs } from "./launch/probe-allowance.js";
 import type { AgentId } from "./types.js";
 import { createTerminationTarget } from "./process-tree.js";
 import { spawnGuarded } from "./guarded-spawn.js";
@@ -139,31 +138,26 @@ export interface HermeticSessionCanaryRequest {
   /** Test override for the whole wall allowance past the child's
    * --timeout: it replaces sessionCanaryAllowanceMs, probes included. */
   killGraceMs?: number;
-  /** Test override for the reader that scales the allowance's bounds. */
-  bounds?: BoundsReader;
 }
 
 /**
  * How long past its own --timeout the canary lets one `codemux session`
  * child run before it stops the child: the probes the child runs before
  * its --timeout starts, then the kill grace. The probes are the harness
- * version probe with its retry and, because every canary session is
- * sandboxed (`-s`), the scode probes (launchProbeAllowanceWith, the helper
+ * version probe and, because every canary session is
+ * sandboxed (`-s`), the scode probes (launchProbeAllowanceMs, the helper
  * the live gate's row bound uses). Without the probes' share the canary
- * stopped a child whose version probe timed out twice (30 s, then 90 s)
- * at --timeout + 30 s = 90 s under the default --timeout, before the child
- * could exit 75, and the check reported an ordinary failure. All three
- * bounds are scaled by one `bounds` call, so by one throttle reading.
+ * stopped a child whose version probe was slow at --timeout + 30 s, before the child
+ * could exit 75, and the check reported an ordinary failure.
  */
-export function sessionCanaryAllowanceMs(agent: AgentId, bounds: BoundsReader = internalBoundsMs): number {
-  const { probesMs, others: [graceMs] } = launchProbeAllowanceWith(agent, true, bounds, SESSION_KILL_GRACE_MS);
-  return probesMs + graceMs;
+export function sessionCanaryAllowanceMs(agent: AgentId): number {
+  return launchProbeAllowanceMs(agent, true) + SESSION_KILL_GRACE_MS;
 }
 
 /** The allowance in force for a request's sessions. Every session-check
  * variant passes this to runCanarySession as its `allowanceMs`. */
-export const sessionChildAllowanceMs = (request: Pick<HermeticSessionCanaryRequest, "agent" | "killGraceMs" | "bounds">): number =>
-  request.killGraceMs ?? sessionCanaryAllowanceMs(request.agent, request.bounds);
+export const sessionChildAllowanceMs = (request: Pick<HermeticSessionCanaryRequest, "agent" | "killGraceMs">): number =>
+  request.killGraceMs ?? sessionCanaryAllowanceMs(request.agent);
 
 /** A shared no-op for the fire-and-forget rejections a killed child's
  * streams produce; one function, not one closure per call site. */
@@ -202,7 +196,7 @@ export async function runCanarySession(
   const target = createTerminationTarget(proc, true);
   const timers: ReturnType<typeof setTimeout>[] = [];
   // One read: the SIGKILL timer and the give-up wait below agree.
-  const forceKillMs = forceKillDelayMs();
+  const forceKillMs = FORCE_KILL_DELAY_MS;
   const stop = (): void => {
     if (run.stopped) return;
     run.stopped = true;
@@ -320,7 +314,7 @@ export async function runCanarySession(
     // Judged by the exit: a child that closed stdin before the question.
   }
   const giveUp = new Promise<null>((resolve) => {
-    timers.push(setTimeout(() => resolve(null), timeoutMs + allowanceMs + forceKillMs + internalBoundMs(5_000)));
+    timers.push(setTimeout(() => resolve(null), timeoutMs + allowanceMs + forceKillMs + 5_000));
   });
   run.exitCode = await Promise.race([proc.exited, giveUp]);
   for (const timer of timers) clearTimeout(timer);
@@ -333,7 +327,7 @@ export async function runCanarySession(
   const drained = await Promise.race([
     Promise.allSettled([drainStdout, drainStderr]).then(() => true),
     new Promise<false>((resolve) => {
-      drainTimer = setTimeout(() => resolve(false), internalBoundMs(SESSION_DRAIN_GRACE_MS));
+      drainTimer = setTimeout(() => resolve(false), SESSION_DRAIN_GRACE_MS);
     }),
   ]);
   clearTimeout(drainTimer);

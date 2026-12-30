@@ -46,18 +46,18 @@ see [harnesses](harnesses.md) and [session capabilities](sessions.md).
 | `--sandbox-scrub-env` | Off; request scode environment scrubbing |
 | `--pass-env <names>` | Empty; comma-separated environment variable names, at most 64 |
 | `--cwd <path>` | Current directory; must resolve to an accessible directory; check canaries manage their own directory |
-| `--quota-ceiling <percent>` | Config `quota.minRemainingPercent`, initially 10; refuse the launch when a bounding usage window is below this percent remaining; 0–100 |
-| `--no-quota-gate` | Skip the pre-launch usagemux quota check for this invocation |
+| `--quota-ceiling <percent>` | Config `quota.minRemainingPercent`, initially 10; warn when a usage window has less than this percent remaining; 0–100. Low quota never refuses a launch |
+| `--no-quota-gate` | Print no quota warning, do not ask usagemux, and ignore `--quota-ceiling` for this invocation |
 
-Before anything spawns, `run`, `tui`, `check`, and `session` pass the
-[quota gate](quota.md#quota-gate): one usagemux query about the
-client the selected agent spends from (its own account, or the client named
-by `quota.spendsFrom`), refusing at exit 64 when the primary usage window —
-or a week-long tier window — is below the ceiling. An absent, untrusted,
-slow, or stale usagemux warns and proceeds. A
+`run`, `tui`, `check`, and `session` start the agent without waiting for a usage
+reading. Low quota only warns; see the [quota gate](quota.md#quota-gate). A
 validated provider override in force for the agent (with a base URL, on a
 harness that carries overrides) routes the spend off the native account, so
 the gate skips it and prints one stderr line instead.
+
+When more than 10 s pass before the agent starts, one stderr line says where
+they went: `codemux: slow start: 18.1 s before the agent (loading codemux
+3.1 s, claude version 14.0 s, other 1.0 s)`.
 
 `--sandbox-account <file>` and `--sandbox-account-id <id>` are available on
 `run` and `tui`, not `session` or `check`. They append scode scratch-accounting
@@ -128,7 +128,7 @@ printf 'Reply with OK.\n' | codemux run -a claude -f -
 |---|---|
 | `-p, --prompt <prompt>` | Inline prompt; exactly one of prompt/file is required |
 | `-f, --file <path>` | UTF-8 file; `-` reads piped stdin, never a terminal |
-| `--timeout <seconds>` | 1800; each of stdin collection and subprocess execution gets a separate budget; time spent waiting for a [run slot](configuration.md#run-slots) counts against the execution budget |
+| `--timeout <seconds>` | 1800; the time from the start of codemux to the end of the agent; reading a prompt from stdin has the same limit once more |
 | `--hermetic` | Off; suppress supported automatic customization loading |
 | `--tools <selection>` | `default`; `none` has harness-specific residual capabilities |
 | `--experiment-project-settings` | Off; run `claude`/`zai` in a private per-run Claude config directory with `--setting-sources project,local`, `opencode` without `OPENCODE_DISABLE_PROJECT_CONFIG` and `--pure`, `copilot` under a private `COPILOT_HOME` that reads only the repository's `.github/copilot` settings, or `gemini` under a private `GEMINI_CLI_HOME` that reads only workspace settings, or `openhands` under a private persistence dir whose run keeps the working directory's own `.openhands` hooks, or `codex` under a private per-run CODEX_HOME whose config.toml marks the project root trusted so the repository's own `.codex` config layers, skills, and `AGENTS.md` load, or `kimi` in a hermetic run that keeps the repository's own `.kimi-code` instructions, skills, agents, and MCP servers, or `cline` in a hermetic run whose private HOME and config leave native project discovery (rules, skills, hooks) on, with `--cwd` at the fixture repository root, so a fixture repository's own permission rules and plugins apply without the operator's user-level customizations. Requires `--hermetic` and scode; `--auto low` on `claude`/`zai`, `--auto low` or `high` on `opencode`, `copilot`, and `gemini`; `--auto low` on `openhands`, `codex`, `kimi`, and `cline`. Refused when any ancestor of the working directory carries a project memory file (`claude`/`zai`: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules`; `opencode`: `opencode.json`, `opencode.jsonc`, `.opencode`, `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`; `copilot`: `.github`, `.claude`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`; `gemini`: `GEMINI.md`, `.gemini`, `.agents/skills`) — a home directory normally does. See [isolation](isolation.md) |
@@ -149,9 +149,12 @@ harness requires scode at medium. See
 for native mappings.
 
 Timeouts must be finite and greater than zero, at most 86400 seconds.
-Fractional seconds are accepted and rounded up to milliseconds. The timeout
-is not an end-to-end wall-clock cap: input collection, execution, setup, and
-shutdown are distinct phases.
+Fractional seconds are accepted and rounded up to milliseconds. For
+`run` it is the time from the start of codemux to the end of the agent;
+reading a prompt from stdin (`-f -`) has the same limit once more, before it.
+At the limit the agent gets SIGTERM, and SIGKILL 8 s later, so codemux itself
+ends at most 20 s after `--timeout` (30 s with `--experiment-mcp`). A caller
+that stops codemux from outside waits longer than that.
 
 The answer is every assistant message after the prompt, in order, not only
 the final one; `--result-json` adds `codemux.final_message` and
@@ -272,14 +275,12 @@ exceed it. Controls can fail or be inconclusive; see [testing](TESTING.md).
 `check --hermetic --session` starts each of its sessions as a `codemux session`
 child and stops a child that is still running after `--timeout`, plus the
 probes that child runs before its own `--timeout` starts, plus a 30 s grace.
-The probes are the harness version probe with its one retry (30 s, then 90 s;
-5 s and 15 s on Cursor) and five scode probes of 30 s each. With the default
-`--timeout` of 60 that is 360 s per session, 260 s on Cursor, and 240 s on
+The probes are the harness version check (30 s; 5 s on Cursor) and four scode probes of 30 s each. With the default
+`--timeout` of 60 that is 240 s per session, 215 s on Cursor, and 210 s on
 Gemini, Goose, Pi and Qwen, which have no version contract and so run no
-version probe. At background
-priority the probes and the grace are four times as long. A child stopped at
+version probe. A child stopped at
 this deadline is a failed check (exit 1); a child that exits 75 within it,
-because its version probe timed out twice, makes the check exit 75.
+because its version check timed out, makes the check exit 75.
 
 An accepted Agy diagnostic command is:
 
@@ -409,7 +410,7 @@ protocol compatibility, and unavailable results.
 |---|---|
 | `list` | Marks a [deprecated agent](harnesses.md#deprecated-harnesses) and its replacement. `--json` prints the same facts machine-readable (schema `codemux-list-1`: each agent's id, availability, binary name, `deprecation` (the reason, the replacement, and the release that removes the agent, or null), and the `hermetic`, `resultJson`, `budgetLimit`, `toolsNoneRequiresHermetic`, `toolsNoneRequiresReadOnly`, `isolationRequiresReadOnly`, `providerOverride`, `sessions`, `model`, `effort`, and `toolsNone` capability booleans, `effortLevels` (the accepted values, or null), a `tui` block (`model`, `effort`: whether the interactive form carries each flag), plus `experimentMcp`, `experimentPrefix`, `servedModelEvidence`, `sessionServedModel` (the session wire sources that name the serving model, or an empty array), and `autonomyCarrier` (the carrier class each `--auto` level uses)). JSON also exposes `capabilities.sessionPermissions` and `sessionPermissionsNote` from `SESSION_AGENTS`, plus `sessionHermetic`, `checkHermetic`, and limitation reasons with evidence. Without `--json`, it prints available adapters and capability labels (`model`, `autonomy`, `effort`, `hermetic`, `tools`, `provider`, `result-json`, `budget`, `sessions(permissions)`, `sessions(no-permissions)`). Session labels distinguish an ask channel from native deny rules. Codex supports `--tools none` at every autonomy level; writable runs use a sanitized model catalog. A label carries the condition the adapter enforces: `tools(hermetic)` (OpenCode: `--tools none` on hermetic runs only), `model(run)`/`effort(run)` (when a flag is available only on runs), `budget` (`run --max-budget-usd`; claude, zai, and pi) |
 | `autonomy` | No command options; per-harness autonomy mappings |
-| `doctor` | `--format <format>` (`text`, the default, or `json`, schema `codemux-doctor-1`), `--only <agents>`/`--skip <agents>` (narrow the harness set, comma-separated), `--timeout <seconds>` (per-probe bound for one version verdict, default 10, scaled on [throttled hosts](harnesses.md#throttled-hosts); a number of seconds from 0.001 to 60 with at most three decimals, whole milliseconds from 1 to 60000), `--strict` (warnings count as broken for the exit code), `--capabilities` (print only the per-harness capabilities block, the pre-2.0 output), and the paid stage `--spend`, `--spend-cap <n>` (at most n spend probes, default one per eligible harness), `--spend-unreadable` (spend on harnesses whose usage row is unreadable too; each spend probe is one real `codemux check` request labeled `machine-check=<stamp>`, and the JSON spend detail names the stamp `codemux calls --label machine-check=<stamp> --sum` needs). Without `--spend` it makes no model requests: installation, configuration, scode, optional usagemux status. It prints the [default model](configuration.md#default-models) of every harness in the current directory and its source. Per installed harness it also prints the capability rows and a version-contract verdict: `ok`, `above audited ceiling` (newer than this codemux audited), `below minimum` (older than this codemux enforces), `known break at <levels> autonomy from <version> (sandbox mitigates or no mitigation)` (a recorded contract break names the autonomy levels it affects), `no contract` (no version contract exists for that harness), `untrusted binary (<reason>)` (the probe refused to run a binary that fails the same trust check as a launch: not a regular file owned by the invoking user or by root, group- or world-writable, or inside the working directory), `unreadable` (the version probe returned nothing parseable), or `unreadable (timed out after <bound> s)` (the probe exceeded its bound: `--timeout`, else 10 s, or 40 s when codemux itself runs at background priority; see [throttled hosts](harnesses.md#throttled-hosts)), `unreadable (binary not found)`, or `unreadable (<reason>)` (the probe failed before producing output: a spawn error with its cause). Version probes run in parallel |
+| `doctor` | `--format <format>` (`text`, the default, or `json`, schema `codemux-doctor-1`), `--only <agents>`/`--skip <agents>` (narrow the harness set, comma-separated), `--timeout <seconds>` (per-probe bound for one version verdict, default 10; a number of seconds from 0.001 to 60 with at most three decimals, whole milliseconds from 1 to 60000), `--strict` (warnings count as broken for the exit code), `--capabilities` (print only the per-harness capabilities block, the pre-2.0 output), and the paid stage `--spend`, `--spend-cap <n>` (at most n spend probes, default one per eligible harness), `--spend-unreadable` (spend on harnesses whose usage row is unreadable too; each spend probe is one real `codemux check` request labeled `machine-check=<stamp>`, and the JSON spend detail names the stamp `codemux calls --label machine-check=<stamp> --sum` needs). Without `--spend` it makes no model requests: installation, configuration, scode, optional usagemux status. It prints the [default model](configuration.md#default-models) of every harness in the current directory and its source. Per installed harness it also prints the capability rows and a version-contract verdict: `ok`, `above audited ceiling` (newer than this codemux audited), `below minimum` (older than this codemux enforces), `known break at <levels> autonomy from <version> (sandbox mitigates or no mitigation)` (a recorded contract break names the autonomy levels it affects), `no contract` (no version contract exists for that harness), `untrusted binary (<reason>)` (the probe refused to run a binary that fails the same trust check as a launch: not a regular file owned by the invoking user or by root, group- or world-writable, or inside the working directory), `unreadable` (the version probe returned nothing parseable), or `unreadable (timed out after <bound> s)` (the probe exceeded its bound: `--timeout`, else 10 s), `unreadable (binary not found)`, or `unreadable (<reason>)` (the probe failed before producing output: a spawn error with its cause). Version probes run in parallel |
 | `verify` | `-a, --agent <agent>`, `--show-scode`, `--sandbox-strict`, `--sandbox-trust <level>`, `--sandbox-no-net`, `--sandbox-provider-net`, `--sandbox-scrub-env` |
 
 `verify` checks wiring without model requests. Sandbox policy flags are parsed
@@ -428,12 +429,12 @@ These commands may inspect local binaries or execute version/help paths.
 | 0 | Command succeeded; does not imply every optional harness is installed |
 | 1 | Parser errors, configuration/I/O/launch or protocol failures (including a zero-exit run with an empty answer), and runtime errors |
 | 2 | doctor only: the configuration is invalid; the check still prints everything it could |
-| 64 | Every pre-launch refusal of a caller mistake, with the same code on run, tui, check, session, calls, usage, and verify: unknown agent (also the unknown `--agent` of calls/usage and `--agent` combined with `--all`); a request the named agent cannot carry (model, effort, autonomy without sandbox, hermetic, tools, result JSON, provider override, --experiment-project-settings); prompt refusals ("No prompt provided. Use -p or -f", an unreadable or empty -f file, a malformed, empty, oversized, or terminal -f - read); sandbox policy option rules ("--sandbox-block requires absolute paths", "--sandbox-account requires an absolute path", "--sandbox-account-id without --sandbox-account"); capability and combination refusals ("--enable-playwright-mcp requires --sandbox", "--no-web applies to the" followed by the agents that declare `run.no-web`); "--print-sandbox requires --sandbox"; bad option values (--timeout, --pass-env, --auto, --effort, --tools, --sandbox-trust, an invalid `-m/--model` name, an inaccessible `--cwd`, an explicitly empty value given to any option above); project-execution configuration refusals (a forbidden harness execution knob in the project tree) and the codex multi-agent knob's on/off rule; invalid labels, calls cutoff/grouping/kind, quota-gate refusals, and unsupported session agents; `complete` option refusals (an unset key variable, a key or OAuth token where a variable name belongs, an OAuth token as the key, a bad base URL, budget, cap, port, or price). Parser errors stay exit 1. |
+| 64 | Every pre-launch refusal of a caller mistake, with the same code on run, tui, check, session, calls, usage, and verify: unknown agent (also the unknown `--agent` of calls/usage and `--agent` combined with `--all`); a request the named agent cannot carry (model, effort, autonomy without sandbox, hermetic, tools, result JSON, provider override, --experiment-project-settings); prompt refusals ("No prompt provided. Use -p or -f", an unreadable or empty -f file, a malformed, empty, oversized, or terminal -f - read); sandbox policy option rules ("--sandbox-block requires absolute paths", "--sandbox-account requires an absolute path", "--sandbox-account-id without --sandbox-account"); capability and combination refusals ("--enable-playwright-mcp requires --sandbox", "--no-web applies to the" followed by the agents that declare `run.no-web`); "--print-sandbox requires --sandbox"; bad option values (--timeout, --pass-env, --auto, --effort, --tools, --sandbox-trust, an invalid `-m/--model` name, an inaccessible `--cwd`, an explicitly empty value given to any option above); project-execution configuration refusals (a forbidden harness execution knob in the project tree) and the codex multi-agent knob's on/off rule; invalid labels, calls cutoff/grouping/kind, an invalid `--quota-ceiling`, and unsupported session agents; `complete` option refusals (an unset key variable, a key or OAuth token where a variable name belongs, an OAuth token as the key, a bad base URL, budget, cap, port, or price). Parser errors stay exit 1. |
 | 66 | Requested resume identity not found |
 | 69 | Optional usagemux absent or untrusted; a usagemux that exits nonzero is an unreadable query and exits 1 |
-| 75 | The harness version probe timed out twice (the bound, then three times the bound) on a launch that refuses an unreadable version: a slow or throttled machine, not an unsupported harness. Nothing launched; run again. `check --hermetic --session` also exits 75 when one of the `codemux session` children it starts exits for this reason before starting its session; the check prints that child's sentence. See [throttled hosts](harnesses.md#throttled-hosts) |
+| 75 | The harness version check timed out on a launch that refuses an unreadable version: a slow machine, not an unsupported harness. Nothing launched; run again. `check --hermetic --session` also exits 75 when one of the `codemux session` children it starts exits for this reason before starting its session; the check prints that child's sentence. |
 | 78 | Session policy/trust refusal; registry access failure can instead be 1 |
-| 124 | Captured run execution timeout, no [run slot](configuration.md#run-slots) free within `--timeout`, or the quota check after a slot wait used the rest of it (nothing launched in either case); session timeout exits 1 |
+| 124 | Captured run execution timeout; session timeout exits 1 |
 | 125 | Captured output limit |
 | 143 | Codemux-handled termination signal, including SIGINT and SIGTERM |
 

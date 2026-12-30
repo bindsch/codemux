@@ -50,20 +50,13 @@ import {
   openSync,
   readdirSync,
   readSync,
-  rmSync,
   statSync,
   writeFileSync,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
 import { pidProbeAlive } from "./process-table.js";
-import {
-  recordTrustedParent,
-  removeUnderTrustedParent,
-  removeUnderTrustedParentOrThrow,
-  reportingHook,
-  type TrustedParentRecord,
-} from "./safe-remove.js";
+import { recordTrustedParent, removeUnderTrustedParent, removeUnderTrustedParentOrThrow, reportingHook, type TrustedParentRecord, upkeepUnder, type RemoveOld } from "./safe-remove.js";
 
 export interface AiderHistoryFile {
   /** The path to pass as `--chat-history-file`. */
@@ -80,7 +73,7 @@ const FILE_PREFIX = "history-";
 const STALE_FILE_MS = 2 * 86_400_000;
 
 /** Removes files left behind by codemux processes that no longer exist. */
-function sweepStaleFiles(parent: string): void {
+function sweepStaleFiles(parent: string, remove: RemoveOld): void {
   let entries: string[];
   try {
     entries = readdirSync(parent);
@@ -104,7 +97,7 @@ function sweepStaleFiles(parent: string): void {
     // stays, the sweep moves on, and the operator learns why (an entry the
     // sweep cannot remove is never cleaned up by retrying it either).
     try {
-      rmSync(path, { force: true });
+      remove(path, false);
     } catch (error) {
       const detail = error instanceof Error ? `: ${error.message}` : "";
       console.error(`aider: could not remove the stale history file ${path}${detail}`);
@@ -130,13 +123,13 @@ export function createAiderHistoryFile(home: string): AiderHistoryFile {
   ) {
     throw new Error(`${parent} must be a directory owned by the current user`);
   }
-  sweepStaleFiles(parent);
   // Recorded for the finalizer's revalidation (src/safe-remove.ts): an
   // aider child with write access to the home could have replaced `.codemux`
   // between creation and cleanup, and a bare rm then removed the same-named
   // history file wherever the replacement points. The parent is revalidated
   // by device and inode, not only by the lstat above.
   const parentRecord: TrustedParentRecord = recordTrustedParent(parent);
+  upkeepUnder(parentRecord, (remove) => sweepStaleFiles(parent, remove));
   const path = join(parent, `${FILE_PREFIX}${process.pid}-${randomBytes(6).toString("hex")}.md`);
   // Guarded from the file's creation to its finalizer's registration
   // (review round 123): a write that fails here removes the just-made file

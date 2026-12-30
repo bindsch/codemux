@@ -210,9 +210,8 @@ test.each([undefined, "cursor", "other", ""])("live gate never adds pass-env fro
     const rows = await runProbes([factsFor("cursor"), factsFor("agy")], parseOptions(["--timeout", "12", "--probe", "A,B"], ""), {
       async run(command, _expected, timeout) {
         calls.push(command);
-        // --timeout 12, the version probe and its retry (4 times the
-        // bound: cursor 5 s, agy 30 s), the scode probes (150 s), and the 30 s grace.
-        expect(timeout).toBe(command[command.indexOf("-a") + 1] === "cursor" ? 12 + 20 + 150 + 30 : 12 + 120 + 150 + 30);
+        // --timeout 12, the version check (cursor 5 s, agy 30 s), the scode probes (120 s), and the 30 s grace.
+        expect(timeout).toBe(command[command.indexOf("-a") + 1] === "cursor" ? 12 + 5 + 120 + 30 : 12 + 30 + 120 + 30);
         expect(command[command.indexOf("--timeout") + 1]).toBe("12");
         expect(command.indexOf("--pass-env")).toBe(-1);
         expect(command).not.toContain("CODEMUX_CURSOR_ENTRY");
@@ -354,8 +353,8 @@ test("the hermetic check's outer deadline covers both of its launches (round 18,
   // launches — hermetic, control, resumed — so it needs 3 * timeout + 30,
   // and 5 * timeout + 30 where the caller-owned home canary also runs.
   // Each launch also gets its version probes, which run before its
-  // --timeout starts: agy's 30 s bound and the 90 s retry (review round 3
-  // of the timing change).
+  // --timeout starts: agy's 30 s bound (review round 3 of the timing
+  // change).
   const reportDirectory = fixtureDirectory();
   const allowances: { letter: string; timeout: number }[] = [];
   const runner = {
@@ -372,12 +371,12 @@ test("the hermetic check's outer deadline covers both of its launches (round 18,
   try {
     const rows = await runProbes([factsFor("agy")], parseOptions(["--probe", "A,D,K", "--timeout", "12"], ""), runner, reportDirectory, loggedInEnv().env);
     expect(allowances).toEqual([
-      // Per launch: the version probes (120 s) and the five scode probes
-      // of a sandboxed launch (150 s; review round 1 of release 2.3.0).
-      { letter: "A", timeout: 12 + 120 + 150 + 30 },
-      { letter: "D", timeout: 2 * (12 + 120 + 150) + 30 },
+      // Per launch: the version probe (30 s) and the four scode probes
+      // of a sandboxed launch (120 s; review round 1 of release 2.3.0).
+      { letter: "A", timeout: 12 + 30 + 120 + 30 },
+      { letter: "D", timeout: 2 * (12 + 30 + 120) + 30 },
       // agy also starts and resumes a caller-owned home: five launches.
-      { letter: "K", timeout: sessionCanaryLaunchCount("agy") * (12 + 120 + 150) + 30 },
+      { letter: "K", timeout: sessionCanaryLaunchCount("agy") * (12 + 30 + 120) + 30 },
     ]);
     expect(rows[0]!.results.A!.status).toBe("PASS");
     expect(rows[0]!.results.D!.status).toBe("PASS");

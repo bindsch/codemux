@@ -1,6 +1,6 @@
 import { createTerminationTarget, type TerminationTarget } from "./process-tree.js";
 import { signalProcess } from "./process-runner.js";
-import { terminationBounds } from "./process-runner-exit.js";
+import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS } from "./process-runner-exit.js";
 import { sinkWriteState } from "./process-stdin-repeat.js";
 import { spawnGuarded } from "./guarded-spawn.js";
 import { precheckChildKeychainHomes } from "./darwin-keychain-home.js";
@@ -220,7 +220,7 @@ export class ExperimentServer {
       this.fail(new ExperimentFailure(ExperimentFailureCode.ServerError, "experiment MCP server exited before termination"));
     }
     this.closed = true;
-    this.drainDeadline = performance.now() + terminationBounds().giveUpMs;
+    this.drainDeadline = performance.now() + FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS;
     // Kill the tree even after the leader exits: background commands belong
     // to this run. The runner's documented orphan-before-snapshot limit applies.
     if (this.target) signalProcess(this.target, "SIGKILL", "tree");

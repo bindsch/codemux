@@ -96,7 +96,7 @@ export interface SignalHost {
 }
 
 /** The second way to judge a refused group signal: for a table that could
- * not be read (a throttled `/bin/ps -A` runs past its bound), and for one
+ * not be read (the macOS fallback, `/bin/ps -A`, can run past its bound), and for one
  * that listed a live member, which can have exited between that read and
  * the send (common on a loaded machine). It reads the
  * states of the members of that one group (`ps -g`), which lists members
@@ -138,8 +138,7 @@ export function groupReadShowsOnlyExited(
 }
 
 /** The reports that wait for a group read. `signalProcess` does not block
- * on the read (it held the event loop for up to the read's bound, 4 s
- * when throttled, while the SIGKILL escalation and the pipe give-up were
+ * on the read (it held the event loop for up to the read's bound, while the SIGKILL escalation and the pipe give-up were
  * due), so the report is decided when the read ends. A report still
  * waiting when the process exits is printed then: nothing was learned,
  * and an unknown outcome keeps the report. */

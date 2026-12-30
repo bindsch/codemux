@@ -1,16 +1,17 @@
 // scode resolution and compatibility: executable lookup, version and capability
 // probes, keep-env sandbox option resolution, and the accounting-sink checks.
 // src/cli-runtime.ts owns the run paths that call these.
-import { internalBoundMs } from "../throttle.js";
-import { realpathSync, statSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { limitEndedBeforeStart, startBound } from "../startup-timing.js";
+import { LimitBeforeStartError } from "../version-probe-timeout.js";
 import { helpAnswer, runOutputProbe, versionAnswer } from "../output-probe.js";
 import { resolveTrustedExecutable } from "../executable-security.js";
 import { statEntryPresent } from "../file-io.js";
 import { UsageRefusalError } from "../validation.js";
 import { buildSandboxEnv, type SandboxOptions } from "../sandbox.js";
 import { compareVersions } from "../harness-compatibility.js";
+import { askScodeOnce, readScodeSelf } from "./scode-self.js";
 
 export const SCODE_MINIMUM_VERSION = "0.2.0";
 export const SCODE_NO_CREDENTIAL_SYNC_MINIMUM_VERSION = "0.4.0";
@@ -155,20 +156,33 @@ export function isVersionAtLeast(
 export const SCODE_DARWIN_FLOOR_REASON = " on macOS: versions through 0.6.8 leave the authorization services reachable from the sandbox, " +
   "where a harness that stores a keychain item shows a keychain dialog on the screen, 0.6.9 blocks the root certificates some harnesses load, and 0.6.10 declines the Keychain login of a private home";
 
-/** Validate the version floor and return the version from this same probe. */
+/** A question to scode that the run's own time limit cut off is a timeout of
+ * the run, not a fault of scode. */
+function failOnEndedLimit(result: { timedOut?: boolean }): void {
+  if (result.timedOut === true && limitEndedBeforeStart()) throw new LimitBeforeStartError();
+}
+
+/** Validate the version floor and return the version. A launch needs it: an
+ * older scode leaves keychain services reachable or refuses the options
+ * codemux passes. It is read from scode's own script (scode-self.ts). */
 export async function assertCompatibleScode(
   scode: string,
   workdir: string,
   extraEnv?: Record<string, string>,
   callerMinimum = SCODE_MINIMUM_VERSION,
-  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutMs = internalBoundMs(SCODE_VERSION_TIMEOUT_MS)
+  platform: NodeJS.Platform = scodeGatePlatform.value, timeoutMs = startBound(SCODE_VERSION_TIMEOUT_MS)
 ): Promise<string> {
   const minimumVersion = scodeLaunchFloor(callerMinimum, platform);
-  const result = await runOutputProbe([scode, "--version"], {
-    cwd: workdir,
-    env: buildSandboxEnv(extraEnv),
-    timeoutMs, scodeProbe: true,
-  }, versionAnswer(SCODE_VERSION_TOKEN));
+  const self = readScodeSelf(scode);
+  const env = buildSandboxEnv(extraEnv);
+  const result = self !== null
+    ? { stdout: `scode ${self.version}`, stderr: "", success: true, timedOut: false }
+    : await askScodeOnce("--version", scode, workdir, env, () => runOutputProbe([scode, "--version"], {
+        cwd: workdir,
+        env,
+        timeoutMs, scodeProbe: true,
+      }, versionAnswer(SCODE_VERSION_TOKEN)), (answer) => answer.success);
+  failOnEndedLimit(result);
   const output = `${result.stdout}\n${result.stderr}`.trim().replace("Error: agent timed out after", "`scode --version` did not answer within");
   if (!result.success) {
     throw new Error(`could not verify scode version (requires ${minimumVersion} or newer)${output ? `: ${output}` : ""}`);
@@ -198,29 +212,44 @@ export async function assertCompatibleScode(
   return actual;
 }
 
+/** Whether scode's help text documents `token`, or null when scode could
+ * not be asked. */
+async function scodeDocuments(scode: string, workdir: string, extraEnv: Record<string, string> | undefined, token: string): Promise<boolean | null> {
+  const self = readScodeSelf(scode);
+  if (self !== null) return self.documents(token);
+  const env = buildSandboxEnv(extraEnv);
+  try {
+    const result = await askScodeOnce(`--help ${token}`, scode, workdir, env, () => runOutputProbe([scode, "--help"], {
+      cwd: workdir,
+      env,
+      timeoutMs: startBound(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
+    }, helpAnswer([token])), (answer) => answer.success);
+    failOnEndedLimit(result);
+    return result.success ? `${result.stdout}\n${result.stderr}`.includes(token) : null;
+  } catch (error) {
+    if (error instanceof LimitBeforeStartError) throw error;
+    return null;
+  }
+}
+
 // scode reports a version number for features it does not have (accounting
-// is opt-in and ships independently), so capability is probed from --help:
-// a scode with scratch accounting documents SCODE_ACCOUNT_FILE there. Run
-// only when accounting is requested, so unsandboxed-feature runs pay nothing.
+// is opt-in and ships independently), so capability is read from its help
+// text: a scode with scratch accounting documents SCODE_ACCOUNT_FILE there.
+// Asked only when accounting is requested.
 export async function assertScodeSupportsAccounting(
   scode: string,
   workdir: string,
   extraEnv?: Record<string, string>
 ): Promise<void> {
-  const result = await runOutputProbe([scode, "--help"], {
-    cwd: workdir,
-    env: buildSandboxEnv(extraEnv),
-    timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
-  }, helpAnswer(["SCODE_ACCOUNT_FILE"]));
-  if (!result.success) {
+  const documented = await scodeDocuments(scode, workdir, extraEnv, "SCODE_ACCOUNT_FILE");
+  if (documented === null) {
     // A probe that cannot run proves nothing either way; launching would
     // mean guessing about the one capability this run asked for.
     throw new Error(
       `could not probe the installed scode (--help did not exit cleanly); refusing to guess whether it supports scratch accounting`
     );
   }
-  const output = `${result.stdout}\n${result.stderr}`;
-  if (!output.includes("SCODE_ACCOUNT_FILE")) {
+  if (!documented) {
     throw new Error("the installed scode has no scratch accounting; --sandbox-account and --sandbox-account-id need a scode whose --help documents SCODE_ACCOUNT_FILE");
   }
 }
@@ -228,103 +257,14 @@ export async function assertScodeSupportsAccounting(
 // scode 0.6.0 grew --scrub-env into pattern-based scrubbing and paired it
 // with a --keep-env exemption for named variables; codemux's injected
 // environment must ride that exemption or the scrub strips it. The same
-// doctrine as accounting above: capability is probed from --help, never
+// rule as accounting above: capability is read from the help text, never
 // guessed from a version, and only when something asked to be kept.
+// "unprobeable" proves nothing about the binary, so it is never reused.
 export type ScodeKeepEnvSupport = "supported" | "unsupported" | "unprobeable";
 
-async function probeScodeKeepEnvSupportOnce(scode: string, workdir: string, extraEnv?: Record<string, string>): Promise<ScodeKeepEnvSupport> {
-  let result;
-  try {
-    result = await runOutputProbe([scode, "--help"], {
-      cwd: workdir,
-      env: buildSandboxEnv(extraEnv),
-      timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true,
-    }, helpAnswer(["--keep-env"]));
-  } catch {
-    // A probe that cannot run at all proves nothing either way; whether
-    // that matters is the caller's call (an override run refuses on the
-    // doubt, a plain one proceeds as it always did).
-    return "unprobeable";
-  }
-  if (!result.success) return "unprobeable";
-  const output = `${result.stdout}\n${result.stderr}`;
-  return output.includes("--keep-env") ? "supported" : "unsupported";
-}
-
-// One probe per resolved scode AND its full probe environment per
-// process: a definite answer is a property of the binary's --help as
-// the probe's environment and working directory see it, not of the
-// launch asking. Repeated spawns reuse the answer only while that key
-// stays the same. An opencode override creates a fresh OPENCODE_CONFIG
-// directory each turn, so each turn probes again. The key names the
-// executable (its path and its stat identity, so a scode replaced at the
-// same path is probed again; review round 331, item 7) plus the two
-// facts about the lookup that can change what the probe actually runs:
-// a digest of the WHOLE probe environment
-// (buildSandboxEnv of extraEnv, sorted name/value pairs — every variable
-// the probe runs with, not just PATH, so no environment-sensitive
-// wrapper can poison another environment's answer by dispatching on a
-// variable the key ignored; round al25, edges major, extending round
-// al24's PATH-only fix) and the working directory the probe runs in.
-// The executable path alone let one environment's answer poison
-// another's (round al24, edges minor): two launch environments
-// resolving the same wrapper path reused the first probe's capability
-// and misrefused or misconfigured the second.
-// "unprobeable" is not a definite answer — a probe that timed out or
-// died under load proved nothing about the binary — so it is never
-// cached: the entry is dropped and the next launch probes again rather
-// than inherit the failure for the rest of the process (round al3).
-// Concurrent callers share the in-flight probe; it never rejects.
-const scodeKeepEnvProbes = new Map<string, Promise<ScodeKeepEnvSupport>>();
-
-/** The executable's stat identity for the cache key (review round 331,
- * item 7): a scode replaced or upgraded at the same path in a long-lived
- * process is different bytes behind the same key, so its dev, inode,
- * size, and mtime ride the key and the replacement is probed again.
- * Null when the executable cannot be stat'd — the probe then runs once
- * and caches nothing, the same rule as "unprobeable". */
-function scodeExecutableIdentity(scode: string): string | null {
-  try {
-    const stat = statSync(scode, { bigint: true });
-    return `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
-  } catch {
-    return null;
-  }
-}
-
-/** The cache key: the executable (path AND stat identity, so replacing
- * the binary at the path re-probes) plus what identifies the lookup
- * around it — a sha256 digest of the whole probe environment (sorted, so
- * the key is stable across calls) and the working directory. Null when
- * the executable cannot be stat'd: nothing is cached under it. */
-function scodeKeepEnvProbeKey(scode: string, workdir: string, extraEnv?: Record<string, string>): string | null {
-  const identity = scodeExecutableIdentity(scode);
-  if (identity === null) return null;
-  const env = buildSandboxEnv(extraEnv);
-  const digest = createHash("sha256");
-  for (const name of Object.keys(env).sort()) {
-    digest.update(name);
-    digest.update("\0");
-    digest.update(env[name] ?? "");
-    digest.update("\0");
-  }
-  return [scode, identity, digest.digest("hex"), workdir].join("\0");
-}
-
 async function probeScodeKeepEnvSupport(scode: string, workdir: string, extraEnv?: Record<string, string>): Promise<ScodeKeepEnvSupport> {
-  const key = scodeKeepEnvProbeKey(scode, workdir, extraEnv);
-  // An executable that cannot even be stat'd is mid-replacement: probe
-  // once, cache nothing (the "unprobeable" rule).
-  if (key === null) return probeScodeKeepEnvSupportOnce(scode, workdir, extraEnv);
-  let probe = scodeKeepEnvProbes.get(key);
-  if (probe === undefined) {
-    probe = probeScodeKeepEnvSupportOnce(scode, workdir, extraEnv).then((support) => {
-      if (support === "unprobeable") scodeKeepEnvProbes.delete(key);
-      return support;
-    });
-    scodeKeepEnvProbes.set(key, probe);
-  }
-  return probe;
+  const documented = await scodeDocuments(scode, workdir, extraEnv, "--keep-env");
+  return documented === null ? "unprobeable" : documented ? "supported" : "unsupported";
 }
 
 /** The refusal message both keep-env gates share — the run runner's

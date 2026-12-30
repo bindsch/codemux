@@ -5,13 +5,13 @@
 import { collectCodexNativeCost } from "../codex-native-cost.js";
 import { withKimiPrivateState } from "../kimi-auth-state.js";
 import type { BaseAdapter, RunContext } from "../adapters/base.js";
-import { runSlotExemption } from "../environment.js";
 import { runWithStderrStopRetry } from "../process-stderr-retry.js";
 import {
   trustCheckedCommandChecks,
   trustCheckedCommandPaths,
 } from "../executable-security.js";
 import { launchRedirectCheck } from "../cli-runtime.js";
+import { agentStarts, timeLeft } from "../startup-timing.js";
 import type { RunRequest, RunResult } from "../types.js";
 import { validateWorkingDirectory } from "../validation.js";
 
@@ -29,7 +29,9 @@ export async function runDirect(
   adapter: BaseAdapter,
   request: RunRequest,
   context: RunContext,
-  onSignaled: () => void | Promise<void>
+  onSignaled: () => void | Promise<void>,
+  stopWhen?: Promise<string | null>,
+  timeoutStartedAt?: number
 ): Promise<RunResult> {
   const cwd = validateWorkingDirectory(request.cwd) ?? process.cwd();
   const originalCommand = adapter.buildRunCommand(request, context);
@@ -48,7 +50,7 @@ export async function runDirect(
   // positions. Null on every direct run that built no such argument.
   const playwrightCheck = context.playwrightMcpCheck ?? null;
   const env = adapter.buildExecutionEnv(
-    { ...adapter.getRunEnv(request, context), ...runSlotExemption(context.runSlotHeld === true) },
+    adapter.getRunEnv(request, context),
     request.passthroughEnv
   );
   // The executable an active redirect (OPENCODE_BIN_PATH) selected in the
@@ -63,6 +65,7 @@ export async function runDirect(
     cwd
   );
   const stdinInput = adapter.getStdinInput(request);
+  agentStarts();
   const raw = await withKimiPrivateState(originalCommand, env, cwd, (publishState) => runWithStderrStopRetry(command, {
     cwd,
     env,
@@ -72,7 +75,8 @@ export async function runDirect(
     stdinRepeats: adapter.stdinRepeats(request),
     // Cline reads its prompt only from a stdin that is a file or a FIFO.
     stdinFile: adapter.stdinFromFile(request),
-    timeoutMs: request.timeoutMs,
+    ...timeLeft(request.timeoutMs, timeoutStartedAt),
+    stopWhen,
     // A harness whose stream outgrows the capture bound (opencode's JSON
     // event lines carry every tool's output) hung its fold on the context;
     // the runner streams stdout through it, and processRunResult reads the

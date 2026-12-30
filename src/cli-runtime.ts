@@ -5,7 +5,8 @@ import { runWithStderrStopRetry } from "./process-stderr-retry.js";
 import { withKimiPrivateState } from "./kimi-auth-state.js";
 import { assertExecutablesUnchanged, executableCheck, resolveTrustedCommand, resolveTrustedExecutable, trustCheckedCommandChecks, trustCheckedCommandPaths, type ExecutableCheck } from "./executable-security.js";
 import { activeRedirects, probeEnvironment } from "./environment.js";
-import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion, VersionProbeTimeoutError } from "./harness-compatibility.js";
+import { LimitBeforeStartError } from "./version-probe-timeout.js";
+import { ALLOW_UNTESTED_ENV, assertSupportedHarnessVersion, VersionProbeTimeoutError, type VersionGateRequest } from "./harness-compatibility.js";
 import { buildSandboxEnv, buildScodeCommand, type SandboxOptions } from "./sandbox.js";
 import type { AgentId, AutonomyLevel, RunResult } from "./types.js";
 import { UsageRefusalError, validateWorkingDirectory } from "./validation.js";
@@ -17,6 +18,7 @@ import { spawnGuarded } from "./guarded-spawn.js";
 import { guardChildKeychainHomes, precheckChildKeychainHomes } from "./darwin-keychain-home.js";
 import { assertEarlyScodeFloor } from "./launch/scode-floor.js";
 import { SCODE_FLOORS } from "./harness-contracts.js";
+import { agentStarts, limitEndedBeforeStart, startupStep, timeLeft } from "./startup-timing.js";
 
 export {
   SCODE_MINIMUM_VERSION,
@@ -66,9 +68,9 @@ export function isScodeAvailable(): boolean {
  * exit_code is the code the process actually exits with (review ul8).
  * A launch whose cleanup also failed throws an AggregateError whose `cause`
  * is the launch's own error: the code is that error's. */
-export function unexpectedErrorExitCode(error: unknown): 64 | 75 | 1 {
+export function unexpectedErrorExitCode(error: unknown): 64 | 75 | 124 | 1 {
   const primary = error instanceof AggregateError && error.cause !== undefined ? error.cause : error;
-  // 75: the version probe timed out twice (a slow machine, not a refusal).
+  // 75: the version probe timed out (a slow machine, not a refusal). 124: the run's own limit ended first.
   if (primary instanceof VersionProbeTimeoutError) return primary.exitCode;
   return primary instanceof UsageRefusalError ? 64 : 1;
 }
@@ -157,17 +159,20 @@ export async function assertHarnessSupported(
   /** Replaces the per-agent below-min refusal point (session floors,
    * design §4.3); `run` and `tui` never set it. */
   minimumOverride?: string,
-  /** Receives the executables the verdict covers (the PATH entry and the
-   * binary probed), so a caller can tell later whether they changed. */
-  checked?: string[],
-  versionRequired = false
+  versionRequired = false,
+  /** Lets a check that needs no answer before the launch run beside the
+   * agent; it receives the check (launch/version-check.ts). `run` sets it. */
+  beside?: VersionGateRequest["beside"],
+  /** `--print-sandbox`: nothing is written, the version store included. */
+  printOnly = false
 ): Promise<string | null> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   const environment = extraEnv ?? process.env as Record<string, string>;
   // A sandboxed launch checks scode's floor before the harness is probed,
   // on every path that reaches this gate (run, tui, session): an scode
   // that would be refused must be refused before any harness process starts.
-  if (sandboxed) await assertEarlyScodeFloor(agent, SCODE_FLOORS[agent], environment, workdir);
+  if (sandboxed) await startupStep("scode check", () => assertEarlyScodeFloor(agent, SCODE_FLOORS[agent], environment, workdir));
+  if (limitEndedBeforeStart()) throw new LimitBeforeStartError();
   const binary = Bun.which(binaryName, { PATH: environment.PATH ?? "" });
   if (!binary) return null;
   // The one place that decides what the version probe runs with, chosen because it is the only
@@ -201,10 +206,7 @@ export async function assertHarnessSupported(
       throw redirectRefusal(agent, redirects);
     }
   }
-  // The redirect's own path too: a symlink retargeted during a slot wait
-  // leaves both the PATH entry and the old target unchanged.
-  checked?.push(binary, gateBinary, ...redirects.map((name) => environment[name]!));
-  return assertSupportedHarnessVersion({
+  return startupStep(`${agent} version`, () => assertSupportedHarnessVersion({
     agent,
     binary: gateBinary,
     // The entry identity that resolved `gateBinary`, preserved for
@@ -224,8 +226,8 @@ export async function assertHarnessSupported(
     override: process.env[ALLOW_UNTESTED_ENV] === "1",
     autonomy,
     sandboxed,
-    minimumOverride, versionRequired,
-  });
+    minimumOverride, versionRequired, beside, printOnly,
+  }));
 }
 
 export async function runSandboxed(
@@ -301,6 +303,7 @@ export async function runSandboxed(
   const env = buildSandboxEnv(extraEnv, effectiveSandboxOptions);
   reportSandboxLoginStore(scodeCmd, effectiveSandboxOptions, printSandbox, undefined, undefined, extraEnv ?? process.env);
   for (const name of envOmissions) delete env[name];
+  if (!printSandbox) agentStarts();
   if (printSandbox) {
     process.stdout.write(`${scodeCmd.map(escapeArgvForPrint).join("\n")}\n`);
     return 0;
@@ -385,7 +388,11 @@ export async function runSandboxedWithStdin(
   /** Carries this run's exact resolved command/pins to a read-only metadata follow-up. */
   onResolvedCommand?: (command: string[], checks: readonly ExecutableCheck[], options: SandboxOptions | undefined) => void,
   /** The adapter's stderr stop rule (process-stderr-stop.ts). */
-  stderrStop?: import("./process-stderr-stop.js").StderrStopRule
+  stderrStop?: import("./process-stderr-stop.js").StderrStopRule,
+  /** The version check that runs beside the agent (launch/version-check.ts). */
+  stopWhen?: Promise<string | null>,
+  /** When the time limit began (LaunchOptions). */
+  timeoutStartedAt?: number
 ): Promise<RunResult> {
   const workdir = validateWorkingDirectory(cwd) ?? process.cwd();
   assertNoProjectScodePolicy(workdir);
@@ -433,6 +440,7 @@ export async function runSandboxedWithStdin(
   const env = buildSandboxEnv(extraEnv, effectiveSandboxOptions);
   reportSandboxLoginStore(scodeCmd, effectiveSandboxOptions, printSandbox, undefined, undefined, extraEnv ?? process.env);
   for (const name of envOmissions) delete env[name];
+  if (!printSandbox) agentStarts();
   if (printSandbox) {
     // One argument per line, control characters escaped per argument
     // (escapeArgvForPrint), so a multi-line prompt argument cannot read as
@@ -467,9 +475,10 @@ export async function runSandboxedWithStdin(
     stdinInput: stdinData,
     stdinRepeats: stdinRepeats === true,
     stdinFile: stdinRepeats === "file",
-    timeoutMs,
+    ...timeLeft(timeoutMs, timeoutStartedAt),
     stdoutSink,
     stderrStop,
+    stopWhen,
     onSignaled: async () => { try { publishState(); } finally { await onSignaled?.(); } },
     // The same pin the assert above applied: the runner's own pre-spawn
     // re-stat compares this launch's resolutions, never the process-wide

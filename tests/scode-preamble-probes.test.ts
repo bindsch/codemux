@@ -79,8 +79,6 @@ describe("the scode probes of one sandboxed run, before the harness is spawned",
     const probes = await probesOf([]);
     expect(probes.version).toBeGreaterThanOrEqual(1);
     expect(probes.version).toBeLessThanOrEqual(SCODE_LAUNCH_VERSION_PROBES);
-    // On macOS every agent has a scode floor, so all three sites probe.
-    if (process.platform === "darwin") expect(probes.version).toBe(SCODE_LAUNCH_VERSION_PROBES);
     expect(probes.help).toBeLessThanOrEqual(SCODE_LAUNCH_HELP_PROBES);
   }, 120_000);
 

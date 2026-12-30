@@ -6,9 +6,19 @@
  */
 import { finishSignaledRun } from "./process-runner-signals.js";
 import { signalReportsSettled } from "./process-signal.js";
-import { internalBoundMs, internalBoundsMs, type BoundsReader } from "./throttle.js";
 
-export const FORCE_KILL_DELAY_MS = 2_000;
+/** How long every harness gets between SIGTERM and SIGKILL. A harness can be
+ * refreshing its login when it is told to stop, and a kill in the middle can
+ * log the user out; Claude Code waits about 2 s for that. 8 s is also what a
+ * run at background priority had before. With 1 s for the pipes and 2 s each
+ * for the cleanup and the receipt a stop takes at most 13 s, and about 9 s when
+ * only the harness is slow. The test suite, whose
+ * fakes ignore SIGTERM on purpose, shortens it for its own process. */
+export const FORCE_KILL_DELAY_MS =
+  (globalThis as { __codemuxTestKillDelayMs?: number }).__codemuxTestKillDelayMs ?? 8_000;
+/** What codemux's own cleanup gets after a run that was stopped: closing an
+ * experiment's protocol, and the adapter cleanup with the call receipt. */
+export const CLEANUP_GRACE_MS = 2_000;
 // After a timeout's SIGKILL escalation, how much longer to keep reading the
 // captured pipes before abandoning them. A descendant no signal can reach
 // (orphaned into another process group before the first snapshot) may hold
@@ -28,27 +38,34 @@ export const BRIDGE_CLOSE_ABANDON_MS = FORCE_KILL_DELAY_MS + 3 * PIPE_GIVE_UP_MS
 // force-kill delay, the pipe give-up, the protocol cleanup's grace, and
 // the interruption receipt's grace), plus a second of margin so a peer
 // that used every deadline still runs its last continuation first.
-export const SIGNALED_PEER_WAIT_MS = FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS + 2 * FORCE_KILL_DELAY_MS + 1_000;
-/** The grace waits in force: the constants above, scaled when codemux
- * itself runs throttled (src/throttle.ts). A child of a throttled codemux
- * is throttled too and needs the longer grace to shut down. Call sites
- * read these, never the raw constants (tests/throttle.test.ts enforces
- * it). The experiment bridge, relay and server read them too, so the
- * bridge's abandonment stays later than the runner's and the server's
- * cleanup under every factor, as it does without scaling. */
-export const forceKillDelayMs = (): number => internalBoundMs(FORCE_KILL_DELAY_MS);
-export const pipeGiveUpMs = (): number => internalBoundMs(PIPE_GIVE_UP_MS);
-export const bridgeCloseAbandonMs = (): number => internalBoundMs(BRIDGE_CLOSE_ABANDON_MS);
-export const signaledPeerWaitMs = (): number => internalBoundMs(SIGNALED_PEER_WAIT_MS);
-/** The waits one termination arms, from one reading of the throttle factor:
- * SIGTERM to SIGKILL, and SIGTERM to abandoning the pipes. One termination
- * reads this once. Separate reads can straddle the move to background
- * priority: a 2 s grace deadline beside an 8 s SIGKILL timer ends the
- * descendant grace wait before SIGKILL is sent. */
-export const terminationBounds = (bounds: BoundsReader = internalBoundsMs): { forceKillMs: number; giveUpMs: number } => {
-  const [forceKillMs, giveUpMs] = bounds(FORCE_KILL_DELAY_MS, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
-  return { forceKillMs, giveUpMs };
-};
+export const SIGNALED_PEER_WAIT_MS = FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS + 2 * CLEANUP_GRACE_MS + 1_000;
+const LATE_REASON_MS = 1_000;
+
+/** The reason to fail a run that has just ended, when it is known or comes
+ * within a second; else null. */
+export async function lateReason(reason: Promise<string | null>): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([reason, new Promise<null>((resolve) => { timer = setTimeout(resolve, LATE_REASON_MS, null); })]);
+  } finally { clearTimeout(timer); }
+}
+
+/** The reason not to start at all: one that is known already. */
+export const knownReason = (reason: Promise<string | null> | undefined): Promise<string | null> | null =>
+  reason === undefined ? null : Promise.race([reason, Promise.resolve(null)]);
+
+/** Fails a result that looks like a success, for a reason that came last. */
+export function failLate(result: { success: boolean; exitCode: number; stderr: string } | null | undefined, reason: string | null): void {
+  if (reason === null || !result?.success) return;
+  result.success = false;
+  result.exitCode = 1;
+  result.stderr += `${result.stderr && !result.stderr.endsWith("\n") ? "\n" : ""}${reason}\n`;
+}
+
+/** The result of a run whose command was not started. */
+export const notStarted = (stderr: string, exitCode: number): { stdout: string; stderr: string; exitCode: number; success: false } =>
+  ({ stdout: "", stderr, exitCode, success: false });
+
 /** The runner's own line for a timeout, as it stands in the run's stderr. */
 export const timeoutDiagnostic = (timeoutMs: number): string => `Error: agent timed out after ${timeoutMs}ms\n`;
 

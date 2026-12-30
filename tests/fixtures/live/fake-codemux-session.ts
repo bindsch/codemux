@@ -192,7 +192,7 @@ if (refuseBeforeEvents) {
 }
 
 // The line handleUnexpectedError prints for a probe that timed out twice.
-const probeTimeoutLine = `Error: ${new VersionProbeTimeoutError(value("-a") ?? "fixture", "/fixture/bin/harness", 10_000, 30_000).message}\n`;
+const probeTimeoutLine = `Error: ${new VersionProbeTimeoutError(value("-a") ?? "fixture", "/fixture/bin/harness", 10_000).message}\n`;
 const probeTimesOut: Record<string, boolean> = {
   "probe-timeout": !callerArm && hermetic && resume === undefined,
   "probe-timeout-noisy": !callerArm && hermetic && resume === undefined,

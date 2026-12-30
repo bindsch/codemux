@@ -104,8 +104,8 @@ export function remedyFor(
           // version on every harness (assertSupportedHarnessVersion:
           // `minimumOverride` refuses as `unknownVersion: "refuse"` does).
           (context.refusesUnknownVersion === true
-            ? "A launch retries the probe once and exits 75 if that also times out"
-            : "A launch retries the probe once. If that also times out, `codemux run` warns and continues, " +
+            ? "A launch exits 75 when its own probe times out too"
+            : "When a launch's own probe times out too, `codemux run` warns and continues, " +
               "and `codemux session` exits 75 (it needs the version to check its session floor)")
         );
       }
@@ -134,9 +134,7 @@ export function remedyFor(
     case "QUOTA-LOW":
       return "wait for the reset time in the row; or --quota-ceiling <n> for one run; route to a harness with headroom (usagemux snapshot)";
     case "QUOTA-UNREADABLE":
-      return agent === "claude"
-        ? "add quota: { timeoutSeconds: 60 } to ~/.config/codemux/config.yaml"
-        : null;
+      return `usagemux snapshot --client ${agent} asks the provider now; doctor and a launch use the stored reading (usagemux 1.3.0 or newer)`;
     case "USAGEMUX-MISSING":
       return "brew install bindsch/tap/usagemux";
     case "USAGEMUX-UNREADABLE":

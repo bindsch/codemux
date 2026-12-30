@@ -22,15 +22,11 @@ export const MAX_RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 // The termination timing constants, the signal exit code, and the signaled
 // exit tail live in process-runner-exit.ts (split at the 500-line cap, review
 // round 401, item 2); re-exported here so every existing import path is unchanged.
-export {
-  BRIDGE_CLOSE_ABANDON_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE,
-  bridgeCloseAbandonMs, forceKillDelayMs, pipeGiveUpMs,
-} from "./process-runner-exit.js";
+export { BRIDGE_CLOSE_ABANDON_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS, SIGNAL_EXIT_CODE } from "./process-runner-exit.js";
 import {
-  forceKillDelayMs,
-  pipeGiveUpMs, terminationBounds,
+  CLEANUP_GRACE_MS, FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS,
   SIGNAL_EXIT_CODE,
-  signaledPeerWaitMs, timeoutDiagnostic, exitSignaledRun,
+  SIGNALED_PEER_WAIT_MS, failLate, knownReason, lateReason, notStarted, timeoutDiagnostic, exitSignaledRun,
 } from "./process-runner-exit.js";
 
 export const TIMEOUT_EXIT_CODE = 124;
@@ -93,18 +89,23 @@ export interface CapturedCommandOptions {
   /** The adapter's `stdinFromFile`: stdin is an unnamed regular file holding `stdinInput` (process-stdin-file.ts). */
   stdinFile?: boolean;
   timeoutMs?: number;
-  /** Consumes stdout incrementally instead of capturing it whole; stderr is
-   * captured normally either way. */
+  /** Consumes stdout incrementally instead of capturing it whole. */
   stdoutSink?: StdoutSink;
   /** One-shot probes only: complete stdout permits success at the deadline. */
   outputComplete?: (stream: "stdout" | "stderr", output: string, ended: boolean) => boolean;
   /** Shown the child's stderr line by line (stderrStopScanner); a reason stops
    * this run's own process group and fails the run with it (process-stderr-stop.ts). */
   stderrStop?: StderrStopRule;
+  /** Ends the run with exit 1 and the reason when it resolves to one, also a second after its end. */
+  stopWhen?: Promise<string | null>;
+  /** The time limit a timeout message names, when `timeoutMs` is what was left of it. */
+  statedTimeoutMs?: number;
+  /** The limit was used up before the start: a timeout, and nothing runs. */
+  expired?: boolean;
   /** Called when a signal to codemux stops the run, right before the
    * runner exits 143. Await adapter cleanup and write the call receipt,
    * since the launch path never resumes. Rejections and waits beyond
-   * FORCE_KILL_DELAY_MS are reported without replacing the signal exit. */
+   * CLEANUP_GRACE_MS are reported without replacing the signal exit. */
   onSignaled?: () => void | Promise<void>;
   /** This launch's own executable resolutions, forwarded to the pre-spawn
    * re-stat: a path with a check re-stats against that identity alone —
@@ -125,21 +126,17 @@ export async function runCapturedCommand(
   options: CapturedCommandOptions
 ): Promise<RunResult> {
   if (
-    command.length === 0 ||
-    typeof command[0] !== "string" ||
-    command[0].length === 0 ||
-    command.some(
-      (argument) => typeof argument !== "string" || argument.includes("\0")
-    )
-  ) {
-    throw new Error("command must contain non-NUL string arguments");
-  }
+    typeof command[0] !== "string" || command[0].length === 0 ||
+    command.some((argument) => typeof argument !== "string" || argument.includes("\0"))
+  ) throw new Error("command must contain non-NUL string arguments");
   const timeoutMs = options.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
   validateTimeout(timeoutMs);
+  if (options.expired) return { ...notStarted(timeoutDiagnostic(options.statedTimeoutMs ?? timeoutMs), TIMEOUT_EXIT_CODE), timedOut: true };
+  const refused = options.stopWhen && await knownReason(options.stopWhen);
+  if (refused) return notStarted(`${refused}\n`, 1);
   if (options.outputComplete && options.stdoutSink) throw new Error("outputComplete cannot be combined with stdoutSink");
-  // A signaled command is still terminating its tree and exits codemux
-  // when it has: a child started now would outlive that exit in its own
-  // process group, so nothing starts (review round 169).
+  // A signaled command exits codemux once its tree has ended; a child
+  // started now would outlive that exit (review round 169).
   if (signalShutdownPending()) await neverSettles;
   const useProcessGroup = process.platform !== "win32";
   // The keychain-home check runs before the executable re-check, so no file
@@ -155,9 +152,8 @@ export async function runCapturedCommand(
   let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
   let forceKillDeadline = 0;
   let giveUpTimer: ReturnType<typeof setTimeout> | null = null;
-  // A Ctrl-C or SIGTERM aimed at codemux is forwarded to the child's whole
-  // process group and the run completes normally, so exit handlers (a
-  // hermetic home's cleanup) still see the child gone.
+  // A signal to codemux goes to the child's whole process group and the run
+  // completes normally, so exit handlers still see the child gone.
   let signaled = false;
   let captureFailed = false;
   let protocolAborted = false;
@@ -174,9 +170,7 @@ export async function runCapturedCommand(
   // Only the bounded termination deadline abandons the child exit wait.
   let giveUpExit: () => void = () => {};
   const exitGiveUp = new Promise<void>((resolve) => { giveUpExit = resolve; });
-  // Null until the spawn returned. No handler can run inside the
-  // synchronous stretch that installs it and spawns, but the handler
-  // checks anyway, so the type says what the code does (review round 169).
+  // Null until the spawn returned (review round 169).
   let target: TerminationTarget | null = null;
   let terminationStarted = false;
   const terminateRun = (): void => {
@@ -191,15 +185,14 @@ export async function runCapturedCommand(
     // Arm forced reaping before protocol code can throw; the server gets
     // SIGTERM before the harness, so it stops accepting work first.
     if (firstTermination) {
-      const { forceKillMs, giveUpMs } = terminationBounds(); // one read: the three waits agree
-      forceKillDeadline = performance.now() + forceKillMs;
+      forceKillDeadline = performance.now() + FORCE_KILL_DELAY_MS;
       if (!cleanupStarted) {
-        forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), forceKillMs);
+        forceKillTimer = setTimeout(() => signalProcess(tree, "SIGKILL", "tree"), FORCE_KILL_DELAY_MS);
         giveUpTimer = setTimeout(() => {
           pipesAbandoned = true;
           giveUpReads();
           giveUpExit(); tree.proc.unref?.(); // a child still there must not keep codemux running
-        }, giveUpMs);
+        }, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
       }
     }
     try { options.stdoutSink?.terminateProtocol?.({ timedOut }); }
@@ -214,7 +207,7 @@ export async function runCapturedCommand(
   let expireProtocolGrace: () => void = () => {};
   const protocolGrace = new Promise<void>((resolve) => { expireProtocolGrace = resolve; });
   const armProtocolGrace = (): void => {
-    if (closingProtocol) protocolGraceTimer ??= setTimeout(expireProtocolGrace, forceKillDelayMs());
+    if (closingProtocol) protocolGraceTimer ??= setTimeout(expireProtocolGrace, CLEANUP_GRACE_MS);
   };
   const onSignal = (): void => {
     if (signaled) return;
@@ -246,8 +239,9 @@ export async function runCapturedCommand(
           streamName === "stdout" ? options.stdoutSink : undefined,
           () => ({ timedOut, aborted: captureFailed || signaled }),
           (output, ended) => {
-            if (terminationStarted || signaled || captureFailed) return;
+            if (signaled || captureFailed) return;
             if (options.outputComplete) outputCompleted = options.outputComplete(streamName, output, ended);
+            if (terminationStarted) return;
             if (streamName === "stderr" && (stopReason = stopScan(output)) !== null) terminateRun();
           }
         ),
@@ -259,11 +253,8 @@ export async function runCapturedCommand(
     }
   };
 
-  // Handlers and count before the spawn (review round 169): until the
-  // first process.on there is no handler at the operating-system level,
-  // so a signal in that window took the default action and left the
-  // detached child running, and the private-directory handlers saw zero
-  // active commands and exited codemux for it.
+  // Handlers and count before the spawn (review round 169): a signal before
+  // the first process.on took the default action and left the child running.
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   process.on("SIGHUP", onSignal);
@@ -308,6 +299,15 @@ export async function runCapturedCommand(
     throw error;
   }
   const proc = spawned;
+  let stopCode = STDERR_STOP_EXIT_CODE;
+  let knownStop: string | null = null;
+  void options.stopWhen?.then((reason) => {
+    knownStop = reason;
+    if (reason === null || terminationStarted || leaderExit !== undefined) return;
+    stopReason = reason;
+    stopCode = 1;
+    terminateRun();
+  });
   const leaderExited = proc.exited.then((code) => {
     leaderExit = code;
     return code;
@@ -334,9 +334,8 @@ export async function runCapturedCommand(
         options.cwd
       );
     } catch (error) {
-      // The child is live when the write or start() throws: the same
-      // termination a signal gets (SIGTERM, the promised grace, a
-      // tree-wide SIGKILL), wait for the exit, then fail the run.
+      // The child is live when the write or start() throws: it gets the
+      // termination a signal gets, then the run fails.
       abortCapture();
       await waitForDescendantsGrace(target, forceKillDeadline);
       signalProcess(target, "SIGKILL", "tree");
@@ -359,7 +358,7 @@ export async function runCapturedCommand(
     const stdinGiveUpTimer = setTimeout(() => {
       stdinOrphan = true;
       giveUpStdin();
-    }, pipeGiveUpMs());
+    }, PIPE_GIVE_UP_MS);
     try {
       await Promise.race([stdin.settled(), exitGiveUp, stdinGiveUp]);
     } finally {
@@ -370,16 +369,13 @@ export async function runCapturedCommand(
     if (stdin.failed()) throw new CapturedRunFailure(stdin.error());
     const captureError = firstCaptureError;
     if (captureError instanceof OutputLimitError) {
-      // Both streams can fail past the limit in one run; the failure
-      // result keeps each stream's own partial output (process-capture.ts).
+      // The failure result keeps each stream's own partial output (process-capture.ts).
       const failure = captureLimitFailure(captureError, stdoutResult, stderrResult);
       firstError = new CapturedRunFailure(captureError);
       return failureResult = failure;
     }
     if (captureError) {
-      // The command ran and a stream failed to capture: the marker carries
-      // that fact to the launch path, whose failure receipt depends on it
-      // (review ul8).
+      // The marker tells the launch path that the command ran: its failure receipt depends on it.
       throw new CapturedRunFailure(captureError);
     }
 
@@ -396,13 +392,19 @@ export async function runCapturedCommand(
     // The diagnostic starts its own line: a child whose last stderr line
     // had no newline would otherwise share it (review round 265).
     const captured = stderrResult.value ?? "";
+    if (options.stopWhen && stopReason === null && !timedOut && !signaled) {
+      stopReason = await lateReason(options.stopWhen);
+      if (stopReason !== null) stopCode = 1;
+    }
     const separated = captured === "" || captured.endsWith("\n") ? captured : `${captured}\n`;
     const leaderCode = leaderExit ?? exitCode;
     const probeSucceeded = stoppingCompletedLeader && !signaled;
+    // A probe can answer and exit while the deadline's signals are on their way: that is no timeout.
+    if (timedOut && options.outputComplete && outputCompleted && leaderExit === 0) timedOut = false;
     const result = {
       stdout: stdoutResult.value ?? "",
       stderr: timedOut
-        ? `${separated}${timeoutDiagnostic(timeoutMs)}${abandonedNote}${stdinOrphanNote}`
+        ? `${separated}${timeoutDiagnostic(options.statedTimeoutMs ?? timeoutMs)}${abandonedNote}${stdinOrphanNote}`
         : signaled
           ? `${separated}Error: agent interrupted by a signal\n`
           : stopReason !== null ? `${separated}${stopReason}\n`
@@ -410,13 +412,13 @@ export async function runCapturedCommand(
             ? `${separated}${stdinOrphanNote}`
             : captured,
       exitCode: timedOut ? TIMEOUT_EXIT_CODE : signaled ? SIGNAL_EXIT_CODE
-        : stopReason !== null ? STDERR_STOP_EXIT_CODE : probeSucceeded ? 0 : leaderCode,
+        : stopReason !== null ? stopCode : probeSucceeded ? 0 : leaderCode,
       success: !timedOut && !signaled && stopReason === null && (leaderCode === 0 || probeSucceeded),
       ...(timedOut ? { timedOut: true as const } : {}),
       ...(probeSucceeded ? { stoppedAfterOutput: true as const } : {}),
     };
     if (timedOut) {
-      firstError = new CapturedRunFailure(`agent timed out after ${timeoutMs}ms`);
+      firstError = new CapturedRunFailure(`agent timed out after ${options.statedTimeoutMs ?? timeoutMs}ms`);
       failureResult = result;
     }
     completedResult = result;
@@ -435,15 +437,12 @@ export async function runCapturedCommand(
       signalProcess(target, "SIGKILL", "tree");
       treeEnded = true;
     }
-    // Protocol cleanup can fail (a full recording disk): the runner's own
-    // timers are cleared first. A protocol abort's diagnosis is never replaced.
+    // Protocol cleanup can fail (a full recording disk). A protocol abort's diagnosis is never replaced.
     firstError ??= protocolAborted ? new CapturedRunFailure("protocol capture aborted") : undefined;
     let cleanupNote: string | undefined;
     try {
       closingProtocol = true;
-      // Every close is bounded, a normal exit's too: the run timeout is
-      // cleared by now, so a protocol close that never settled after a
-      // clean exit held the command open forever (review round 322).
+      // Every close is bounded, a normal exit's too: the run timeout is cleared by now (review round 322).
       armProtocolGrace();
       const closed = (async () => { await options.stdoutSink?.closeProtocol?.(); return true; })();
       if (!(await Promise.race([closed, protocolGrace.then(() => false)]))) {
@@ -459,6 +458,7 @@ export async function runCapturedCommand(
     } finally {
       closingProtocol = false;
       if (protocolGraceTimer) clearTimeout(protocolGraceTimer);
+      failLate(completedResult, knownStop); // one that came while the run was closed
       if (signaled) {
         let cleanupDeadline: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -467,7 +467,7 @@ export async function runCapturedCommand(
             new Promise<never>((_, reject) => {
               cleanupDeadline = setTimeout(() => reject(new Error(
                 "adapter cleanup and interruption receipt remain incomplete after the signal cleanup grace"
-              )), forceKillDelayMs());
+              )), CLEANUP_GRACE_MS);
             }),
           ]);
         }
@@ -492,7 +492,7 @@ export async function runCapturedCommand(
       if (signaled) console.error(`Note: ${terminationNote}`);
     }
     if (signaled) {
-      await exitSignaledRun({ cleanupNote, peerWaitMs: signaledPeerWaitMs() });
+      await exitSignaledRun({ cleanupNote, peerWaitMs: SIGNALED_PEER_WAIT_MS });
     }
     if (firstError && !failureResult) throw firstError;
     if (protocolAborted && !failureResult) throw new CapturedRunFailure("protocol capture aborted");

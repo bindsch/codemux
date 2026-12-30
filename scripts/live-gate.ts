@@ -16,7 +16,7 @@ import { gateQuotaDecisions } from "./live-gate/quota.js";
 import { contractsAfterPool, runContractColumn, runUsageCheck, stampCodemuxVersion, type ContractRow, type UsageCheck } from "./live-gate/contracts.js";
 import { formatReport, gateFailed, type ReportInput } from "./live-gate/report.js";
 import { ProbeRunner, isDefaultCodemux } from "./live-gate/runner.js";
-import { parseOptions, withoutRunSlotLimit } from "./live-gate/options.js";
+import { parseOptions } from "./live-gate/options.js";
 import { discoverCandidate } from "./live-gate/candidate.js";
 import { createReportDirectory, runProbes } from "./live-gate/run.js";
 import { sessionHarnessFacts } from "./live-gate/aliases.js";
@@ -94,7 +94,7 @@ export const CHECKOUT_VERSION = (() => {
 export async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
   const directory = createReportDirectory(join(ROOT, "scratch"));
-  const runner = new ProbeRunner(withoutRunSlotLimit(process.env));
+  const runner = new ProbeRunner();
   // Before the probe pool starts, a signal ends the gate at once with the
   // signal's conventional code (the discovery, contract, and usage
   // subprocesses are bounded and die with the process); during the pool the

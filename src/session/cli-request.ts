@@ -34,7 +34,7 @@ import { SESSION_AGENTS } from "./cli-agents.js";
 import { assertHarnessHomePassEnv, validateHarnessHome } from "./harness-home.js";
 import { harnessHomeBlockedPaths } from "../launch/harness-home-sandbox.js";
 import { assertRebindCwd } from "./rebind-cwd.js";
-import { defaultShutdownGraceMs } from "./shutdown-grace.js";
+import { DEFAULT_SHUTDOWN_GRACE_MS } from "./shutdown-grace.js";
 import { asUsage, assertResumeIdShape, parseOptionalTimeout, usageError } from "./cli-usage.js";
 
 /** The commander options `codemux session` delivers to its action. */
@@ -287,8 +287,8 @@ export function resolveSessionRequest(
   // outer catch's exit 1 (review live5).
   const permissionTimeoutMs =
     parseOptionalTimeout(options.permissionTimeout, "--permission-timeout") ?? 300_000;
-  // Not given: the default, scaled when codemux itself runs throttled. Given: used as it is.
-  const shutdownGraceMs = options.shutdownGrace === undefined ? defaultShutdownGraceMs()
+  // Not given: the default.
+  const shutdownGraceMs = options.shutdownGrace === undefined ? DEFAULT_SHUTDOWN_GRACE_MS
     : parseOptionalTimeout(options.shutdownGrace, "--shutdown-grace") ?? 30_000; // the same default as shutdown-grace.ts
 
   // A resume without `-m` keeps the recorded model: codemux passes it again,

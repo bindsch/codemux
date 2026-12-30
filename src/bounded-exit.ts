@@ -4,10 +4,8 @@
  * system call does not exit on it, and a pipe another process still holds
  * does not close. Each wait here therefore ends by its own timer.
  */
-import { internalBoundMs } from "./throttle.js";
 
-/** How long a killed child is given to be reaped, before `internalBoundMs`
- * scales it for a codemux at background priority. */
+/** How long a killed child is given to be reaped. */
 export const EXIT_GIVE_UP_MS = 5_000;
 
 export interface BoundedExit<T> {
@@ -30,7 +28,7 @@ export function boundedExit<T>(exited: Promise<T>, unsettled: () => T, child: { 
   exited.then(end, end);
   return {
     exited: Promise.race([exited, abandoned]),
-    killed(giveUpMs = internalBoundMs(EXIT_GIVE_UP_MS)) {
+    killed(giveUpMs = EXIT_GIVE_UP_MS) {
       if (settled || timer !== undefined) return;
       timer = setTimeout(() => { child.unref?.(); giveUp(unsettled()); }, giveUpMs);
     },

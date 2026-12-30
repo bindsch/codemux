@@ -32,7 +32,7 @@ export const limit = (sessions: number, deadlineMs: number = SESSION_DEADLINE_MS
 
 /** The sentence the fake's child prints for an agent, without `Error: `. */
 export const sentence = (agent: string): string =>
-  new VersionProbeTimeoutError(agent, "/fixture/bin/harness", 10_000, 30_000).message;
+  new VersionProbeTimeoutError(agent, "/fixture/bin/harness", 10_000).message;
 
 /** Resolved when the last withFake body has ended and its spies are gone. */
 let lastBody: Promise<void> = Promise.resolve();

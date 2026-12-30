@@ -48,8 +48,6 @@ export interface RunContext {
   sandboxLoginStoreDenied?: boolean;
   /** Paths only: builders and cleanup must perform no artifact I/O. */
   printOnly?: boolean;
-  /** The launch holds a run slot: the agent gets CODEMUX_RUN_SLOTS=0. */
-  runSlotHeld?: boolean;
   /** Installed version from the compatibility probe; absent or null when unknown. */
   harnessVersion?: string | null;
   /** Agy private HOME for every sandboxed run; mode also selects native stream handling. */

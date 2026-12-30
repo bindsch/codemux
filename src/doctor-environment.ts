@@ -14,7 +14,6 @@ import {
 } from "./cli-runtime.js";
 import { extractScodeVersion, SCODE_DARWIN_FLOOR_REASON, SCODE_VERSION_TIMEOUT_MS, scodeLaunchFloor } from "./cli-runtime/scode.js";
 import { compareVersions } from "./harness-compatibility.js";
-import { internalBoundMs } from "./throttle.js";
 import { remedyFor } from "./doctor-remedies.js";
 import type { EnvironmentRow, HarnessRow, RowSeverity } from "./doctor-model.js";
 import { resolveTrustedExecutable } from "./executable-security.js";
@@ -86,7 +85,7 @@ export const readScodeFacts = async (
       cwd: workdir,
       env: process.env as unknown as Record<string, string>,
       // The launch gate's own limit: doctor must not call broken a scode a launch accepts.
-      timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS), scodeProbe: true, // a version probe prepares no HOME
+      timeoutMs: SCODE_VERSION_TIMEOUT_MS, scodeProbe: true, // a version probe prepares no HOME
     }, (output) => extractScodeVersion(output) !== null);
     const output = `${result.stdout}\n${result.stderr}`.trim();
     if (!result.success) {
@@ -156,12 +155,7 @@ export const aliasRow = (config: CodemuxConfig): EnvironmentRow => {
 
 export const quotaDetail = (config: CodemuxConfig): string => {
   if (config.quota === false) return "quota gate disabled";
-  const timeout = config.quota.timeoutSeconds;
-  // A per-agent map spells its entries (review round 50: `[object Object]`).
-  const spelled = typeof timeout === "number"
-    ? `${timeout} s`
-    : Object.entries(timeout).map(([agent, seconds]) => `${agent} ${seconds} s`).join(", ");
-  return `ceiling ${config.quota.minRemainingPercent}%, weekly warn ${config.quota.weeklyWarnUsedPercent}%, timeout ${spelled}`;
+  return `ceiling ${config.quota.minRemainingPercent}%, weekly warn ${config.quota.weeklyWarnUsedPercent}%`;
 };
 
 /** One trivial sandboxed command, the same probe CI's scode contract
@@ -184,7 +178,7 @@ export const probeScodeNamespace = async (
       // 162, finding 4): an ambient SCODE_ACCOUNT_FILE must not turn a
       // diagnostic probe into a write to the path it names.
       env: withoutAmbientScodeEnv(process.env as unknown as Record<string, string>),
-      timeoutMs: internalBoundMs(10_000),
+      timeoutMs: 10_000,
     });
     if (result.success) return "pass";
     const output = `${result.stdout}\n${result.stderr}`;

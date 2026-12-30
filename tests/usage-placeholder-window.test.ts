@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { gateOnResult } from "../src/quota-gate.js";
+import { gateOnResult } from "./helpers/quota-gate.js";
 import { formatUsageSnapshot, parseUsageSnapshot } from "../src/usage-protocol.js";
 import { POLICY, captureWarnings, refusal, result, window } from "./helpers/quota-gate.js";
 
@@ -40,9 +40,8 @@ describe("the placeholder window field of usagemux 1.0.1", () => {
     expect(() => parseUsageSnapshot(snapshot([{ ...measured, placeholder: null }]))).toThrow("placeholder must be a boolean");
     expect(() => parseUsageSnapshot(snapshot([{ ...measured, placeholder: true }])))
       .toThrow("a placeholder window must report null percentages");
-    // Any other unknown window field is still refused.
-    expect(() => parseUsageSnapshot(snapshot([{ ...measured, synthetic: true }])))
-      .toThrow("usage window contains unknown field 'synthetic'");
+    // A field a newer usagemux adds does not make the reading unreadable.
+    expect(() => parseUsageSnapshot(snapshot([{ ...measured, synthetic: true }]))).not.toThrow();
   });
 
   test("the text form prints an unmeasured window as unknown", () => {

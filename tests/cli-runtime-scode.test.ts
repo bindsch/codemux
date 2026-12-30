@@ -211,7 +211,7 @@ describe("CLI runtime scode resolution and gating", () => {
     try {
       // 5 s was the limit through 2.0.9: a loaded machine refused every sandboxed launch.
       await expect(assertCompatibleScode(scode, dir, {}, "0.6.0", "linux")).resolves.toBe("0.6.11");
-      const refused = assertCompatibleScode(scode, dir, {}, "0.6.0", "linux", 200);
+      const refused = assertCompatibleScode(scode, dir, { ASKED: "again" }, "0.6.0", "linux", 200);
       await expect(refused).rejects.toThrow("could not verify scode version (requires 0.6.0 or newer): `scode --version` did not answer within 200ms");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -222,7 +222,7 @@ describe("CLI runtime scode resolution and gating", () => {
     const doctor = readFileSync(join(import.meta.dir, "..", "src", "doctor-environment.ts"), "utf8");
     const probes = doctor.split("\n").filter((line) => line.includes("scodeProbe: true"));
     expect(probes).toHaveLength(1);
-    expect(probes[0]).toContain("timeoutMs: internalBoundMs(SCODE_VERSION_TIMEOUT_MS),");
+    expect(probes[0]).toContain("timeoutMs: SCODE_VERSION_TIMEOUT_MS,");
     expect(SCODE_VERSION_TIMEOUT_MS).toBe(30_000);
   });
 

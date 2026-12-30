@@ -466,7 +466,7 @@ describe("CLI - Configuration recovery", () => {
     const dir = mkdtempSync(join(tmpdir(), "codemux-invalid-config-"));
     const configDir = join(dir, "codemux");
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(join(configDir, "config.yaml"), "default_agent: codex\n");
+    writeFileSync(join(configDir, "config.yaml"), "defaultAgent: nobody\n");
     try {
       const env = { XDG_CONFIG_HOME: dir, PATH: minimalPath() };
       const help = await runCli(["--help"], env);
@@ -477,11 +477,11 @@ describe("CLI - Configuration recovery", () => {
       // A config error is doctor's own exit lane (2), ahead of any row.
       expect(doctor.exitCode).toBe(2);
       expect(doctor.stdout).toContain("config: invalid:");
-      expect(doctor.stdout).toContain("unknown configuration key");
+      expect(doctor.stdout).toContain("invalid defaultAgent 'nobody'");
 
       const run = await runCli(["run", "-p", "test"], env);
       expect(run.exitCode).not.toBe(0);
-      expect(run.stderr).toContain("unknown configuration key");
+      expect(run.stderr).toContain("invalid defaultAgent 'nobody'");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

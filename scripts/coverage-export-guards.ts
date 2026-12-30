@@ -46,6 +46,7 @@ export const TYPE_ONLY_FILES = new Set([
 export const CHILD_ONLY_FILES = new Set([
   "src/index.ts",
   "scripts/check-bun-version.ts",
+  "scripts/check-launch.ts",
   "scripts/check-scode-version.ts",
   "scripts/live-gate.ts",
 ]);

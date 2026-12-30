@@ -1,3 +1,4 @@
+import { recordTrustedParent, upkeepUnder, type RemoveOld } from "../safe-remove.js";
 import { sessionIdPattern } from "./id-pattern.js";
 import { featureFloor } from "../harness-contracts.js";
 /**
@@ -305,7 +306,7 @@ export function createAiderSessionHistory(
   assertOwnedHistoryChain(historyPath, true);
   mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
   assertOwnedHistoryChain(historyPath);
-  if (sweep) sweepStaleSessionDirs(dirname(sessionDir), holdStateOf);
+  if (sweep) upkeepUnder(recordTrustedParent(dirname(sessionDir)), (remove) => sweepStaleSessionDirs(dirname(sessionDir), remove, holdStateOf));
   writeFileSync(historyPath, "", { mode: 0o600, flag: "wx" });
 }
 
@@ -351,6 +352,7 @@ function sessionDirAgeMs(sessionDir: string): number | null {
  * moves on, and the operator learns why. */
 function sweepStaleSessionDirs(
   sessionsDir: string,
+  remove: RemoveOld,
   holdStateOf?: (id: string) => SessionHold
 ): void {
   let entries: string[];
@@ -366,7 +368,7 @@ function sweepStaleSessionDirs(
     const age = sessionDirAgeMs(path);
     if (age === null || age < STALE_SESSION_DIR_MS) continue;
     try {
-      rmSync(path, { force: true, recursive: true });
+      remove(path);
     } catch (error) {
       const detail = error instanceof Error ? `: ${error.message}` : "";
       console.error(`codemux: could not remove the stale aider session directory ${path}${detail}`);

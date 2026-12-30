@@ -4,12 +4,12 @@
  * audit-round-2 window-kind rules live in
  * tests/quota-gate-window-kinds.test.ts and the option parsing in
  * tests/quota-gate-options.test.ts; the fake-usagemux integration paths in
- * tests/quota-gate-usagemux.test.ts; the launch-command refusals in
+ * tests/launch-quota.test.ts; the launch-command refusals in
  * tests/quota-gate-cli.test.ts and tests/quota-gate-session.test.ts.
  */
 
 import { describe, expect, test } from "bun:test";
-import { gateOnResult } from "../src/quota-gate.js";
+import { gateOnResult } from "./helpers/quota-gate.js";
 import { formatResetTime } from "../src/usage-protocol.js";
 import { POLICY, captureWarnings, refusal, result, window } from "./helpers/quota-gate.js";
 

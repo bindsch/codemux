@@ -163,6 +163,7 @@ describe("CLI - Signals", () => {
   }, 30_000); // the runner grants the tree its grace period before returning
 });
 
+// `check` waits for a version that is not stored; `run` reads it beside the agent.
 describe("CLI - Signals during the version probe", () => {
   test("a SIGTERM during the harness version probe stops codemux instead of launching", async () => {
     const pidDir = mkdtempSync(join(tmpdir(), "codemux-signal-probe-"));
@@ -173,7 +174,7 @@ describe("CLI - Signals during the version probe", () => {
     });
     try {
       const proc = Bun.spawn(
-        [join(import.meta.dir, "..", "bin", "codemux"), "run", "-a", "claude", "--no-sandbox", "--auto", "high", "-p", "test"],
+        [join(import.meta.dir, "..", "bin", "codemux"), "check", "-a", "claude", "--no-sandbox", "--auto", "high"],
         {
           cwd: join(import.meta.dir, ".."),
           stdout: "pipe",

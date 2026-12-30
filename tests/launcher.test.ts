@@ -247,9 +247,20 @@ describe("bin/codemux bun resolution", () => {
     // BusyBox stat takes the GNU format (review round 25, edges 1), and so
     // does uutils, Ubuntu 26.04's /usr/bin/stat (CI run 42681779732).
     expect(text).toContain('*"GNU coreutils"*|*"uutils coreutils"*|*BusyBox*|*oybox*)');
-    expect(text.match(/"\$stat_tool" -L -f '%u %Sp' "\$1" 2>\/dev\/null/g)).toHaveLength(1);
-    expect(text.match(/"\$stat_tool" -L -c '%u %A' "\$1" 2>\/dev\/null/g)).toHaveLength(1);
+    expect(text.match(/"\$stat_tool" -L -f '%u %Sp' "\$@" 2>\/dev\/null/g)).toHaveLength(1);
+    expect(text.match(/"\$stat_tool" -L -c '%u %A' "\$@" 2>\/dev\/null/g)).toHaveLength(1);
     expect(text).not.toContain("&& return 0");
+  });
+
+  test("a trusted start runs few programs before bun", () => {
+    // Regression (2026-12-29): the checks ran about 30 programs one after
+    // another, and under load `codemux --version` took over a minute.
+    const bin = fakeBunDirectory(0o755);
+    const traced = Bun.spawnSync(["/bin/sh", "-x", LAUNCHER, "arg"], { cwd: process.cwd(), env: { PATH: bin } });
+    expect(traced.stdout.toString()).toContain("FAKE-BUN-RAN");
+    const programs = traced.stderr.toString().split("\n").filter((line) => /^\++ \/\S*\/(stat|id|readlink) /.test(line));
+    // id, the tools, and bun with its folders; GNU stat is asked its dialect.
+    expect(programs.length).toBeLessThanOrEqual(process.platform === "darwin" ? 3 : 4);
   });
 
   test("the trust-checking tools resolve from a fixed location list, never PATH (round 17, edges 3)", () => {

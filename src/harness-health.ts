@@ -17,12 +17,11 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { gateOnResult } from "./quota-gate.js";
+import { gateOutcomeOnResult } from "./quota-gate.js";
 import { ALLOWED_CREDENTIAL_ENV } from "./environment.js";
 import { readUtf8FileBounded } from "./file-io.js";
 import { claudeLoginDirectory } from "./claude-login.js";
 import type { AgentId, QuotaPolicy } from "./types.js";
-import { UsageRefusalError } from "./validation.js";
 import type { UsageSnapshot } from "./usage-protocol.js";
 
 // The version-verdict half of this module lives in harness-health-version.ts
@@ -390,11 +389,9 @@ export function piLoginState(home: string, environment: NodeJS.ProcessEnv): Logi
   return auth;
 }
 
-/** What the quota gate would do with one usagemux result, without
- * spending or refusing: `gateOnResult` in a dry mode. The gate's own
- * warnings are captured instead of printed, and its refusal is returned
- * as the verdict rather than thrown (audit D6: the machine check's usage
- * row says what a launch would do). */
+/** What the quota rule says about one usagemux result (audit D6: the machine
+ * check's usage row). `refuse`, a name older than the rule, means that a
+ * window which bounds every call is below the configured percent. */
 export type DryGateAction = "proceed" | "warn" | "refuse";
 
 export interface DryGateVerdict {
@@ -408,20 +405,7 @@ export function dryGateOnResult(
   result: UsageSnapshot["results"][number],
   policy: QuotaPolicy
 ): DryGateVerdict {
-  const lines: string[] = [];
-  const original = console.error;
-  console.error = (...values: unknown[]) => {
-    lines.push(values.map(String).join(" "));
-  };
-  try {
-    gateOnResult(agent, result, policy);
-  } catch (error) {
-    if (error instanceof UsageRefusalError) {
-      return { action: "refuse", lines: [...lines, error.message] };
-    }
-    throw error;
-  } finally {
-    console.error = original;
-  }
-  return { action: lines.length > 0 ? "warn" : "proceed", lines };
+  const { refusal, notes } = gateOutcomeOnResult(agent, result, policy);
+  if (refusal !== null) return { action: "refuse", lines: [...notes, refusal] };
+  return { action: notes.length > 0 ? "warn" : "proceed", lines: [...notes] };
 }

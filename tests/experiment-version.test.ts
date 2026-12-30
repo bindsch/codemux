@@ -44,25 +44,15 @@ const answer = (stdout: string, timedOut = false) => ({ stdout, stderr: "", exit
 
 // Review of 2026-12-28, round 6: one timeout became a null version, which the
 // release pin refused as "unreadable" with exit 1.
-test("a probe that timed out is tried once more under three times the bound, and then exits 75", async () => {
+test("a probe that timed out exits 75, with no second try", async () => {
   const env = fake({ gemini: "exit 7" });
-  for (const second of [answer("0.60.0\n"), answer("", true)]) {
-    const bounds: number[] = [];
-    const replies = [answer("", true), second];
-    const probe = spyOn(outputProbe, "runOutputProbe").mockImplementation((async (_command: string[], options: { timeoutMs: number }) => {
-      bounds.push(options.timeoutMs);
-      return replies.shift();
-    }) as never);
-    try {
-      const read = await readUncontractedHarnessVersion("gemini", "gemini", undefined, env).then((value) => value, (error: unknown) => error);
-      expect(bounds).toHaveLength(2);
-      expect(bounds[1]).toBe(bounds[0]! * 3);
-      if (second.timedOut) {
-        expect(read).toBeInstanceOf(VersionProbeTimeoutError);
-        expect((read as VersionProbeTimeoutError).exitCode).toBe(75);
-      } else expect(read).toBe("0.60.0");
-    } finally { probe.mockRestore(); }
-  }
+  const probe = spyOn(outputProbe, "runOutputProbe").mockImplementation((async () => answer("", true)) as never);
+  try {
+    const read = await readUncontractedHarnessVersion("gemini", "gemini", undefined, env).then((value) => value, (error: unknown) => error);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(read).toBeInstanceOf(VersionProbeTimeoutError);
+    expect((read as VersionProbeTimeoutError).exitCode).toBe(75);
+  } finally { probe.mockRestore(); }
 });
 
 test("the version of a binary that was replaced while it was probed is unknown", async () => {

@@ -7,6 +7,12 @@
 import { needsCodexNoToolsCatalog } from "../codex-no-tools.js";
 import type { RunRequest } from "../types.js";
 
+/** Whether the harness itself enforces a limit of this request, which the
+ * sandbox does not: which tools it offers, and whether it uses the web. A
+ * release codemux refuses may ignore it, so the version comes first. */
+export const harnessEnforcesLimit = (request: Pick<RunRequest, "tools" | "web">): boolean =>
+  request.web === false || (request.tools !== undefined && request.tools !== "default");
+
 /** Whether `request` runs only on a version that was read: the native
  * tool-free catalog of Codex (assertCodexNoToolsCatalogVersion) and Cline's
  * tool inventory (assertClineToolVersion). */

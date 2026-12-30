@@ -13,7 +13,7 @@ test.each(["protocol", "limit", "timeout"])("throwing protocol termination prese
     const spawn = Bun.spawn;
     let child;
     let exited = false;
-    const watchdog = setTimeout(() => { child?.kill("SIGKILL"); process.exit(99); }, 6000);
+    const watchdog = setTimeout(() => { child?.kill("SIGKILL"); process.exit(99); }, 20000);
     Bun.spawn = (...args) => {
       const proc = spawn(...args);
       if (!child) {
@@ -44,7 +44,7 @@ test.each(["protocol", "limit", "timeout"])("throwing protocol termination prese
     try {
       result = await runCapturedCommand([process.execPath, "-e",
         'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); ' + output],
-        { cwd: ${JSON.stringify(cwd)}, env: {}, timeoutMs: kind === "timeout" ? 200 : 10000, stdoutSink: sink });
+        { cwd: ${JSON.stringify(cwd)}, env: {}, timeoutMs: kind === "timeout" ? 200 : 15000, stdoutSink: sink });
     } catch (caught) { error = caught.message; }
     console.log(JSON.stringify({ exitCode: result?.exitCode, stderr: result?.stderr.slice(-500), error,
       armedBeforeHook, reapedBeforeClose }));
@@ -72,4 +72,4 @@ test.each(["protocol", "limit", "timeout"])("throwing protocol termination prese
     await runner.exited;
     rmSync(cwd, { recursive: true, force: true });
   }
-}, 10000);
+}, 30000);

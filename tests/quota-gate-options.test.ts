@@ -7,7 +7,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { gateOnResult, parseQuotaCeilingOption, quotaTimeoutSecondsFor, resolveQuotaGate } from "../src/quota-gate.js";
+import { parseQuotaCeilingOption, resolveQuotaGate } from "../src/quota-gate.js";
+import { gateOnResult } from "./helpers/quota-gate.js";
 import { POLICY, captureWarnings, result, window } from "./helpers/quota-gate.js";
 
 describe("quota gate options", () => {
@@ -46,14 +47,6 @@ describe("quota gate options", () => {
     );
   });
 
-  test("quotaTimeoutSecondsFor resolves the agent's map entry, then the default (audit round 2, B2)", () => {
-    // One number covers every agent; a map names agents per agent and
-    // `default` fills the rest (config validation requires it).
-    expect(quotaTimeoutSecondsFor(POLICY, "claude")).toBe(15);
-    const mapped = { ...POLICY, timeoutSeconds: { default: 60, claude: 90 } };
-    expect(quotaTimeoutSecondsFor(mapped, "claude")).toBe(90);
-    expect(quotaTimeoutSecondsFor(mapped, "codex")).toBe(60);
-  });
 
   test("a ceiling value is judged even under a disabled gate (round 11, contracts 3)", () => {
     // A bad option value is the caller's mistake whatever the switch

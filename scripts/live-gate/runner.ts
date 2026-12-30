@@ -7,7 +7,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ReadableStreamDefaultReader } from "node:stream/web";
 import { signalProcess } from "../../src/process-runner.js";
-import { terminationBounds } from "../../src/process-runner-exit.js";
+import { FORCE_KILL_DELAY_MS, PIPE_GIVE_UP_MS } from "../../src/process-runner-exit.js";
 import { createTerminationTarget, waitForDescendantsGrace, type TerminationTarget } from "../../src/process-tree.js";
 import { isQuotaRefusalTrailer, providerQuotaRefusal } from "./quota.js";
 import { spawnGuarded } from "../../src/guarded-spawn.js";
@@ -25,8 +25,8 @@ const LAUNCH_LINE = new RegExp(
   `^(?:(?:Running with|Starting(?: a session with)?|Checking) (?:${AGENT_IDS.join("|")})(?: \\(.*\\))?|` +
   "Hermetic probe \\(planted code word [^)]+\\))\\.\\.\\.$"
 );
-/** Printed after the launch line: the run waits for a slot, or runs without one. */
-const SLOT_LINE = /^codemux: (?:all \d+ run slots are in use; waiting for one |run slots are unavailable \()/;
+/** Printed after the launch line: where the time before the agent went. */
+const SLOW_START_LINE = /^codemux: slow start: /;
 
 export const DEFAULT_CODEMUX = join(ROOT, "bin/codemux");
 
@@ -214,15 +214,14 @@ export class ProbeRunner {
     const stop = (message: string): void => {
       if (reason) return;
       reason = message;
-      const { forceKillMs, giveUpMs } = terminationBounds(); // one read: the three waits agree
-      deadline = performance.now() + forceKillMs;
-      killTimer = setTimeout(() => signalProcess(target, "SIGKILL", "tree"), forceKillMs);
+      deadline = performance.now() + FORCE_KILL_DELAY_MS;
+      killTimer = setTimeout(() => signalProcess(target, "SIGKILL", "tree"), FORCE_KILL_DELAY_MS);
       giveUpTimer = setTimeout(() => {
         void stdoutReader.cancel().catch(ignoreRejection);
         void stderrReader.cancel().catch(ignoreRejection);
         giveUpExit();
         proc.unref(); // a child still there must not keep the gate running
-      }, giveUpMs);
+      }, FORCE_KILL_DELAY_MS + PIPE_GIVE_UP_MS);
       signalProcess(target, "SIGTERM", "tree");
     };
     this.active.set(target, stop);
@@ -326,7 +325,7 @@ export class ProbeRunner {
       const line = pendingLine;
       pendingLine = "";
       const trimmed = line.trim();
-      if (trimmed === "" || SLOT_LINE.test(trimmed)) return;
+      if (trimmed === "" || SLOW_START_LINE.test(trimmed)) return;
       if (LAUNCH_LINE.test(trimmed)) {
         stderr = "";
         previousLine = "";

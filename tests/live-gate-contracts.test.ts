@@ -246,7 +246,7 @@ test("the usage check fails a snapshot that does not validate against the protoc
   });
   expect(wrongShape.status).toBe("FAIL");
   expect(wrongShape.detail).toContain("usagemux protocol 1 snapshot");
-  expect(wrongShape.detail).toContain("unknown field 'ok'");
+  expect(wrongShape.detail).toContain("unsupported usagemux protocol version");
   const wrongVersion = await runUsageCheck("codemux", {
     which: () => "/bin/usagemux",
     readVersion: current,

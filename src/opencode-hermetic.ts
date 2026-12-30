@@ -32,6 +32,7 @@
  * idempotent finalize through the context, so the two agree).
  */
 
+import { upkeep } from "./upkeep.js";
 import { linkAccountKeychain } from "./darwin-keychain-home.js";
 import {
   closeSync,
@@ -213,7 +214,7 @@ export function createOpencodeHermeticHome(
   // parent with a symlink, pointing the sweep's rm elsewhere; the record
   // also lets the finalizer revalidate the parent (src/safe-remove.ts).
   const parentRecord = recordTrustedParent(parent);
-  sweepStaleHomes(parent, parentRecord);
+  upkeep(() => sweepStaleHomes(parent, parentRecord));
   // A parent the sweep found swapped kept its entries and reported; the
   // new home must not be made through the replacement (review round 295).
   assertTrustedParentUnchanged(parentRecord, "the hermetic home parent");

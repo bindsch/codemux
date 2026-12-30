@@ -32,7 +32,6 @@ import {
   type MachineCheckReport,
 } from "./doctor-model.js";
 import { resolveQuotaGate } from "./quota-gate.js";
-import { internalBoundMs } from "./throttle.js";
 import { readUsagemuxVersion } from "./usage.js";
 import type { CodemuxConfig } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
@@ -84,11 +83,11 @@ export async function runMachineCheck(
   const pkg = readPackageFacts();
   const selected = validateAgentFilter(flags.only, flags.skip);
   // `--timeout` is the caller's and is used as given. The default is an
-  // internal bound: a throttled codemux scales it (src/throttle.ts).
+  // internal bound.
   const timeoutMs =
     flags.timeoutSeconds !== undefined
       ? doctorTimeoutMs(flags.timeoutSeconds)
-      : internalBoundMs(VERSION_VERDICT_PROBE_TIMEOUT_MS);
+      : VERSION_VERDICT_PROBE_TIMEOUT_MS;
 
   const environment: Record<string, MachineCheckReport["environment"][string]> = {};
   environment.config =
@@ -185,8 +184,6 @@ export async function runMachineCheck(
 // the check's public surface.
 export { probeScodeNamespace } from "./doctor-environment.js";
 export {
-  usageClientTimeoutSeconds,
-  USAGE_CLIENT_TIMEOUT_SECONDS,
   validateAgentFilter,
 } from "./doctor-model.js";
 export type {

@@ -174,13 +174,13 @@ test("probe G's reply must end with the marker on its own line; text before it d
   const directories = { codex: gateDirectory(codexGood), kimi: gateDirectory(kimiGood), claude: gateDirectory(claudeGood), zai: gateDirectory(claudeGood) };
   try {
     for (const [agent, directory] of Object.entries(directories) as [keyof typeof directories, string][]) {
-      for (const reply of [MARKER, `${MARKER}\n`, `${CODEX_HEADER}\n${MARKER}`, `${KIMI_HEADER}${MARKER}`,
+      for (const reply of [MARKER, `${MARKER}\n`, `${CODEX_HEADER}\n${MARKER}`, `${CODEX_HEADER}${MARKER}`, `${KIMI_HEADER}${MARKER}`,
         // Codex, live 2026-12-29: the recording was right, the reply had a sentence first.
         `I\u2019ll call the tool with \`gate\`.\n\n${CODEX_HEADER}\n${MARKER}`]) {
         expect(verifyExperimentEcho(reply, MARKER, agent, directory)).toBeNull();
       }
-      for (const reply of ["", "WRONG-MARKER", `${CODEX_HEADER}${MARKER}`, `${KIMI_HEADER}WRONG-MARKER`, `${MARKER} is what it said`, `${MARKER}\nDone.`]) {
-        expect(verifyExperimentEcho(reply, MARKER, agent, directory)).toContain("the last line of stdout is not the marker");
+      for (const reply of ["", "WRONG-MARKER", `${KIMI_HEADER}WRONG-MARKER`, `${MARKER} is what it said`, `${MARKER}\nDone.`]) {
+        expect(verifyExperimentEcho(reply, MARKER, agent, directory)).toContain("stdout does not end with the marker");
       }
     }
   } finally {
@@ -204,7 +204,7 @@ test("probe G proves delivery from the recording, and fails without it (finding 
     { label: "opencode delivered the bare marker as content", agent: "opencode", recording: relayDelivered([{ type: "text", text: MARKER }]), reply: MARKER, failure: "" },
     { label: "opencode delivered text is not the bare marker", agent: "opencode", recording: relayDelivered([{ type: "text", text: "WRONG" }]), reply: MARKER, failure: "is not the bare marker" },
     { label: "claude recording without its SDK block", agent: "claude", recording: relayDelivered([{ type: "text", text: MARKER }]), reply: MARKER, failure: "is not the bare marker" },
-    { label: "a reply without the marker", agent: "codex", recording: codexGood, reply: "WRONG-MARKER", failure: "the last line of stdout is not the marker" },
+    { label: "a reply without the marker", agent: "codex", recording: codexGood, reply: "WRONG-MARKER", failure: "stdout does not end with the marker" },
     { label: "no recording at all", agent: "claude", reply: MARKER, failure: "holds no experiment recording" },
     { label: "a comparison that found the result changed", agent: "claude", recording: recording(
       { kind: "model_tool_result", tool_use_id: "t1", block: { type: "tool_result", content: MARKER } },

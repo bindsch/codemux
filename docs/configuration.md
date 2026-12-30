@@ -21,7 +21,6 @@ models:
   my-alias:
     claude: sonnet
     droid: claude-sonnet-5
-runSlots: 8
 quota:
   minRemainingPercent: 10
   weeklyWarnUsedPercent: 50
@@ -31,8 +30,8 @@ quota:
 ```
 
 The UTF-8 YAML file is limited to 1 MiB. Its only top-level keys are
-`defaultAgent`, `defaults`, `models`, `quota`, `runSlots`, `sandboxLoginStore`, and `sandboxNoLoginStore`. An empty file uses defaults. The default
-agent is `claude`. Unknown keys, invalid types, invalid agents, malformed YAML,
+`defaultAgent`, `defaults`, `models`, `quota`, `sandboxLoginStore`, and `sandboxNoLoginStore`. A key that codemux does not know, here or under `quota`, is ignored, and a command that starts an agent prints one line that names it. An unknown key with "sandbox" in its name still fails, because a misspelled one could open what it was meant to close. An empty file uses defaults. The default
+agent is `claude`. Invalid types, invalid agents, malformed YAML,
 and oversized files fail commands that need configuration. Help, version, and
 `doctor` remain available for recovery.
 
@@ -50,23 +49,20 @@ as a literal model name. `codemux doctor` lists effective alias names and agents
 
 ## Quota gate policy
 
-The `quota` key configures the pre-launch quota gate
+The `quota` key configures the quota check
 ([quota and subscription usage](quota.md#quota-gate)) that `run`, `check`,
-`tui`, and `session` apply. An absent key means the defaults below;
-`quota: false` disables the gate globally. Settings merge over the defaults
+`tui`, and `session` make. An absent key means the defaults below;
+`quota: false` turns it off. Settings merge over the defaults
 per field. `minRemainingPercent` and `weeklyWarnUsedPercent` are numbers from
-0 to 100. `timeoutSeconds` is an integer number of seconds from 1 to 300
-(0 and fractions are refused: the gate hands the value to the process runner
-as milliseconds, and an invalid one must fail the launch, not disable the
-gate); it is one number for every agent or a per-agent map whose `default`
-key carries the fallback and whose other keys are agent IDs. The default is
-60 seconds: a provider that answers slower than that is treated as unreadable,
-and slow providers have measured around 31 seconds. `spendsFrom` maps an
+0 to 100 and decide when a launch prints a warning. `timeoutSeconds` is an
+integer number of seconds from 1 to 300 (0 and fractions are refused); it is
+one number for every agent or a per-agent map whose `default`
+key carries the fallback and whose other keys are agent IDs. It
+is accepted and not used: nothing waits for a usage reading. `spendsFrom` maps an
 agent to the usagemux client whose subscription its launches actually spend
 from — `spendsFrom: { opencode: claude }` gates an opencode launch on
 claude's windows — with unknown agents or invalid clients refused at load.
-Per-invocation flags `--quota-ceiling` and `--no-quota-gate` override
-the config for one launch. The gate measures the agent's native account; a
+`--quota-ceiling` replaces `minRemainingPercent` for one launch. `--no-quota-gate` turns the check off for one launch. The check measures the agent's native account; a
 validated provider override in force for the agent
 (`CODEMUX_<AGENT>_PROVIDER_*` with a base URL, on a harness that carries
 overrides) routes the spend elsewhere, so the gate does not apply and codemux
@@ -74,88 +70,17 @@ prints one stderr line saying so.
 
 ## Run slots
 
-`runSlots` caps how many `codemux run` launches this user runs at once on the
-machine, across every caller: an integer from 1 to 256. Absent means no cap.
-Before it launches, a run takes one of that many slot files under an
-exclusive `flock` and holds it until the launch ends. The files live in
-`~/Library/Application Support/codemux/run-slots/` on macOS, under the
-account's home from the user database. On Linux they live in
-`codemux-run-slots/` in the user's runtime directory (`/run/user/<uid>`, on
-local disk) when it exists and is the user's own. Otherwise they live in
-`~/.local/state/codemux/run-slots/<host name>/`, under the account's home from
-`/etc/passwd` or, for a user who is not listed there, from `getent passwd`.
-With neither, a capped run warns and launches without the cap. No other user
-can create either directory first. The location does not follow `$HOME` or an
-XDG variable, so runs with a private HOME share the same pool. The host name
-keeps a home directory shared over NFS from joining several hosts into one
-pool. systemd removes the runtime directory when the user's last login
-session ends, so runs that continue after it no longer count toward the cap;
-where that matters, or where the home directory is slow or full, name a
-directory on local disk with `CODEMUX_RUN_SLOT_DIR` (below) in every caller.
-(A macOS account whose home is on a network volume would share the pool; that
-setup is not supported for the cap.)
-On Linux the lock comes from glibc's `libc.so.6` or, on musl systems such
-as Alpine, from `libc.so`. Windows has no `flock`: there every capped run warns that slots are
-unavailable and launches without the cap. The cap itself comes from the
-configuration the caller reads, which follows `$HOME`: a caller whose
-private home has no configuration with `runSlots` (and no
-`CODEMUX_RUN_SLOTS`) is not capped. The kernel drops the lock when the process
-dies, so a crashed run never keeps a slot.
+codemux does not limit how many runs go on at once, and no run waits for
+another. The number is limited by the machine's memory and by the providers.
+A program that starts many runs sets its own limit, as `cmx` does.
 
-When every slot is taken, the run prints one stderr line and waits. The wait
-counts against `--timeout`: the launch gets only the time left, and a run
-with no time left exits 124 without launching. As on any run, codemux's own
-preparation between that point and the harness's start (such as the
-sandbox's version probe, which has its own bound) is outside `--timeout`, so
-a run that waited ends no later than the same run without the cap would. Under `--result-json` that
-run prints codemux's own envelope, since no harness ran:
-`{"is_error": true, "result": null, "codemux": {...}}`, whose `codemux` block
-has every field of a harness run's block (`model`, `model_alias` and `labels`
-as requested, the others null or empty, `truncated: false`), with
-`failure_code: "run_slot_timeout"` and `timeout_seconds` set to the timeout.
-When the slot came in time but the quota check after the wait used the rest
-of the timeout, the code is `preflight_timeout` and stderr says so.
-The harness version is checked before the wait, with its usual timeout. A
-run that waited then compares the harness binary with the one it checked
-(inode, size, and modification time); when it changed or disappeared, as
-during an upgrade, the run is refused (exit 64) and can simply be started
-again to check the new version.
-A run that waited checks the quota gate again before it launches, since
-another run may have spent the headroom meanwhile. That check takes a new
-reading: it skips codemux's own snapshot cache and sets
-`USAGEMUX_CACHE_TTL=0` so usagemux 1.2.0+ skips its shared cache (older
-usagemux has none and ignores the variable). The query, including up to
-3 s for stopping a usagemux that does not exit, ends within the run's time
-left, and usagemux's provider timeout leaves its usual 5 s for setup and
-shutdown inside that. With under 9 s left, the run warns and keeps the
-earlier check. A run
-whose slot files failed also checks again, since the failure may have come
-after a wait.
-`--print-sandbox` takes
-no slot and prints the command of a run that holds one. `session`, `tui`, and `check` are not capped.
-
-While a run holds a slot, it exports `CODEMUX_RUN_SLOTS=0` to its agent, so
-a `codemux run` the agent starts is not capped and cannot wait for the slot
-its own parent holds. The variable is passed through `--keep-env`, so
-`--sandbox-scrub-env` and scode's untrusted preset keep it (an scode too
-old for `--keep-env` drops it, and a nested run there waits for a slot).
-
-The directory is created with mode 0700, and one owned by another user is
-refused. Slot files are opened without following links and must be regular
-files. When the slot files cannot be used, the run prints a warning and
-launches without the cap.
-
-`CODEMUX_RUN_SLOTS` overrides the key for one caller: an integer from 1 to
-256, or `0` or `off` for no cap. An empty value is the same as unset. Any
-other value is refused.
-
-`CODEMUX_RUN_SLOT_DIR` puts the slot files in another directory, which must
-be an absolute path (a relative one is refused). Runs that name the same
-directory share one pool; tests use it to stay out of the user's real pool.
-codemux creates that directory with mode 0700 when it is missing but never
-changes the mode of one that exists: an existing directory with any other
-mode is treated as unusable (a warning and an uncapped launch). The default
-directory, by contrast, is repaired to 0700.
+Versions 2.3.0 to 2.3.6 had such a limit. The `runSlots` key is still accepted
+with any value and ignored; a command that starts an agent prints one line
+about it. The variables `CODEMUX_RUN_SLOTS` and `CODEMUX_RUN_SLOT_DIR` are
+ignored without a line. The lock files that those versions left in
+`~/Library/Application Support/codemux/run-slots/` (macOS),
+`/run/user/<uid>/codemux-run-slots/` or
+`~/.local/state/codemux/run-slots/` can be deleted.
 
 ## Defaults and precedence
 

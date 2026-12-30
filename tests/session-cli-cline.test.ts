@@ -74,7 +74,9 @@ describe("CLI - cline sessions over synthetic ACP", () => {
     const r = rig();
     try {
       const env = { ...r.env, ...r.override };
-      const first = await oneTurn(["--hermetic"], env, "one");
+      const cwd = join(r.root, "work"); // the repository itself has an AGENTS.md
+      mkdirSync(cwd);
+      const first = await oneTurn(["--hermetic", "--cwd", cwd], env, "one");
       expect(first.exitCode).toBe(0);
       const id = String(first.completed.session_id);
       const configs = () => r.read("calls.jsonl").filter((call) => call.argv.includes("--acp"))
@@ -85,7 +87,7 @@ describe("CLI - cline sessions over synthetic ACP", () => {
       expect(first0).toMatch(/[/]\.codemux-hermetic[/]run-[^/]+[/]\.cline$/);
       const settled = join(first0!, "..", "..", `session-${id}`);
       expect(existsSync(settled)).toBe(true);
-      const second = await oneTurn(["--hermetic", "--resume", id, "--final"], env, "two");
+      const second = await oneTurn(["--hermetic", "--cwd", cwd, "--resume", id, "--final"], env, "two");
       expect(second.exitCode).toBe(0);
       expect(second.completed.session_id).toBe(id);
       expect(configs()[1]).toBe(join(settled, ".cline"));

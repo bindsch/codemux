@@ -38,8 +38,8 @@ export {
 /** A harness stdout line over this is a tier-3 fatal (design §4.2). */
 export const MAX_HARNESS_LINE_BYTES = 16 * 1024 * 1024;
 
-import { defaultShutdownGraceMs, sessionPipeGiveUpMs } from "./shutdown-grace.js";
-export { DEFAULT_SHUTDOWN_GRACE_MS, defaultShutdownGraceMs } from "./shutdown-grace.js";
+import { DEFAULT_SHUTDOWN_GRACE_MS, PIPE_GIVE_UP_MS } from "./shutdown-grace.js";
+export { DEFAULT_SHUTDOWN_GRACE_MS } from "./shutdown-grace.js";
 /** 128 + SIGTERM, the process runner's convention for a signaled stop. */
 export { SESSION_SIGNAL_EXIT_CODE } from "./shutdown-kill.js";
 
@@ -142,7 +142,7 @@ export class SessionProcess {
     ) {
       throw new Error("command must contain non-NUL string arguments");
     }
-    this.graceMs = options.graceMs ?? defaultShutdownGraceMs();
+    this.graceMs = options.graceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
     this.onLine = options.onLine; this.onBytes = options.onBytes;
     this.onStdoutEnd = options.onStdoutEnd;
     this.onFatal = options.onFatal;
@@ -478,7 +478,7 @@ export class SessionProcess {
       signalProcess(this.target, "SIGKILL", "tree");
       // The tree is dead; give whatever still holds stdout a moment to
       // close it, then abandon the readers so settled always resolves.
-      const giveUpMs = sessionPipeGiveUpMs(); // one read: the timer and the writer's wait agree
+      const giveUpMs = PIPE_GIVE_UP_MS; // one read: the timer and the writer's wait agree
       const giveUpTimer = setTimeout(() => this.giveUpReads(), giveUpMs);
       await Promise.all([readsDone, this.writer.settled(giveUpMs)]);
       clearTimeout(giveUpTimer);

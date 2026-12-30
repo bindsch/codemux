@@ -34,6 +34,7 @@
  * docs/isolation.md).
  */
 
+import { upkeep } from "./upkeep.js";
 import { randomBytes } from "node:crypto";
 import {
   lstatSync,
@@ -146,7 +147,7 @@ export function writeKimiNoToolsFile(brandHome: string, printOnly = false): Kimi
   // parent still fails the write itself, and the finalizer revalidates the
   // same record by device and inode (review round 104).
   const parentRecord: TrustedParentRecord = recordTrustedParent(parent);
-  sweepStaleFiles(parent, parentRecord);
+  upkeep(() => sweepStaleFiles(parent, parentRecord));
   // A parent the sweep found swapped kept its entries and reported; this
   // run's own file must not be written through the replacement either
   // (the run-directory parent's rule, review round 295).

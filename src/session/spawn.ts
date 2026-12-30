@@ -11,6 +11,7 @@
  * environment this builds match `run`'s for the same request.
  */
 
+import { agentStarts } from "../startup-timing.js";
 import { attachProviderNet, previewProviderNet } from "../provider-net.js";
 import { guardChildKeychainHomes } from "../darwin-keychain-home.js";
 import {
@@ -263,6 +264,7 @@ export async function spawnSessionChild(
  * tree has settled (src/kimi-auth-state.ts). No lock is held meanwhile:
  * any other child, and a plain Kimi run, starts with no wait. */
 function spawnWithKimiState(processOptions: SessionProcessOptions, originalCommand: readonly string[]): SessionProcess {
+  agentStarts();
   const state = beginKimiPrivateState(originalCommand, processOptions.env, processOptions.cwd);
   try {
     const child = new SessionProcess(processOptions);

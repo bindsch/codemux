@@ -104,24 +104,20 @@ function replaceStdin(value: unknown): () => void {
 const RUN = ["run", "--no-sandbox", "--auto", "high", "-a", "claude"];
 
 describe("the run command in process", () => {
-  test("a capped run launches on the real clock and the real request checks", async () => {
-    // Regression (review round 11): the slot code passed fractional
-    // milliseconds from performance.now(), which the process runner
-    // refuses, so every capped run failed before launching. The other
-    // slot tests inject integer clocks and a fake launch.
-    // The pool is a private directory (review round 12): the default one
-    // is the operator's real pool, whose busy slots could stall this test.
+  test("the run-slot variables of older versions change nothing and print nothing", async () => {
     const pool = mkdtempSync(join(tmpdir(), "codemux-slots-"));
     const previous = { slots: process.env.CODEMUX_RUN_SLOTS, dir: process.env.CODEMUX_RUN_SLOT_DIR };
-    process.env.CODEMUX_RUN_SLOTS = "4";
-    process.env.CODEMUX_RUN_SLOT_DIR = join(pool, "slots");
     try {
-      const outcome = await runCommand([...RUN, "--timeout", "30", "-p", "test"]);
-      expect(outcome.stderr).not.toContain("must be an integer");
-      expect(outcome.stderr).not.toContain("launching without the cap");
-      expect(outcome.exitCode).toBe(0);
-      expect(outcome.stdout).toBe("OK\n");
-      expect(readdirSync(join(pool, "slots"))).toEqual(["slot-0.lock"]);
+      // The second value was refused (exit 64) while the variable was read.
+      for (const slots of ["1", "invalid"]) {
+        process.env.CODEMUX_RUN_SLOTS = slots;
+        process.env.CODEMUX_RUN_SLOT_DIR = join(pool, "slots");
+        const outcome = await runCommand([...RUN, "--timeout", "30", "-p", "test"]);
+        expect(outcome.exitCode).toBe(0);
+        expect(outcome.stdout).toBe("OK\n");
+        expect(outcome.stderr).not.toContain("slot");
+      }
+      expect(readdirSync(pool)).toEqual([]);
     } finally {
       for (const [name, value] of [["CODEMUX_RUN_SLOTS", previous.slots], ["CODEMUX_RUN_SLOT_DIR", previous.dir]] as const) {
         if (value === undefined) delete process.env[name];

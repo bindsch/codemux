@@ -8,7 +8,7 @@
  */
 
 import { deprecationText } from "./deprecations.js";
-import { isWeekly, quotaTimeoutSecondsFor, snapshotFreshnessIssue } from "./quota-gate.js";
+import { isWeekly, snapshotFreshnessIssue } from "./quota-gate.js";
 import type { BaseAdapter } from "./adapters/base.js";
 import { scodeBelowFloor } from "./doctor-environment.js";
 import { compareVersions } from "./harness-compatibility.js";
@@ -30,13 +30,13 @@ import { providerOverrideEnvNames, readProviderOverride } from "./provider-overr
 import { remedyFor } from "./doctor-remedies.js";
 import {
   notInstalledRow,
-  usageClientTimeoutSeconds,
   type HarnessRow,
   type MachineCheckState,
   type RowSeverity,
 } from "./doctor-model.js";
 import type { ScodeFacts } from "./doctor-environment.js";
-import { doctorUsageBudget, fetchUsageSnapshot } from "./usage.js";
+import { MAX_READING_AGE_MS, readingAgeMs } from "./launch-quota.js";
+import { fetchUsageSnapshot } from "./usage.js";
 import { escapeForTerminal, formatUsagePercent } from "./usage-protocol.js";
 import type { AgentId, CodemuxConfig, QuotaPolicy } from "./types.js";
 
@@ -184,6 +184,8 @@ export const windowLine = (result: UsageSnapshotResult): string => {
   return parts.length > 0 ? parts.join("; ") : "no window reported";
 };
 
+const STORED_READ_LIMIT_MS = 60_000;
+
 const usageOutcome = async (
   agent: AgentId,
   policy: QuotaPolicy | null,
@@ -195,66 +197,25 @@ const usageOutcome = async (
   // whose window it reads.
   const client = (policy?.spendsFrom?.[agent] ?? agent) as AgentId;
   const prefix = client === agent ? "" : `spends from ${client}: `;
-  // The query waits the longer of the gate's configured timeout and the
-  // client's known answer time, so the numbers are read; the verdict then
-  // says what a launch would do: an answer that arrived after the
-  // configured budget is a timeout at launch, so the gate warns and
-  // proceeds ungated (review round 44), never QUOTA-LOW.
-  // The budget is the launching agent's entry (quotaTimeoutSecondsFor at
-  // launch keys on the agent, not the mapped client; review round 45).
-  // A launch accepts an answer that lands inside its shutdown grace after
-  // the policy timeout (src/usage.ts), so the row's budget is the same sum
-  // (review round 54). The grace is for usagemux to end, not for the
-  // provider to answer: at launch usagemux itself gives up on the provider
-  // at the configured timeout. A query that ran under the client's longer
-  // time cannot tell the two apart, so an answer inside the grace is then
-  // reported as one a launch may not get. The process bound is the query's
-  // timeout plus the grace, as at launch (doctorUsageBudget in src/usage.ts).
-  const budget = doctorUsageBudget(
-    policy === null ? null : quotaTimeoutSecondsFor(policy, agent),
-    usageClientTimeoutSeconds(client)
-  );
-  const { configuredSeconds, launchBudgetSeconds } = budget;
-  const startedAt = Date.now();
   try {
-    const snapshot = await fetchUsageSnapshot([client], budget.queryMs, undefined, undefined, { processCapMs: budget.processMs });
-    const elapsed = (Date.now() - startedAt) / 1_000;
-    const seconds = elapsed.toFixed(1);
-    if (configuredSeconds !== null && launchBudgetSeconds !== null && elapsed > launchBudgetSeconds) {
-      // The entry a launch reads is the launching agent's (review round 52).
-      const remedy = `raise quota.timeoutSeconds for ${agent} above ${Math.ceil(elapsed)} s in the configuration`;
-      return {
-        line: `${prefix}read in ${seconds} s, past the gate's ${configuredSeconds} s budget (plus its ${budget.graceSeconds} s grace): a launch proceeds ungated [${seconds} s]`,
-        verdict: "warn",
-        readable: false,
-        detail: [remedy],
-        accountFingerprint: null,
-        accountPresent: false,
-      };
-    }
-    if (configuredSeconds !== null && elapsed > configuredSeconds && budget.queryMs > configuredSeconds * 1_000) {
-      return {
-        line: `${prefix}read in ${seconds} s, past the ${configuredSeconds} s a launch gives usagemux: a launch may proceed ungated [${seconds} s]`,
-        verdict: "warn",
-        readable: false,
-        detail: [`raise quota.timeoutSeconds for ${agent} above ${Math.ceil(elapsed)} s in the configuration`],
-        accountFingerprint: null,
-        accountPresent: false,
-      };
-    }
+    // The reading a launch uses. A live one took up to four minutes per
+    // agent on a loaded Mac (2026-12-29).
+    const snapshot = await fetchUsageSnapshot([client], STORED_READ_LIMIT_MS, undefined, undefined, true);
     // The launch gate treats a stale or future-dated snapshot as unreadable
     // and proceeds; so does this row (review round 54).
     const freshness = snapshotFreshnessIssue(snapshot);
     if (freshness !== null) {
-      return { line: `${prefix}unreadable (${freshness}) [${seconds} s]`, verdict: "warn", readable: false, detail: [freshness], accountFingerprint: null, accountPresent: false };
+      return { line: `${prefix}unreadable (${freshness})`, verdict: "warn", readable: false, detail: [freshness], accountFingerprint: null, accountPresent: false };
     }
     const result = snapshot.results.find((entry) => entry.client === client);
     if (result === undefined) return notRunUsage("usagemux omitted the client");
+    const ageMs = result.fetchedAt == null ? null : readingAgeMs(result.fetchedAt);
+    const age = result.fetchedAt == null ? "" : ageMs === null ? " [read in the future: check the clock]" : ` [read ${ageMs < 60_000 ? "just now" : `${Math.floor(ageMs / 60_000)} min ago`}]`;
     if (result.status === "error" || result.status === "unavailable") {
       // usagemux owns provider remedies: its message is printed verbatim.
       const message = escapeForTerminal(result.message ?? result.status);
       return {
-        line: `${prefix}unreadable (${message}) [${seconds} s]`,
+        line: `${prefix}unreadable (${message})${age}`,
         verdict: "warn",
         readable: false,
         detail: [message],
@@ -264,7 +225,7 @@ const usageOutcome = async (
     }
     if (result.status === "not-applicable") {
       return {
-        line: `${prefix}not applicable [${seconds} s]`,
+        line: `${prefix}not applicable${age}`,
         verdict: "proceed",
         readable: true,
         detail: [],
@@ -272,22 +233,25 @@ const usageOutcome = async (
         accountPresent: false,
       };
     }
+    // A launch ignores a reading older than this, so no verdict rests on it,
+    // and `--spend` does not take it for a sign of headroom.
+    const current = ageMs !== null && ageMs <= MAX_READING_AGE_MS;
     if (policy === null) {
       return {
-        line: `${prefix}${windowLine(result)}; gate: disabled [${seconds} s]`,
+        line: `${prefix}${windowLine(result)}; gate: disabled${age}`,
         verdict: "disabled",
-        readable: true,
+        readable: current,
         detail: [],
         accountFingerprint:
           result.account !== null && result.account !== "" ? loginFingerprint(result.account) : null,
         accountPresent: result.account !== null && result.account !== "",
       };
     }
-    const gate = dryGateOnResult(agent, result, policy);
+    const gate = !current ? { action: "proceed" as const, lines: [] } : dryGateOnResult(agent, result, policy);
     return {
-      line: `${prefix}${windowLine(result)}; gate: ${gate.action} [${seconds} s]`,
+      line: `${prefix}${windowLine(result)}; gate: ${gate.action}${age}`,
       verdict: gate.action,
-      readable: true,
+      readable: current,
       detail: gate.lines,
       accountFingerprint:
         result.account !== null && result.account !== "" ? loginFingerprint(result.account) : null,
@@ -327,7 +291,7 @@ const warnStates: readonly MachineCheckState[] = [
  * this row; every other harness warns that the contract is unconfirmed and
  * continues. A probe
  * that timed out says nothing about the release on any contract: the
- * launch gate retries it and then exits 75 or warns, and never reports a
+ * launch gate exits 75 or warns, and never reports a
  * below-minimum release, so this row does not either. */
 export function unreadableVersionState(
   agent: AgentId,

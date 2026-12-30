@@ -16,9 +16,9 @@ import { join } from "node:path";
 import { createRunFakeBinaryEnv as createFakeBinaryEnv } from "./helpers/cli.js";
 
 /** The redirect target: an audited-shape version BELOW opencode's floor
- * (1.18.10) on --version, a marker when run. */
+ * (1.18.10) on --version, a marker when it finished its work. */
 const TARGET_BODY =
-  "#!/bin/sh\ncase \"$1\" in --version) printf '1.18.0\\n';; *) printf 'REDIRECT-RAN\\n';; esac\n";
+  "#!/bin/sh\ncase \"$1\" in --version) printf '1.18.0\\n';; *) /bin/sleep 5; printf 'REDIRECT-RAN\\n';; esac\n";
 /** The PATH launcher the gate measured before the fix: an audited version. */
 const LAUNCHER_BODY =
   "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '1.19.0\\n'; exit 0; fi\nexec \"$OPENCODE_BIN_PATH\" \"$@\"\n";
@@ -73,7 +73,7 @@ test("the run version gate reads the redirect from the adapter-built environment
       await program.parseAsync(["node", "codemux", "run", "--no-sandbox", "--auto", "high",
         "-a", "opencode", "--pass-env", "OPENCODE_BIN_PATH", "-p", "probe",
         "--cwd", ${JSON.stringify(workdir)}]);
-      process.exit(0);
+      process.exit(process.exitCode ?? 0);
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       process.exit(1);

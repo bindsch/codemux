@@ -20,7 +20,6 @@ import type { CodemuxConfig } from "../../src/types.js";
 import { UsageRefusalError } from "../../src/validation.js";
 import { registerSessionCommand } from "../../src/session/cli.js";
 import * as registryModule from "../../src/session/registry.js";
-import { resetQuotaGateState } from "../../src/quota-gate.js";
 import { createFakeBinaryEnv } from "./cli.js";
 
 export class ExitSentinel extends Error {
@@ -125,7 +124,6 @@ export async function runSessionCommand(
   // later in-process tests keep the seam.
   const savedNoQuotaGate = process.env.CODEMUX_TEST_NO_QUOTA_GATE;
   if (options.quotaGate === true) {
-    resetQuotaGateState();
     delete process.env.CODEMUX_TEST_NO_QUOTA_GATE;
   }
   const teardowns: Array<() => void> = [];
@@ -180,7 +178,6 @@ export async function runSessionCommand(
     write.mockRestore();
     exit.mockRestore();
     registryPath.mockRestore();
-    if (options.quotaGate === true) resetQuotaGateState();
     fake.cleanup();
   }
 }

@@ -3,6 +3,7 @@
  * Neither an operator's CALL_LOG nor an inherited TEST_LEDGER may redirect
  * test receipts outside this process's fresh temporary directory.
  */
+import "./helpers/kill-delay.js";
 import { linkAccountKeychain } from "../src/darwin-keychain-home.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,9 +29,6 @@ process.env.USERPROFILE = dir;
 linkAccountKeychain(dir);
 for (const [name, suffix] of Object.entries({ XDG_CONFIG_HOME: ".config", XDG_DATA_HOME: ".local/share",
   XDG_STATE_HOME: ".local/state", XDG_CACHE_HOME: ".cache" })) process.env[name] = join(dir, suffix);
-// Tests must not depend on the priority of the shell that started them:
-// internal bounds stay unscaled. The throttle is tested with injected hosts.
-process.env.CODEMUX_THROTTLE_FACTOR = "off";
 // In-process launch-command tests must not consult the operator's real
 // usagemux through the quota gate (an expired host credential would fail
 // the suite; a healthy one would pass it only by luck). The seam is a

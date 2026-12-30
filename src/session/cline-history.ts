@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { runCapturedCommand } from "../process-runner.js";
-import { internalBoundMs } from "../throttle.js";
 import { CLINE_HISTORY_LIMIT, parseClineHistoryUsage } from "./cline-usage.js";
 import type { ResolvedSessionLaunch } from "./spawn.js";
 import { assertExecutablesUnchanged } from "../executable-security.js";
@@ -22,7 +21,7 @@ export async function readClineSessionUsage(input: {
     ];
     assertExecutablesUnchanged(history, "Cline history", executablePin.requiredPaths, executablePin.checks);
     const result = await (input.execute ?? runCapturedCommand)(history, {
-      cwd: input.cwd, env, ...executablePin, timeoutMs: internalBoundMs(CLINE_HISTORY_TIMEOUT_MS),
+      cwd: input.cwd, env, ...executablePin, timeoutMs: CLINE_HISTORY_TIMEOUT_MS,
     });
     return result.success && result.exitCode === 0 ? parseClineHistoryUsage(result.stdout, input.sessionId, input.cwd) : null;
   } catch { return null; }

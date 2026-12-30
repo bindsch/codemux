@@ -64,7 +64,8 @@ test.each([false, true])("launch preserves the CLI's version on one context (san
 });
 
 test.each(["run", "check"])("CLI %s retains its harness compatibility gate", async (command) => {
-  const fake = createFakeBinaryEnv({ claude: oldClaude });
+  // The agent still works when the check beside a run has its answer.
+  const fake = createFakeBinaryEnv({ claude: oldClaude.replace("; printf \"OK", "; /bin/sleep 5; printf \"OK") });
   try {
     const result = await runCli([
       command, "-a", "claude", "--no-sandbox", "--auto", "high",

@@ -35,7 +35,7 @@ test("a version probe timeout of an experiment run exits 75, not as an experimen
     spyOn(runtime, "assertHarnessSupported").mockImplementation(async (...args: unknown[]) => {
       if (args[7] === undefined) return "2.1.280";
       floorProbes++;
-      throw new VersionProbeTimeoutError("claude", "/synthetic/claude", 30_000, 90_000);
+      throw new VersionProbeTimeoutError("claude", "/synthetic/claude", 30_000);
     }),
     spyOn(runtime, "runSandboxedWithStdin").mockRejectedValue(new Error("the harness must not start")),
   ];
@@ -55,7 +55,7 @@ test("the recording of an experiment whose version probe timed out names the tim
   mkdirSync(join(import.meta.dir, "../scratch"), { recursive: true });
   const root = mkdtempSync(join(import.meta.dir, "../scratch/version-timeout-"));
   const spec = { name: "experiment", command: process.execPath, args: [], env: [], recording: root };
-  const timeout = new VersionProbeTimeoutError("claude", "/synthetic/claude", 30_000, 90_000);
+  const timeout = new VersionProbeTimeoutError("claude", "/synthetic/claude", 30_000);
   const request: RunRequest = { agent: "claude", prompt: "fixture", resultJson: true, experimentMcp: "synthetic.json",
     hermetic: true, sandboxed: true, tools: "none" };
   try {
@@ -89,7 +89,7 @@ test("the recording of an experiment whose version probe timed out names the tim
 test("a launch whose cleanup also failed keeps the exit code of its own error", () => {
   const cleanup = new Error("cleanup failed");
   const exit = (error: Error) => runtime.unexpectedErrorExitCode(new AggregateError([error, cleanup], "both", { cause: error }));
-  expect(exit(new VersionProbeTimeoutError("claude", "/synthetic/claude", 30_000, 90_000))).toBe(75);
+  expect(exit(new VersionProbeTimeoutError("claude", "/synthetic/claude", 30_000))).toBe(75);
   expect(exit(new UsageRefusalError("refused"))).toBe(64);
   expect(exit(new Error("other"))).toBe(1);
 });

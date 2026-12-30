@@ -27,12 +27,14 @@ Upgrade from 2.0.3: codemux previously read the Keychain and copied a short-live
 - A tested default model for six harnesses, chosen by codemux. Every launch prints
   its model. A user or a project can follow a model family, skip a version, or
   hold a model.
-- A pre-launch quota gate consults usagemux and refuses when a usage window is
-  nearly spent.
+- A warning when a usage window is nearly spent, from a stored usagemux reading,
+  so no launch waits for it.
+- About 0.1 s of codemux's own time before the agent starts, also with hundreds
+  of runs at once.
 
 ## Install
 
-The current release is 2.3.6; the
+The current release is 2.4.0; the
 [changelog](https://github.com/bindsch/codemux/blob/main/CHANGELOG.md) lists
 every earlier one. Normal execution uses the scode sandbox by default. Install
 scode and an authenticated harness before running a prompt. Homebrew installs

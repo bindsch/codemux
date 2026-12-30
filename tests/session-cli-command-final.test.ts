@@ -413,9 +413,9 @@ describe("a --final session leaves nothing claimable", () => {
     }
   }, 30_000);
 
-  test("a --resume --final refused at the quota gate stays ended, not final (round 16, edges 1)", async () => {
+  test("a --resume --final refused by the version check stays ended, not final (round 16, edges 1)", async () => {
     // The claim used to record the --final stamp at claim time, so a
-    // refusal inside the launch preparation — the quota gate runs after
+    // refusal inside the launch preparation — the version check runs after
     // the claim and before anything is opened — released the record as
     // final: every future resume refused as final while the transcript
     // stayed on disk. The abort release never stamps final; only the
@@ -439,41 +439,21 @@ describe("a --final session leaves nothing claimable", () => {
       autonomy: "low",
       pass_env: [],
     })]);
-    // A usagemux that answers 3 percent left on the primary window: the
-    // gate refuses inside the launch preparation, after the claim, before
-    // any spawn. (A weekly-named pool alone no longer refuses — audit
-    // round 2, B1 — so the refusal window is the primary one.)
-    const snapshot = JSON.stringify({
-      schemaVersion: "1",
-      generatedAt: new Date().toISOString(),
-      results: [{
-        client: "claude", provider: "claude", status: "ok", source: null, plan: null,
-        account: null, credits: null, subscriptionRenewsAt: null, subscriptionExpiresAt: null,
-        message: null,
-        windows: [{
-          kind: "primary", usedPercent: 97, remainingPercent: 3, windowMinutes: 10_080,
-          resetsAt: "2026-11-07T09:00:00.000Z",
-        }],
-      }],
-    });
     try {
       const outcome = await runSessionCommand(
         ["-a", "claude", "--resume", id, "--cwd", workdir, "--auto", "low",
-          "--hermetic", "--experiment-project-settings", "--final",
-          "--quota-ceiling", "10"],
+          "--hermetic", "--experiment-project-settings", "--final"],
         {
-          claude: 'if [ "$1" = "--version" ]; then printf \'2.1.280\\n\'; exit 0; fi\nexit 7',
+          claude: 'if [ "$1" = "--version" ]; then printf \'2.0.0\\n\'; exit 0; fi\nexit 7',
           scode: SCODE_PASSTHROUGH,
-          usagemux: `printf '%s' '${snapshot}'`,
         },
         {
           registryFile: registry,
-          quotaGate: true,
           env: { HOME: home },
         },
       );
-      expect(outcome.exitCode).toBe(64);
-      expect(outcome.stderr).toContain("quota gate: claude");
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.stderr).toContain("claude 2.0.0 is older than");
       // The record reads ended and claimable, never final: the next
       // --resume is judged on its own merits instead of refused forever.
       const record = JSON.parse(readFileSync(registry, "utf8")) as {

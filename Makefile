@@ -1,4 +1,4 @@
-.PHONY: install link unlink runtime typecheck shell test contracts sandbox-contract check smoke release-gate live-gate machine-check installed-layout
+.PHONY: install link unlink runtime typecheck shell test contracts sandbox-contract check smoke release-gate live-gate machine-check installed-layout launch-check
 
 install:
 	bun install
@@ -61,7 +61,11 @@ machine-check:
 installed-layout:
 	bun run scripts/check-installed-layout.ts
 
-release-gate: runtime check contracts sandbox-contract smoke installed-layout
+# docs/REQUIREMENTS.md, "What the release gate proves", with fake harnesses.
+launch-check:
+	bun run scripts/check-launch.ts
+
+release-gate: runtime check contracts sandbox-contract smoke installed-layout launch-check
 	bun audit
 	bun install --frozen-lockfile --dry-run
 	./bin/codemux run --help >/dev/null

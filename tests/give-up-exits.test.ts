@@ -35,7 +35,7 @@ const UNKILLABLE = `
 async function lingersMs(script: string): Promise<number> {
   const child = Bun.spawn([process.execPath, "-e", script], {
     cwd: import.meta.dir, stdin: "ignore", stdout: "pipe", stderr: "pipe",
-    env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, CODEMUX_THROTTLE_FACTOR: "off" },
+    env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
   });
   let returned: number | undefined, output = "";
   const decoder = new TextDecoder();

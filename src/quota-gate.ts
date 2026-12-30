@@ -1,38 +1,18 @@
 /**
- * The pre-spend quota gate: one check, the same rule for every agent,
- * run by `run`, `check`, `tui`, and `session` after request validation
- * and before any harness spawn. It asks usagemux about the ONE agent the
- * launch will spend from and refuses (exit 64, a UsageRefusalError) when
- * a bounding usage window is below the configured ceiling. The launch
- * form (`assertQuotaHeadroomForLaunch`) first checks whether a provider
- * override moves that spend elsewhere; see its comment.
- *
- * Fail-open by design for an unreadable snapshot (a timeout, malformed
- * output, a stale reading): an interactive launch must not hang or die on
- * a slow provider query. A gate whose own settings are invalid (a
- * non-integer timeout) refuses instead — a misconfigured gate must not
- * spend. usagemux status `error`/`unavailable`, and an `ok` with no
- * bounding window, warn and proceed the same way: the provider's own
- * remedy text is printed, and only a readable window below the ceiling
- * refuses. Batch callers get the
- * strict fail-closed behavior from cmx (codemux-workflows), which keeps
- * its own policy; this gate never spends on a refused launch, and the
- * ledger records nothing for one (nothing ran). See
- * docs/quota.md#quota-gate for the decision table.
+ * The quota rule: what one usage reading means for a launch. The launch
+ * itself reads a stored one (src/launch-quota.ts), the live gate and doctor
+ * their own. See docs/quota.md#quota-gate for the decision table. Batch
+ * callers get strict behavior from cmx (codemux-workflows).
  */
 
 import { readProviderOverride } from "./provider-override.js";
 import type { AgentId, QuotaPolicy } from "./types.js";
 import { escapeForTerminal, formatResetTime } from "./usage-protocol.js";
 import type { UsageSnapshot, UsageWindow } from "./usage-protocol.js";
-import { fetchUsageSnapshot, scaledUsageTimeoutMs, usagemuxRecheckReserve, formatUsagePercent, getUsagemuxStatus, UsageQueryError } from "./usage.js";
+import { formatUsagePercent } from "./usage-protocol.js";
 import { UsageRefusalError } from "./validation.js";
 import { timestampMs } from "./calendar.js";
-import { withOneThrottleReading } from "./throttle.js";
 
-/** A fetched snapshot is reused inside this window, so a batch or a
- * resumed session does not pay the usagemux query per call. */
-export const QUOTA_GATE_CACHE_TTL_MS = 60_000;
 /** A snapshot older than this is treated as unreadable: the gate warns and
  * proceeds rather than refuse a launch on numbers that predate it. */
 const STALE_SNAPSHOT_MS = 10 * 60_000;
@@ -54,49 +34,12 @@ const WEEKLY_WINDOW_MINUTES = 10_080;
 // (review round 14, edges 8).
 const WEEKLY_WINDOW_TOLERANCE_MINUTES = 60;
 
-interface CacheEntry {
-  snapshot: UsageSnapshot;
-  fetchedAt: number;
-}
-
-/** The cache key: the agent plus a digest of the COMPLETE environment the
- * query receives. usagemux resolves its account from more than PATH (HOME
- * and credential variables among them), so keying on PATH alone let two
- * accounts in one process reuse each other's snapshot; any environment
- * difference is a new query now (review round 11 edges 6; round 12,
- * contracts-2 1). */
-const snapshotCacheKey = (
-  client: string,
-  environment: Record<string, string>
-): string => {
-  const hasher = new Bun.CryptoHasher("sha256");
-  for (const key of Object.keys(environment).sort()) {
-    hasher.update(`${key}\0${environment[key] ?? ""}\0`);
-  }
-  return `${client}\0${hasher.digest("hex")}`;
-};
-
-const snapshotCache = new Map<string, CacheEntry>();
-// The absent/untrusted warning prints once per process; repeating it on
-// every launch in a batch says the same thing to the same operator.
-let warnedIntegrationAbsent = false;
-
-const warn = (reason: string): void => {
-  console.error(`Warning: quota gate skipped: ${reason}`);
-};
-
-const warnOnce = (reason: string): void => {
-  if (warnedIntegrationAbsent) return;
-  warnedIntegrationAbsent = true;
-  warn(reason);
-};
-
 // The in-process TEST hermeticity seam's answer: the variable counts only
 // when its value is the nonce the test preload generated and mirrored on
 // globalThis (tests/setup.ts). A variable without the marker — exported
 // by an operator, or a leaked copy in another process — disables nothing
 // (round 20, minor 15).
-const testNoQuotaGate = (environment: Record<string, string>): boolean => {
+export const testNoQuotaGate = (environment: Record<string, string>): boolean => {
   const nonce = (globalThis as { __codemuxTestNoQuotaGate?: unknown })
     .__codemuxTestNoQuotaGate;
   return typeof nonce === "string" && environment.CODEMUX_TEST_NO_QUOTA_GATE === nonce;
@@ -124,17 +67,6 @@ export const isWeekly = (window: UsageWindow): boolean =>
 const weeklyBySpan = (window: UsageWindow): boolean =>
   window.windowMinutes !== null &&
   Math.abs(window.windowMinutes - WEEKLY_WINDOW_MINUTES) <= WEEKLY_WINDOW_TOLERANCE_MINUTES;
-
-/** The usagemux timeout for one agent: the policy's number, or the
- * agent's map entry with `default` filling the unnamed agents (config
- * validation requires `default`, so the fallback always resolves). */
-export const quotaTimeoutSecondsFor = (
-  policy: QuotaPolicy,
-  agent: AgentId
-): number => {
-  if (typeof policy.timeoutSeconds === "number") return policy.timeoutSeconds;
-  return policy.timeoutSeconds[agent] ?? policy.timeoutSeconds.default!;
-};
 
 /** `--quota-ceiling <percent>`: a number from 0 to 100, else a usage
  * refusal (exit 64) like every other option validator. The empty string
@@ -183,12 +115,6 @@ export const resolveQuotaGate = (request: QuotaGateRequest): QuotaPolicy | null 
   return { ...request.config };
 };
 
-/** Test seam: the cache and the once-flag are process state. */
-export const resetQuotaGateState = (): void => {
-  snapshotCache.clear();
-  warnedIntegrationAbsent = false;
-};
-
 /** What one usagemux result decides: the refusal message when a bounding
  * window is below the ceiling (null otherwise), and the warning lines in
  * the order the gate prints them — the notes that preceded the refusal
@@ -196,14 +122,16 @@ export const resetQuotaGateState = (): void => {
  * a caller that decides without printing (the live gate's per-harness
  * pre-spawn decisions, scripts/live-gate/quota.ts) applies the exact rule
  * a launch applies. The message strings are the gate's stderr contract
- * (pinned by tests/quota-gate-usagemux.test.ts). */
+ * (pinned by tests/launch-quota.test.ts). */
 export interface QuotaGateOutcome {
   refusal: string | null;
   notes: readonly string[];
 }
 
-/** The pure decision behind gateOnResult. Exported for the live gate and
- * tests. */
+/** The note about a reading that bounds nothing; an ordinary launch drops it. */
+export const NO_BOUNDING_WINDOW = "no window that bounds model calls reports a remaining percent";
+
+/** The decision on one usagemux result. */
 export const gateOutcomeOnResult = (
   agent: AgentId,
   result: UsageSnapshot["results"][number],
@@ -282,7 +210,7 @@ export const gateOutcomeOnResult = (
     // the weekly used percent — still warns.
     notes.push(...weeklyOverUseNotes());
     notes.push(
-      `Warning: quota gate: ${label}: no window that bounds model calls reports a remaining percent; proceeding`
+      `Warning: quota gate: ${label}: ${NO_BOUNDING_WINDOW}; proceeding`
     );
     return { refusal: null, notes };
   }
@@ -316,17 +244,6 @@ export const gateOutcomeOnResult = (
   return { refusal: null, notes };
 };
 
-/** Decides one usagemux result per the table above. Exported for tests. */
-export const gateOnResult = (
-  agent: AgentId,
-  result: UsageSnapshot["results"][number],
-  policy: QuotaPolicy
-): void => {
-  const { refusal, notes } = gateOutcomeOnResult(agent, result, policy);
-  for (const note of notes) console.error(note);
-  if (refusal !== null) throw new UsageRefusalError(refusal);
-};
-
 /** Why a snapshot is unreadable by age, or null when it is current: the
  * gate warns and proceeds on it, and the machine check reports the same
  * (review round 54). generatedAt is usagemux's own string and is escaped. */
@@ -345,156 +262,20 @@ export const snapshotFreshnessIssue = (snapshot: { generatedAt: string }): strin
   return null;
 };
 
-/** A check after a run-slot wait: it bypasses both caches (this process's
- * and usagemux's shared one), since another run may have spent the
- * headroom during the wait, and its query fits in the run's time left. */
-export interface QuotaRecheck {
-  timeoutMs?: number;
-}
-
-/** The shortest recheck query worth starting. */
-const MIN_RECHECK_QUERY_MS = 1_000;
-
-/** The gate every launch command calls. Never rejects with anything but a
- * UsageRefusalError (exit 64); every unreadable-snapshot path warns on
- * stderr and returns so the launch proceeds. */
-export const assertQuotaHeadroom = (
-  agent: AgentId, policy: QuotaPolicy, environment = process.env as Record<string, string>, recheck?: QuotaRecheck
-): Promise<void> =>
-  // One throttle reading: the query reads for itself the waits a recheck sets aside.
-  withOneThrottleReading(() => judgeQuotaHeadroom(agent, policy, environment, recheck));
-
-const judgeQuotaHeadroom = async (
-  agent: AgentId, policy: QuotaPolicy, environment: Record<string, string>, recheck: QuotaRecheck | undefined
-): Promise<void> => {
-  // The in-process TEST hermeticity seam. The name says TEST: nothing in
-  // the operator environment or the docs disables the gate — the flag
-  // (--no-quota-gate) and the config key (quota: false) are the only
-  // switches (review round 15, minor 3). tests/setup.ts generates the
-  // nonce and mirrors it on globalThis, so a test driving a launch
-  // command in-process never consults the operator's real usagemux (an
-  // expired credential on the host would otherwise fail the suite, and a
-  // healthy one would make it pass only by the host's grace). The CLI
-  // test helper strips the variable from spawned children, so a spawned
-  // codemux runs the real gate against its own fake or absent usagemux.
-  if (testNoQuotaGate(environment)) return;
-  const client = policy.spendsFrom?.[agent] ?? agent;
-  const workdir = process.cwd();
-  const status = getUsagemuxStatus(workdir, environment);
-  if (!status.available) {
-    warnOnce("usagemux is not installed (optional usage integration)");
-    return;
-  }
-  if (status.issue !== null) {
-    warnOnce(`usagemux is unavailable: ${status.issue}`);
-    return;
-  }
-  // A harness that spends from another provider's account (opencode on a
-  // Claude subscription) is gated on THAT client's windows: its own
-  // client measures a different spend, or nothing (audit round 2, B4).
-  // Messages still name the harness; the numbers come from the mapped
-  // client.
-  // A recheck's query, teardown included, must end within the run's time left,
-  // or the pre-wait decision stands. usagemux's provider timeout leaves its
-  // shutdown grace, which its setup and cleanup use, inside the process cap.
-  let recheckBudget: number | undefined;
-  let recheckQueryMs = 0; // the check and the query below use one value
-  if (recheck?.timeoutMs !== undefined) {
-    const { teardownMs, graceMs } = usagemuxRecheckReserve();
-    recheckBudget = Math.floor(recheck.timeoutMs) - teardownMs;
-    recheckQueryMs = recheckBudget - graceMs;
-    if (recheckQueryMs < MIN_RECHECK_QUERY_MS) {
-      warn("quota gate: too little time left to check usage again after the run-slot wait; launching on the earlier check");
-      return;
-    }
-  }
-  let snapshot: UsageSnapshot;
-  const cacheKey = snapshotCacheKey(client, environment);
-  const cached = snapshotCache.get(cacheKey);
-  if (recheck === undefined && cached !== undefined && Date.now() - cached.fetchedAt < QUOTA_GATE_CACHE_TTL_MS) {
-    snapshot = cached.snapshot;
-  } else {
-    try {
-      // spendsFrom values are usagemux client names, which are agent ids;
-      // the cast documents that the map ranges over the same vocabulary.
-      snapshot = await fetchUsageSnapshot(
-        [client as AgentId],
-        // Only a recheck is bounded (by recheckBudget: its time left less
-        // the runner's teardown, less usagemux's shutdown grace); the
-        // policy's own timeout reaches validation unchanged, so a
-        // misconfigured gate still refuses instead of failing open.
-        recheckBudget === undefined
-          ? scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000)
-          : Math.min(scaledUsageTimeoutMs(quotaTimeoutSecondsFor(policy, agent) * 1_000), recheckQueryMs),
-        workdir,
-        environment,
-        { noCache: recheck !== undefined, processCapMs: recheckBudget }
-      );
-    } catch (error) {
-      // Only the usagemux-side failures (UsageQueryError: absent or
-      // untrusted binary, timeout, nonzero exit, unparseable output) warn
-      // and proceed. An error from codemux's own validation — an invalid
-      // timeout, an invalid argument — means the gate itself is
-      // misconfigured and refuses (exit 64) instead of failing open.
-      if (!(error instanceof UsageQueryError)) {
-        throw new UsageRefusalError(
-          `quota gate: invalid usage query settings: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-      // The message may carry upstream-derived bytes (usagemux's stderr
-      // detail): escaped at the source already, and again here — the
-      // escape is idempotent, so the belt never mangles the suspender.
-      warn(escapeForTerminal(error.message));
-      return;
-    }
-    snapshotCache.set(cacheKey, { snapshot, fetchedAt: Date.now() });
-  }
-  const freshness = snapshotFreshnessIssue(snapshot);
-  if (freshness !== null) {
-    warn(freshness);
-    return;
-  }
-  const result = snapshot.results.find((entry) => entry.client === client);
-  if (result === undefined) {
-    warn(`usagemux returned no result for ${client}`);
-    return;
-  }
-  gateOnResult(agent, result, policy);
-};
-
-/** The launch form of the gate (`run`, `tui`, `check`, `session`): it
- * decides the gate's subject before the gate runs. A validated provider
- * override with a base URL routes every model request to the operator's
- * endpoint, so the native account the gate would measure is not the one
- * the launch spends from — the gate does not apply and prints one stderr
- * line saying so. The override is read with the adapter's own validation
- * (`readProviderOverride`), so a malformed override still refuses here
- * with the adapter's message (exit 64), never quietly ungates the launch.
- * Everything else — a harness that cannot carry an override, an override
- * with no base URL (caps or a model name alone do not move the endpoint),
- * no override at all — gates on the native account as before. */
-export const assertQuotaHeadroomForLaunch = async (
+/** Whether a provider override moves this launch's spend off the native
+ * account, so its quota says nothing; prints one stderr line saying so. The
+ * override is read with the adapter's own validation (`readProviderOverride`),
+ * so a malformed one refuses here with the adapter's message (exit 64). A
+ * harness that cannot carry an override, and an override with no base URL
+ * (caps or a model name alone do not move the endpoint), stay on the native
+ * account. */
+export const quotaGateSkipped = (
   adapter: { id: AgentId; capabilities(): { supportsProviderOverride?: boolean } },
-  policy: QuotaPolicy,
-  environment: Record<string, string> = process.env as Record<string, string>,
-  recheck?: QuotaRecheck
-): Promise<void> => {
-  // The same TEST-only seam as assertQuotaHeadroom (see its comment).
-  if (testNoQuotaGate(environment)) return;
+  environment: Record<string, string>
+): boolean => {
   const override = readProviderOverride(adapter.id, environment as NodeJS.ProcessEnv);
-  if (
-    override !== null &&
-    override.baseUrl !== undefined &&
-    adapter.capabilities().supportsProviderOverride
-  ) {
-    // A recheck after a slot wait stays quiet: the gate before the wait
-    // already printed this line once. readProviderOverride validated an
-    // absolute http(s) URL, so the host parse cannot throw here.
-    if (recheck !== undefined) return;
-    console.error(
-      `quota gate: skipped, ${adapter.id} runs through the provider override at ${new URL(override.baseUrl).host}`
-    );
-    return;
-  }
-  await assertQuotaHeadroom(adapter.id, policy, environment, recheck);
+  if (override?.baseUrl === undefined || !adapter.capabilities().supportsProviderOverride) return false;
+  // readProviderOverride validated an absolute http(s) URL, so this cannot throw.
+  console.error(`Warning: quota gate: skipped, ${adapter.id} runs through the provider override at ${new URL(override.baseUrl).host}`);
+  return true;
 };

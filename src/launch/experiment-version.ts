@@ -20,9 +20,9 @@ const UNCONTRACTED_VERSION_PROBE = {
 
 /** Reads the installed version of a harness without a run contract, with
  * the launch gate's own read (readLaunchVersion): the binary is resolved on
- * the launch PATH, trust-checked, and probed in the probe environment, with
- * one retry after a timeout. Null when the binary is missing, prints no
- * version, or was replaced while it was probed; a probe that timed out twice
+ * the launch PATH, trust-checked, and probed once in the probe environment.
+ * Null when the binary is missing, prints no
+ * version, or was replaced while it was probed; a probe that timed out
  * throws VersionProbeTimeoutError (exit 75). A harness with a contract is
  * the launch gate's to read, so this returns null for it. */
 export async function readUncontractedHarnessVersion(

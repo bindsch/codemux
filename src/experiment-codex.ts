@@ -6,7 +6,6 @@ import { isCodexResourceRefusal, matchesCodexResourceResult } from "./experiment
 import { ExperimentFailure, ExperimentFailureCode as Code, experimentFailure, type ExperimentRecord } from "./experiment-records.js";
 import type { ExperimentRelayCall } from "./experiment-relay.js";
 import type { JsonObject } from "./experiment-server.js";
-import { internalBoundMs } from "./throttle.js";
 
 export const ROLLOUT_POLL_MS = 250;
 const CALL_ID_TIMEOUT_MS = 5000;
@@ -85,7 +84,7 @@ export class ExperimentCodexEvidence {
       this.requestIds.set(call.relay_index, requestId);
       call.native_call_id_source = "request_meta";
     }
-    const deadline = this.options.callIdTimeoutMs ?? internalBoundMs(CALL_ID_TIMEOUT_MS);
+    const deadline = this.options.callIdTimeoutMs ?? CALL_ID_TIMEOUT_MS;
     return new Promise<string>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = (error?: ExperimentFailure, id?: string) => {

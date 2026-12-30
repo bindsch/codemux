@@ -4,7 +4,7 @@
  * printed without starting a child or writing kimi state. Synthetic only.
  */
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeBinaryEnv, runCli } from "./helpers/cli.js";
@@ -39,8 +39,10 @@ describe("CLI - kimi session --print-sandbox", () => {
   test("tools none and hermetic previews create no private session home", async () => {
     const r = rig();
     try {
+      const cwd = join(r.root, "work"); // the repository itself has an AGENTS.md
+      mkdirSync(cwd);
       const out = await runCli(["session", "-a", "kimi", "--sandbox", "--auto", "high", "--hermetic",
-        "--tools", "none", "--print-sandbox"], r.env);
+        "--tools", "none", "--print-sandbox"], r.env, { cwd });
       expect(out.exitCode, out.stderr).toBe(0);
       expect(out.stdout).toContain("<session prompt>");
       expect(existsSync(r.marker)).toBe(false);

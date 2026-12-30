@@ -15,7 +15,6 @@ import {
   probeHarnessVersionBounded,
 } from "./harness-compatibility.js";
 import { HARNESS_CONTRACTS, type HarnessBreak, type HarnessContract } from "./harness-contracts.js";
-import { internalBoundMs } from "./throttle.js";
 import type { AgentId } from "./types.js";
 import { boundSeconds } from "./version-probe-timeout.js";
 
@@ -96,8 +95,8 @@ export async function probeVersionVerdict(
       probeEnvironment(process.env as Record<string, string>),
       binaryName,
       // A caller's bound is used as given; the default is an internal
-      // bound, scaled for a throttled process.
-      { timeoutMs: options.timeoutMs ?? internalBoundMs(VERSION_VERDICT_PROBE_TIMEOUT_MS) }
+      // bound.
+      { timeoutMs: options.timeoutMs ?? VERSION_VERDICT_PROBE_TIMEOUT_MS }
     );
   } catch (error) {
     // One harness's failed probe must not end the whole report: the
