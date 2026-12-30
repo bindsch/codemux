@@ -156,7 +156,7 @@ and prints a note when one of these can send the harness to another endpoint:
 
 - Claude: `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_USE_*`, as a variable the harness
   gets or under `env` in the user's `settings.json`. A project's Claude settings
-  are not read.
+  count only with `--experiment-project-settings`, the one launch that loads them.
 - Codex: `OPENAI_BASE_URL`, or `model_provider` or `openai_base_url` in the
   user's `config.toml`, also in the selected profile. A project's Codex
   configuration is not read.

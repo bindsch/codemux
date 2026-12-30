@@ -240,7 +240,10 @@ describe("kimi session e2e - stream tiers", () => {
     expect(await session.code).toBe(1);
     // session_ended arrives asynchronously after the events awaited above.
     const ended = await waitFor(session.events, of("session_ended"), "session_ended");
-    expect(ended.reason).toBe("crash");
+    // The child ends by itself with 0 or by codemux's signal, whichever comes
+    // first, and the reason follows its exit (docs/sessions.md; CI, 2026-12-30).
+    const exit = ended.harness_exit as { code: number | null };
+    expect(ended.reason).toBe(exit.code === 0 ? "crash" : "harness_failed");
     // The regression's core, both halves: no assistant message the fatal
     // already disowned (turn one's is the only one), and no late hint
     // re-confirming a session the fatal ended — before the fix both read

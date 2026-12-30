@@ -2,8 +2,9 @@
  * The live gate's own bound on one row: how long the gate lets a
  * `codemux` child run before it stops the child itself.
  *
- * The child's `--timeout` starts when the harness is spawned. Before that,
- * every launch runs two kinds of probe, and a row's allowance covers both:
+ * The `--timeout` of `check` and `session` starts when the harness is spawned;
+ * the one of `run` covers the whole command. Before the harness starts, every
+ * launch runs two kinds of probe, and a row's allowance covers both:
  *
  * - The launch gate reads the harness version (src/run-command.ts). That
  *   read takes up to the version bound (src/harness-compatibility.ts).

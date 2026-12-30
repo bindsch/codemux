@@ -281,6 +281,13 @@ export class AgyAdapter extends BaseAdapter {
     return `${JSON.stringify({ event: "user", message: { content: request.prompt } })}\n`;
   }
 
+  /** Many runs at once each started agy's own updater, and one of them left a
+   * damaged program (1.6.5 to 1.6.6, Linux, 2026-12-30: same size, exit 139).
+   * Versions before 1.6.6 accept only the word `true`. */
+  override getEnv(): Record<string, string> {
+    return { AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+  }
+
   override getRunEnv(request: RunRequest, context?: RunContext): Record<string, string> {
     const mode = isolationProbes.get(request)?.mode;
     if ((request.hermetic || request.tools === "none" || mode === "hermetic" || mode === "tools") &&

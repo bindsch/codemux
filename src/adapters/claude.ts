@@ -185,7 +185,7 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     // so it keeps the stored login (docs/authentication.md).
     const context: RunContext = { claudeToken: readClaudeToken(this.environment, {
       passthroughEnv: request.passthroughEnv, scrubbed: sandbox?.scrubEnv === true || sandbox?.trust === "untrusted",
-      printOnly: launch.printOnly, projectSettings: request.experimentProjectSettings, note: (line) => console.error(line),
+      printOnly: launch.printOnly, projectSettings: request.experimentProjectSettings, note: console.error,
     }) };
     if (request.experimentProjectSettings) {
       // The launch-path gate, from the request's own fields (review

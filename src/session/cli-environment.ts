@@ -36,7 +36,7 @@ export function prepareSessionEnvironment({
   const claudeToken = adapter.id === "claude" && Object.keys(nativeAuth).length === 0
     ? readClaudeToken(process.env, {
       passthroughEnv, scrubbed, printOnly, harnessHome, projectSettings: runLike.experimentProjectSettings,
-      privateConfig: runLike.hermetic, note: (line) => console.error(line),
+      privateConfig: runLike.hermetic, note: console.error,
     }) : null;
   const auth = { ...nativeAuth, ...claudeTokenEnv(claudeToken) };
   const needsKeepEnvPreflight = scrubbed &&

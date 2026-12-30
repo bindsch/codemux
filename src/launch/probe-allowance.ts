@@ -1,5 +1,6 @@
 // How long one `codemux` launch can spend on probes before the harness is
-// spawned, which is when the launch's own `--timeout` starts. A caller that
+// spawned. `check` and `session` start their own `--timeout` then; the one of
+// `run` covers the probes, so this is more than it needs. A caller that
 // bounds a whole `codemux` child adds this to the child's `--timeout`: the
 // live gate for a row (scripts/live-gate/outer-allowance.ts) and the session
 // check for each `codemux session` child it starts

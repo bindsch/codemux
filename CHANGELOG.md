@@ -26,6 +26,7 @@ immutable notes and engineering evidence.
 
 ### Fixed
 
+- agy no longer updates itself during a codemux launch (`AGY_CLI_DISABLE_AUTO_UPDATE`). With several runs at once its updater left a damaged program. Update it with `agy update`.
 - `check --hermetic --session -m harness-default` keeps that choice in the sessions it starts. They used codemux's default model.
 - `--experiment-project-settings` with Claude passes no default model when the project's settings name another endpoint. That endpoint may not have the model.
 

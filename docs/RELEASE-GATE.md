@@ -228,7 +228,7 @@ the gate like any other unreadable contract, and a harness that was
 `UNREADABLE` or `UNTRUSTED` before the probes stays so.
 
 Each probe defaults to a 600-second harness timeout. The gate's outer deadline
-adds, per launch, the probes that run before the timeout starts (the harness
+adds, per launch, the probes that run before the harness starts (the harness
 version check and the scode probes: 150 seconds for a 30-second
 version bound) and, once, 30 seconds. At most four probes run concurrently. Use the
 script's `--timeout` (seconds) and `--jobs` (1–4) options to change those
