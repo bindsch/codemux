@@ -54,6 +54,8 @@ export interface SessionDriverOptions {
   sandboxNoLoginStore?: boolean;
   sandboxLoginStore?: boolean;
   sandboxLoginStoreDenied?: boolean;
+  /** The Claude token file this session authenticates with, when it does. */
+  claudeTokenFile?: string;
   /** The `--pass-env` names the child runs with; recorded for the
    * resume guard (review live16). */
   passEnv: readonly string[];
@@ -183,7 +185,10 @@ export abstract class ClaudeDriverIo {
   protected readonly done: Promise<number>;
   protected resolveDone!: (code: number) => void;
 
-  setSandboxLoginStoreDenied(denied: boolean): void { this.options.sandboxLoginStoreDenied = denied; }
+  setLoginRoute(denied: boolean, claudeTokenFile?: string): void {
+    this.options.sandboxLoginStoreDenied = denied;
+    this.options.claudeTokenFile = claudeTokenFile;
+  }
 
   constructor(protected readonly options: SessionDriverOptions) {
     this.done = new Promise<number>((resolve) => {

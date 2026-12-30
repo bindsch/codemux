@@ -337,6 +337,7 @@ export function registerRunCommand(
         const selection = selectModel({ adapter, config, option: options.model, selectable: caps.supportsModel,
           cwd: options.cwd, passthroughEnv, ignoreProject: hermetic,
           privateConfig: usesPrivateConfig(agentId, { hermetic, session: false, projectSettings: options.experimentProjectSettings }),
+          projectSettings: options.experimentProjectSettings,
           requireOption: agentId === "codex" && options.experimentMcp !== undefined });
         const { model, alias: modelAlias } = selection;
         if (model !== undefined && !caps.supportsModel) {

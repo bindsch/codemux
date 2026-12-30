@@ -36,6 +36,8 @@ export type ClaudeParse =
       isError: boolean;
       loginAdvice?: string;
       loginStoreAdvice?: string;
+      /** An error result's own text, for the token-file advice. */
+      errorText?: string;
       reason: string | null;
       usage: ResultUsageBlock;
       /** The `modelUsage` keys the result named, empty when the field is
@@ -266,6 +268,7 @@ export class ClaudeStreamParser {
             isError,
             ...(loginAdvice === null ? {} : { loginAdvice }),
             ...(loginStoreAdvice === null ? {} : { loginStoreAdvice }),
+            ...(isError ? { errorText: claudeErrorText(event) } : {}),
             reason: typeof event.subtype === "string" ? event.subtype : null,
             // An errored turn's zero token counts are placeholders: unknown,
             // so they never enter the session's running total (cost-estimate.ts).

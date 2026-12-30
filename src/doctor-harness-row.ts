@@ -7,6 +7,9 @@
  * first warn candidate, else OK.
  */
 
+import { join } from "node:path";
+import { claudeLoginDirectory } from "./claude-login.js";
+import { claudeTokenNotes } from "./claude-token.js";
 import { deprecationText } from "./deprecations.js";
 import { isWeekly, snapshotFreshnessIssue } from "./quota-gate.js";
 import type { BaseAdapter } from "./adapters/base.js";
@@ -310,6 +313,9 @@ export async function checkHarness(
   if (process.platform === "darwin" && (adapter.id === "claude" || adapter.id === "agy")) {
     const enabled = context.config?.sandboxLoginStore === true && context.config.sandboxNoLoginStore !== true;
     detail.push(`sandbox login store: ${enabled ? "enabled" : "disabled"} (effective configuration)`);
+  }
+  if (adapter.id === "claude") {
+    detail.push(...claudeTokenNotes(process.env, join(claudeLoginDirectory(process.env), ".credentials.json")));
   }
   const deprecation = deprecationText(adapter.id);
   if (deprecation !== null) detail.push(deprecation);

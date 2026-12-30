@@ -44,6 +44,8 @@ export interface ModelRequest {
   /** The harness gets a private configuration without the operator's file
    * (usesPrivateConfig). */
   privateConfig?: boolean;
+  /** The launch loads the project's own settings (--experiment-project-settings). */
+  projectSettings?: boolean | undefined;
 }
 
 const passNone = (source: string, note: string | null = null): ModelSelection =>
@@ -122,7 +124,9 @@ export function selectModel(request: ModelRequest): ModelSelection {
   if (configured || selected.model === undefined) return selected;
   // The variables the child gets, not the caller's: codemux drops some.
   const child = adapter.buildExecutionEnv({}, request.passthroughEnv, { printOnly: true });
-  const endpoint = configuredEndpoint(agent, child, request);
+  const endpoint = configuredEndpoint(agent, child, {
+    ...request, projectDirectory: request.projectSettings ? validateWorkingDirectory(request.cwd) ?? process.cwd() : undefined,
+  });
   if (endpoint === null) return selected;
   return passNone(
     `because of ${endpoint}`,

@@ -45,6 +45,51 @@ A launch never inspects or rewrites the operator's own login files on macOS; onl
 
 Implementation: [Claude credential environment](../src/adapters/claude-credentials.ts), [Claude sandbox preparation](../src/adapters/claude.ts), and [Z.AI adapter](../src/adapters/zai.ts).
 
+### Long-lived token for automated runs
+
+Many Claude runs at once share one stored login, and each of them may renew it. A run that is stopped during the renewal can leave everyone signed out. A token from `claude setup-token` needs no renewal: it is valid for one year and does not touch the stored login. You create it once a year and save it in one private file, `~/.config/codemux/claude-token` (`$XDG_CONFIG_HOME/codemux/claude-token` when that variable is an absolute path). There is no setting for it.
+
+**Create or renew it on macOS.** Use your own terminal, not one that an agent reads or records.
+
+1. Run `claude setup-token` and sign in in the browser. Claude prints the token once; it has no option that hides it. Select the token and copy it. It can span two lines; copy both.
+2. Clear the window, save the token from the clipboard, and empty the clipboard:
+
+```sh
+printf '\033[3J\033[H\033[2J'
+d="${XDG_CONFIG_HOME:-$HOME/.config}/codemux"
+mkdir -p "$d"
+(umask 077; pbpaste | tr -d '[:space:]' > "$d/claude-token.new")
+mv -f "$d/claude-token.new" "$d/claude-token"
+pbcopy < /dev/null
+codemux doctor
+```
+
+**On Linux, or over ssh,** replace the `pbpaste` line with this one, and leave out `pbcopy`. It shows nothing while you type. Paste the token, press Return, then press Control-D:
+
+```sh
+(umask 077; stty -echo; tr -d '[:space:]' > "$d/claude-token.new"; stty echo)
+```
+
+None of these commands shows the token or puts it in the shell history. A clipboard manager can keep its own copy; remove it there. `mv` replaces the file in one step, so runs that start during a renewal read the old token or the new one. To stop using the token, delete the file.
+
+**Which login a run uses.** The first one that applies:
+
+1. A [provider override](provider-overrides.md) (`CODEMUX_CLAUDE_PROVIDER_*`).
+2. Your own `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, or another provider that you pass on with `--pass-env`: `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_UNIX_SOCKET`, `ANTHROPIC_PROFILE`, a federation or identity token variable, or `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_MANTLE`, `_GATEWAY`, `_ANTHROPIC_AWS`, `_ANTHROPIC_GOOGLE_CLOUD`. The file is then not opened. A key that `--sandbox-scrub-env` removes does not count.
+3. A key, a key helper, or another endpoint or provider in the `settings.json` that this run's Claude reads. codemux then says in one line that it does not use the token file.
+4. The token file.
+5. The login Claude stored, as before.
+
+**Where it applies.** `run`, `check`, and `session` with agent `claude`, hermetic or not, with and without the sandbox. codemux reads the file once per launch (`--print-sandbox` does not open it) and passes the token to Claude only as the environment variable `CLAUDE_CODE_OAUTH_TOKEN`. It never puts it in an argument, a log, a record, or another file. `tui` keeps the stored login: a person is there to sign in, and Claude limits these tokens to model requests, so features such as Remote Control do not work with them. A run with `--experiment-project-settings` never gets the token: the project's settings can name another endpoint and start programs. Z.AI and every other agent never get it.
+
+**A file that is wrong refuses the run** with exit code 64 and says how to fix it. It must be a regular file that belongs to you, that no other user can read (mode 0600), with one line and no second name (link). codemux does not continue with the stored login, because that would bring the shared renewal back without telling you. When the provider rejects the token, the message names the file and `claude setup-token`.
+
+**In the sandbox** every agent is denied the token file. A `codemux run -a claude` started by a sandboxed agent therefore refuses too. On macOS this needs scode 0.8.1 or newer, and while the file exists, no agent starts in the sandbox of an older one: there, an agent that may write to your home directory could rename `~/.config` and read the file under the new name. Claude itself holds the token in its environment; `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which codemux always sets, asks Claude to keep it from the commands it runs.
+
+`codemux doctor` shows whether the file exists and names a stored login file (`.credentials.json`) if there is one.
+
+Implementation: [token file](../src/claude-token.ts).
+
 ## Z.AI
 
 The `zai` adapter runs Claude Code against

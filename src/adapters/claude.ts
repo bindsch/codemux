@@ -47,6 +47,7 @@ import type {
 } from "../types.js";
 import { claudeLoginState, loginHome, type LoginState } from "../harness-health.js";
 import { alignClaudeSecureStorage, claudeSecureStorageEnv } from "../claude-login.js";
+import { claudeTokenEnv, readClaudeToken } from "../claude-token.js";
 
 /**
  * What the CHILD Claude sees that shapes an oversize-result spill, for the
@@ -180,7 +181,12 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
 
   override prepareRun(request: RunRequest, _trust?: ScodeTrustLevel, sandbox?: SandboxOptions, launch: LaunchIntent = {}): RunContext {
     if (launch.printOnly && request.experimentMcp) throw new UsageRefusalError("Claude experiment MCP cannot be prepared for a print-only preview");
-    const context: RunContext = {};
+    // Read once, before the run creates anything. `tui` never prepares a run,
+    // so it keeps the stored login (docs/authentication.md).
+    const context: RunContext = { claudeToken: readClaudeToken(this.environment, {
+      passthroughEnv: request.passthroughEnv, scrubbed: sandbox?.scrubEnv === true || sandbox?.trust === "untrusted",
+      printOnly: launch.printOnly, projectSettings: request.experimentProjectSettings, note: (line) => console.error(line),
+    }) };
     if (request.experimentProjectSettings) {
       // The launch-path gate, from the request's own fields (review
       // round 2, edges 1): a programmatic caller cannot reach the config
@@ -224,14 +230,17 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
    */
   override getRunEnv(request: RunRequest, context?: RunContext): Record<string, string> {
     const env = projectSettingsOrHermeticHome(request, context?.claudeProjectConfigDir);
-    if (env === null) return {};
+    const token = claudeTokenEnv(context?.claudeToken);
+    if (env === null) return token;
+    // A run on the token file needs no copy of the stored login.
     if (
+      !context?.claudeToken &&
       readProviderOverride("claude", this.environment) === null &&
       context?.claudeProjectConfigDir?.deferCredentialCopy !== true
     ) {
       copyClaudeCredentialMirror(env.CLAUDE_CONFIG_DIR, this.credentialTarget());
     }
-    return { ...env, ...(readProviderOverride("claude", this.environment) === null
+    return { ...env, ...token, ...(readProviderOverride("claude", this.environment) === null
       ? claudeSecureStorageEnv(this.environment) : {}) };
   }
 
@@ -455,8 +464,17 @@ export class ClaudeAdapter extends ClaudeCredentialAdapter {
     return cmd;
   }
 
+  override configurationIssues(): string[] {
+    try { readClaudeToken(this.environment); return []; }
+    catch (error) { return [error instanceof Error ? error.message : String(error)]; }
+  }
+
   /** File evidence or unknown native login state; never a Keychain query. */
   override loginState(): LoginState {
+    try {
+      const token = readClaudeToken(this.environment);
+      if (token !== null) return { state: "logged-in", store: token.path };
+    } catch { return { state: "unknown", store: "token file", note: "automated runs are refused until the token file is fixed" }; }
     return claudeLoginState(loginHome(this.environment), this.environment);
   }
 }

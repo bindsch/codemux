@@ -20,6 +20,7 @@ import {
   resolveEffortForAdapter,
 } from "./cli-runtime.js";
 import { usesPrivateConfig } from "./configured-endpoint.js";
+import { HARNESS_DEFAULT } from "./config-defaults.js";
 import { announceLaunch, selectModel } from "./model-selection.js";
 import { collectLabel, parseLabels } from "./labels.js";
 import {
@@ -333,7 +334,8 @@ export function registerCheckCommand(
           process.exitCode = await runHermeticSessionCanary({
             sandboxLoginStore: sandboxPolicyOverrides?.loginStore, sandboxNoLoginStore: sandboxPolicyOverrides?.noLoginStore,
             agent: agentId,
-            model,
+            // The child session chooses a default of its own when it gets no name.
+            model: options.model === HARNESS_DEFAULT ? HARNESS_DEFAULT : model,
             autonomy,
             effort,
             passthroughEnv,

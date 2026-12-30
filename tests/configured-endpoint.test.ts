@@ -91,3 +91,17 @@ test("which launches use a private configuration", () => {
   expect(row("claude")).toEqual([false, false, true, true]);
   expect(row("kimi")).toEqual([false, false, false, false]);
 });
+
+// Review of 2026-12-30: a project-settings run loads the project's settings,
+// and codemux still sent its own default model to the endpoint they name.
+test.each(["settings.json", "settings.local.json"])("a project-settings run follows the endpoint in the project's %s", (file) => {
+  const select = (projectSettings: boolean) => selectModel({ adapter: getAdapter("claude", { HOME: home, PATH: "/usr/bin" }), config: getDefaultConfig(),
+    option: undefined, selectable: true, cwd: join(home, "project"), passthroughEnv: [], ignoreProject: true, privateConfig: true, projectSettings });
+  put("project/.claude/settings.json", "{}");
+  expect(select(true).model).toBeString();
+  put(`project/.claude/${file}`, '{"model":"own","env":{"ANTHROPIC_BASE_URL":"https://gateway.invalid"}}');
+  expect(select(true).model).toBeUndefined();
+  expect(select(true).note).toContain(`env.ANTHROPIC_BASE_URL in claude's ${file} of the project`);
+  // Every other run leaves the project's settings out.
+  expect(select(false).model).toBeString();
+});

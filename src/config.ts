@@ -1,5 +1,3 @@
-import { isAbsolute, join } from "path";
-import { homedir } from "os";
 import yaml from "js-yaml";
 import { AGENT_IDS } from "./types.js";
 import type {
@@ -12,11 +10,13 @@ import type {
 import { readUtf8FileBounded, statEntryPresent } from "./file-io.js";
 import { HARNESS_DEFAULT, parseModelDefaults } from "./config-defaults.js";
 import { ConfigError } from "./config-error.js";
+import { getConfigPath } from "./config-path.js";
 import { builtinAliases } from "./model-aliases.js";
 import { MAX_USAGE_TIMEOUT_SECONDS } from "./usage.js";
 import { UsageRefusalError, validateModelName } from "./validation.js";
 
 export { ConfigError } from "./config-error.js";
+export { getConfigPath } from "./config-path.js";
 
 // The quota gate's defaults: an absent key means the gate is on with these
 // (installing usagemux turns it on; without it the gate warns and proceeds).
@@ -151,22 +151,6 @@ function parseQuotaSpendsFrom(
     mapped[agentId as AgentId] = client;
   }
   return mapped;
-}
-
-export function getConfigPath(
-  environment: NodeJS.ProcessEnv = process.env,
-  fallbackHome = homedir()
-): string {
-  const configuredHome = environment.HOME || environment.USERPROFILE;
-  const safeFallbackHome = isAbsolute(fallbackHome) ? fallbackHome : homedir();
-  const home = configuredHome && isAbsolute(configuredHome)
-    ? configuredHome
-    : safeFallbackHome;
-  const xdgConfigHome = environment.XDG_CONFIG_HOME;
-  const configHome = xdgConfigHome && isAbsolute(xdgConfigHome)
-    ? xdgConfigHome
-    : join(home, ".config");
-  return join(configHome, "codemux", "config.yaml");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

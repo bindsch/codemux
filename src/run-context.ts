@@ -29,6 +29,7 @@ import type { OpenhandsTaskFile } from "./openhands-task-file.js";
 import type { TrustedParentRecord } from "./safe-remove.js";
 import type { PiProviderAgentDir } from "./pi-provider.js";
 import type { PlaywrightSocketDir } from "./playwright-sandbox.js";
+import type { ClaudeToken } from "./claude-token.js";
 
 /**
  * One launch's per-run state: the scratch a run needs on disk between
@@ -46,6 +47,8 @@ import type { PlaywrightSocketDir } from "./playwright-sandbox.js";
  */
 export interface RunContext {
   sandboxLoginStoreDenied?: boolean;
+  /** Claude: the token file's content, when this launch uses it. */
+  claudeToken?: ClaudeToken | null;
   /** Paths only: builders and cleanup must perform no artifact I/O. */
   printOnly?: boolean;
   /** Installed version from the compatibility probe; absent or null when unknown. */

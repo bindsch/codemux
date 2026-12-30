@@ -5,6 +5,7 @@
  */
 
 import { appendSessionTurnCallRecord } from "../call-log.js";
+import { claudeLoginAdvice } from "../claude-login-advice.js";
 import { buildInterruptRequest, type ClaudeParse } from "./claude-session.js";
 import { buildEvent, buildUnknownEvent } from "./protocol.js";
 import { touchSession } from "./registry.js";
@@ -76,7 +77,9 @@ export abstract class ClaudeDriverTurns extends ClaudeDriverPermissions {
     parse: Extract<ClaudeParse, { kind: "turn_completed" }>,
     rawLine: string
   ): void {
-    const advice = this.options.sandboxLoginStoreDenied ? parse.loginStoreAdvice : parse.loginAdvice;
+    const advice = this.options.claudeTokenFile !== undefined
+      ? claudeLoginAdvice(parse.isError, parse.errorText ?? "", false, this.options.claudeTokenFile)
+      : this.options.sandboxLoginStoreDenied ? parse.loginStoreAdvice : parse.loginAdvice;
     if (this.options.agent === "claude" && advice && !this.loginAdvicePrinted) {
       console.error(advice);
       this.loginAdvicePrinted = true;

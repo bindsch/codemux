@@ -217,7 +217,7 @@ Do not put values in this option.
 
 [Provider overrides](provider-overrides.md) use dedicated
 `CODEMUX_<AGENT>_PROVIDER_*` variables.
-[Authentication](authentication.md) defines credential inputs and native login selection.
+[Authentication](authentication.md) defines credential inputs and native login selection. The Claude token file lies beside `config.yaml`; see [long-lived token](authentication.md#long-lived-token-for-automated-runs).
 [Results and usage](results-and-usage.md) defines `CODEMUX_CALL_LOG`.
 [Harnesses](harnesses.md) documents harness-specific entry and home controls.
 

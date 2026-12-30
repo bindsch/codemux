@@ -4,7 +4,8 @@ import { agyLoginPaths, agyTokenGrantable, AGY_FILE_TOKEN } from "./agy-auth.js"
 import { nativeLoginPaths } from "./native-login-paths.js";
 import { grantsAgyFileToken, grantsLoginStore } from "./sandbox-login-policy.js";
 import { claudeLoginPaths } from "./claude-login.js";
-import { basename, join } from "node:path";
+import { claudeTokenFilePresent, claudeTokenPath } from "./claude-token.js";
+import { basename, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { AgentId, AutonomyLevel } from "./types.js";
 import { UsageRefusalError } from "./validation.js";
@@ -203,6 +204,12 @@ export function buildScodeCommand(
   // not withhold it (review round 12).
   const withheldToken = options?.agentId === "agy" && !tokenGranted && existsSync(token) &&
     !callerBlockCovers(blockedPaths, token) ? [token] : [];
+  // No sandboxed agent of any kind reads the Claude token file; HOME can be
+  // private in `environment`, so the operator's own path counts too. Only the
+  // folder is resolved: macOS cannot resolve a file without read permission.
+  for (const path of new Set([process.env, environment].map(claudeTokenPath))) {
+    if (claudeTokenFilePresent(path) && !callerBlockCovers(blockedPaths, dirname(path))) withheldToken.push(path);
+  }
   if (platform === "darwin" && loginStore && options?.agentId === "claude") {
     const loginPaths = claudeLoginPaths(environment, cwd);
     nativePaths.push(...loginPaths);
@@ -308,12 +315,13 @@ export function buildScodeCommand(
  * scode's untrusted trust preset implying it) such a name cannot ride
  * the ambient environment (the scrub strips that too), so the
  * exemption is the only way the child keeps its credential — the
- * run cannot proceed without it (round al11's re-review, edges 1).
+ * run cannot proceed without it (round al11's re-review, edges 1). The
+ * token of the Claude token file (claude-token.ts) is one of them.
  * `CLAUDE_SECURESTORAGE_CONFIG_DIR` is not one: it selects which Keychain
  * item Claude reads and carries no secret, so it never makes the
  * exemption required (review round 5). */
 export function isCredentialEnvName(name: string): boolean {
-  return name === "ANTHROPIC_AUTH_TOKEN" || name.endsWith("_API_KEY");
+  return name === "ANTHROPIC_AUTH_TOKEN" || name === "CLAUDE_CODE_OAUTH_TOKEN" || name.endsWith("_API_KEY");
 }
 
 /** Claude's login selector on macOS. Under untrusted trust the login store

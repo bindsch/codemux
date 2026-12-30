@@ -13,6 +13,7 @@ import { callerHarnessHomeEnvNames } from "./session/harness-home.js";
 import { linkAgyCheckLogin } from "./agy-auth.js";
 import { kimiOperatorBrandHome } from "./kimi-auth-state.js";
 import { claudeSecureStorageEnv } from "./claude-login.js";
+import { claudeTokenEnv, readClaudeToken } from "./claude-token.js";
 import type { AgentId } from "./types.js";
 
 type HarnessHomeCanaryAgent = AgentId;
@@ -216,6 +217,11 @@ export async function runHarnessHomeSessionCanary(
   plant: PlantedHarnessHomeCanary
 ): Promise<number> {
   const timeout = String(Math.max(1, Math.ceil(request.timeoutMs / 1000)));
+  // The child has a scratch operator home: it finds neither the user's token
+  // file nor the path that its sandbox has to block.
+  const token = request.agent !== "claude" ? null
+    : readClaudeToken(process.env, { passthroughEnv: request.passthroughEnv, privateConfig: true });
+  const env = { ...plant.env, ...claudeTokenEnv(token) };
   const argv = (resume?: string): string[] => [
     "session", "-a", request.agent, "--harness-home", plant.home,
     ...(request.sandboxNoLoginStore ? ["--sandbox-no-login-store"] : request.sandboxLoginStore ? ["--sandbox-login-store"] : []),
@@ -223,6 +229,7 @@ export async function runHarnessHomeSessionCanary(
     ...(request.model === undefined ? [] : ["-m", request.model]),
     ...(request.effort === undefined ? [] : ["--effort", request.effort]),
     ...(request.passthroughEnv.length === 0 ? [] : ["--pass-env", request.passthroughEnv.join(",")]),
+    ...(token === null ? [] : ["--sandbox-block", token.path]),
     "-s", "--auto", request.autonomy, "--cwd", plant.cwd, "--timeout", timeout,
   ];
   let sessionId: string | undefined;
@@ -231,7 +238,7 @@ export async function runHarnessHomeSessionCanary(
   for (const resumed of [false, true]) {
     const label = `${resumed ? "resumed " : ""}${request.agent} --harness-home session`;
     console.error(`Checking ${label}...`);
-    const run = await runCanarySession(argv(sessionId), plant.env, HARNESS_HOME_CANARY_PROMPT,
+    const run = await runCanarySession(argv(sessionId), env, HARNESS_HOME_CANARY_PROMPT,
       request.timeoutMs, allowanceMs);
     let problem = canarySessionProtocolProblem(run, label);
     if (problem === null && run.privateHome !== plant.home) {
@@ -251,6 +258,8 @@ export async function runHarnessHomeSessionCanary(
     }
     if (problem !== null) {
       console.error(`Error: ${problem}`);
+      // The child takes the token for the user's own variable and cannot name the file.
+      if (token !== null) console.error(`The session used the token in ${token.path}.`);
       const detail = sessionFailureDetail(run);
       if (detail.length > 0) console.error(detail.join("\n"));
       return canarySessionFailureExitCode(run);

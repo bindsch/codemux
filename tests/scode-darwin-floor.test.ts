@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   SCODE_DARWIN_FLOOR_REASON, SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION, SCODE_MINIMUM_VERSION,
   SCODE_NO_LOGIN_STORE_MINIMUM_VERSION, assertCompatibleScode, scodeDeniesKeychainServices, scodeGatePlatform, scodeLaunchFloor,
   scodeSupportsNoLoginStore,
 } from "../src/cli-runtime/scode.js";
+import { claudeTokenPath } from "../src/claude-token.js";
 import { assertHarnessSupported } from "../src/cli-runtime.js";
 import { sandboxLine } from "../src/doctor-harness-row.js";
 import { assertEarlyScodeFloor } from "../src/launch/scode-floor.js";
@@ -63,6 +64,23 @@ describe("the macOS scode floor", () => {
       await expect(refusal).rejects.toThrow(`scode ${version} is too old; 0.6.11 or newer is required${SCODE_DARWIN_FLOOR_REASON}`);
     }
     expect(SCODE_DARWIN_FLOOR_REASON).toContain("keychain");
+  });
+
+  // Review of 2026-12-30: the documentation asked for scode 0.8.1, and an
+  // older one started all the same.
+  test("on macOS a Claude token file raises the floor to 0.8.1, with its own reason", async () => {
+    const token = claudeTokenPath(process.env);
+    mkdirSync(dirname(token), { recursive: true });
+    writeFileSync(token, "made-up", { mode: 0o600 });
+    try {
+      expect(scodeLaunchFloor(undefined, "darwin")).toBe("0.8.1");
+      expect(scodeLaunchFloor("0.9.0", "darwin")).toBe("0.9.0");
+      expect(scodeLaunchFloor(undefined, "linux")).toBe(SCODE_MINIMUM_VERSION);
+      await expect(assertCompatibleScode(fakeScode("0.8.0"), workdir, env, undefined, "darwin"))
+        .rejects.toThrow("scode 0.8.0 is too old; 0.8.1 or newer is required on macOS while a Claude token file exists");
+      await expect(assertCompatibleScode(fakeScode("0.8.1"), workdir, env, undefined, "darwin")).resolves.toBe("0.8.1");
+    } finally { rmSync(token); }
+    expect(scodeLaunchFloor(undefined, "darwin")).toBe("0.6.11");
   });
 
   test("on macOS 0.6.11 and newer pass, and a higher caller floor still applies", async () => {

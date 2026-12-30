@@ -1,8 +1,15 @@
+import { claudeTokenRejected } from "./claude-token.js";
 import { SANDBOX_LOGIN_UNAVAILABLE } from "./sandbox-login-policy.js";
 
 /** A native failure must explicitly identify lost authentication. An HTTP
  * status, local expiry, missing file, or ordinary model reply is not proof. */
-export function claudeLoginAdvice(failed: boolean, errorText: string, loginStoreDenied = false): string | null {
+export function claudeLoginAdvice(failed: boolean, errorText: string, loginStoreDenied = false,
+  /** The token file this launch used: its token is then the only login. */
+  tokenFile?: string): string | null {
+  if (tokenFile !== undefined) {
+    return failed && /failed to authenticate|authentication (?:failed|required)|not logged in|please (?:run \/login|log in|login)|oauth (?:access )?token (?:has|is)/i.test(errorText)
+      ? claudeTokenRejected(tokenFile) : null;
+  }
   if (failed && loginStoreDenied && /authentication failed|failed to authenticate/i.test(errorText)) {
     return `codemux: ${SANDBOX_LOGIN_UNAVAILABLE}`;
   }

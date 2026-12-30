@@ -16,6 +16,7 @@ import type { CodexSessionProviderHome } from "../codex-provider.js";
 import { prepareCodexSessionCatalog, type CodexSessionCatalog } from "./codex-catalog.js";
 import type { CodemuxConfig } from "../types.js";
 import { finalizePlaywrightSocketDir } from "../playwright-sandbox.js";
+import { claudeTokenFileUsed } from "../claude-token.js";
 import { sandboxLoginUnavailable } from "../sandbox-login-policy.js";
 import { registerSessionOptions } from "./cli-options.js";
 import { cleanupAfterSpawnThrow, exitPrintedSandbox, handleSessionAbort, removeFinalProjectDir } from "./cli-exit.js";
@@ -369,7 +370,7 @@ export function registerSessionCommand(
             const { env, longLivedSandboxOptions, validateBeforeSpawn } = buildLongLivedEnvironment();
             if (env === null) throw new Error("the long-lived session child has no environment");
             const loginStoreDenied = Boolean(options.sandbox) && sandboxLoginUnavailable(longLivedSandboxOptions, env);
-            claudeDriver?.setSandboxLoginStoreDenied(loginStoreDenied);
+            claudeDriver?.setLoginRoute(loginStoreDenied, claudeTokenFileUsed(env));
             agyDriver?.setSandboxLoginStoreDenied(loginStoreDenied);
             proc = await spawnSessionChild(argv, env, {
               cwd: workdir,

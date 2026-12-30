@@ -12,7 +12,7 @@ import {
   parseVersion,
   SCODE_MINIMUM_VERSION,
 } from "./cli-runtime.js";
-import { extractScodeVersion, SCODE_DARWIN_FLOOR_REASON, SCODE_VERSION_TIMEOUT_MS, scodeLaunchFloor } from "./cli-runtime/scode.js";
+import { extractScodeVersion, scodeDarwinFloorReason, SCODE_VERSION_TIMEOUT_MS, scodeLaunchFloor } from "./cli-runtime/scode.js";
 import { compareVersions } from "./harness-compatibility.js";
 import { remedyFor } from "./doctor-remedies.js";
 import type { EnvironmentRow, HarnessRow, RowSeverity } from "./doctor-model.js";
@@ -213,7 +213,7 @@ export const scodeEnvironmentRow = async (facts: ScodeFacts, platform: NodeJS.Pl
       state: "SANDBOX-TOO-OLD",
       severity: "broken",
       detail: `scode ${facts.label} is below the ${minimum === SCODE_MINIMUM_VERSION ? "global" : "macOS"} minimum ${minimum}` +
-        (minimum === SCODE_MINIMUM_VERSION ? "" : SCODE_DARWIN_FLOOR_REASON.replace(" on macOS", "")),
+        (minimum === SCODE_MINIMUM_VERSION ? "" : scodeDarwinFloorReason(minimum).replace(" on macOS", "")),
       remedy: `brew upgrade bindsch/tap/scode to >= ${minimum}`,
     };
   }

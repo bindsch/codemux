@@ -13,6 +13,22 @@ immutable notes and engineering evidence.
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-30
+
+### Added
+
+- Automated Claude runs can use a long-lived token, so many runs at once no longer renew one shared login and sign you out. Create it once a year with `claude setup-token` and save it in `~/.config/codemux/claude-token`; [authentication](https://github.com/bindsch/codemux/blob/main/docs/authentication.md#long-lived-token-for-automated-runs) has the commands. `run`, `check`, and `session` use it; `tui` keeps the stored login. An API key, a token variable, or another provider that you set wins, also in Claude's own settings, and `--experiment-project-settings` runs never get the token. A file with open permissions or wrong content refuses the run and never falls back to the stored login. Without the file nothing changes. `codemux doctor` shows whether the file exists.
+
+### Changed
+
+- Every sandbox denies the agent the token file. On macOS a sandboxed launch needs scode 0.8.1 or newer while that file exists.
+- With `--sandbox-scrub-env`, a `--harness-home` session of Claude that authenticates with `CLAUDE_CODE_OAUTH_TOKEN` refuses to start when scode has no `--keep-env`. Before, it started without the token.
+
+### Fixed
+
+- `check --hermetic --session -m harness-default` keeps that choice in the sessions it starts. They used codemux's default model.
+- `--experiment-project-settings` with Claude passes no default model when the project's settings name another endpoint. That endpoint may not have the model.
+
 ## [2.4.0] - 2026-12-30
 
 Three contracts change in this minor release: low quota no longer refuses a launch, parallel runs are no longer limited, and `--timeout` covers the whole command. The first two broke rules 3 and 4 of the [design requirements](https://github.com/bindsch/codemux/blob/main/docs/REQUIREMENTS.md). The [release notes of 2.3.6](https://github.com/bindsch/codemux/releases/tag/v2.3.6) announced them under "Coming in 2.4.0". They are an approved exception to rule 1, which asks for a major version.

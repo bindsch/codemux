@@ -51,7 +51,7 @@ export function claudeFamilyRunResult(
   if (agent === "claude") {
     const failed = result.exitCode !== 0 || frame?.is_error === true ||
       (typeof frame?.subtype === "string" && frame.subtype.startsWith("error"));
-    const advice = claudeLoginAdvice(failed, `${result.stderr}\n${frame ? claudeErrorText(frame) : ""}`, context?.sandboxLoginStoreDenied);
+    const advice = claudeLoginAdvice(failed, `${result.stderr}\n${frame ? claudeErrorText(frame) : ""}`, context?.sandboxLoginStoreDenied, context?.claudeToken?.path);
     if (advice !== null) result = { ...result, stderr: appendDiagnostic(result.stderr, advice) };
   }
   let fields = null;

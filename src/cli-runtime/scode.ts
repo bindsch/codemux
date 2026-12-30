@@ -12,6 +12,7 @@ import { UsageRefusalError } from "../validation.js";
 import { buildSandboxEnv, type SandboxOptions } from "../sandbox.js";
 import { compareVersions } from "../harness-compatibility.js";
 import { askScodeOnce, readScodeSelf } from "./scode-self.js";
+import { claudeTokenFilePresent, claudeTokenPath } from "../claude-token.js";
 
 export const SCODE_MINIMUM_VERSION = "0.2.0";
 export const SCODE_NO_CREDENTIAL_SYNC_MINIMUM_VERSION = "0.4.0";
@@ -25,6 +26,10 @@ export const SCODE_NO_LOGIN_STORE_MINIMUM_VERSION = "0.6.8";
  * is refused too: it also denied com.apple.SecurityServer, and Codex could
  * not load the root certificates (every HTTPS request failed). */
 export const SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION = "0.6.11";
+/** macOS only, for a launch while a Claude token file exists. An older scode
+ * denies the file by its path alone: an agent that may write to the home
+ * directory could rename a directory above it and read the file. */
+export const SCODE_DARWIN_TOKEN_FILE_MINIMUM_VERSION = "0.8.1";
 export const SCODE_VERSION_TIMEOUT_MS = 30_000; // as a harness version probe: 5 s refused launches on a loaded machine
 
 /** The one comparison every scode capability gate uses. Build metadata
@@ -62,10 +67,12 @@ export function scodeDeniesKeychainServices(version: string): boolean {
 export const scodeGatePlatform: { value: NodeJS.Platform } = { value: process.platform };
 
 /** The floor a sandboxed launch enforces: the caller's floor, raised on
- * macOS to the release that denies the keychain services. Never lower
+ * macOS to the release that denies the keychain services, and to the one
+ * that keeps the Claude token file closed when there is one. Never lower
  * than the floor it was given. */
 export function scodeLaunchFloor(minimum = SCODE_MINIMUM_VERSION, platform: NodeJS.Platform = scodeGatePlatform.value): string {
-  const darwin = SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION;
+  const darwin = platform === "darwin" && claudeTokenFilePresent(claudeTokenPath(process.env))
+    ? SCODE_DARWIN_TOKEN_FILE_MINIMUM_VERSION : SCODE_DARWIN_KEYCHAIN_SERVICES_MINIMUM_VERSION;
   return platform === "darwin" && compareVersions(minimum, darwin) < 0 ? darwin : minimum;
 }
 
@@ -156,6 +163,13 @@ export function isVersionAtLeast(
 export const SCODE_DARWIN_FLOOR_REASON = " on macOS: versions through 0.6.8 leave the authorization services reachable from the sandbox, " +
   "where a harness that stores a keychain item shows a keychain dialog on the screen, 0.6.9 blocks the root certificates some harnesses load, and 0.6.10 declines the Keychain login of a private home";
 
+/** Why the macOS floor `minimum` applies. */
+export function scodeDarwinFloorReason(minimum: string): string {
+  return minimum === SCODE_DARWIN_TOKEN_FILE_MINIMUM_VERSION
+    ? " on macOS while a Claude token file exists: an older version lets a sandboxed agent read the file after renaming a directory above it"
+    : SCODE_DARWIN_FLOOR_REASON;
+}
+
 /** A question to scode that the run's own time limit cut off is a timeout of
  * the run, not a fault of scode. */
 function failOnEndedLimit(result: { timedOut?: boolean }): void {
@@ -207,7 +221,7 @@ export async function assertCompatibleScode(
   }
   if (order < 0) {
     throw new Error(`scode ${actual} is too old; ${minimumVersion} or newer is required` +
-      (minimumVersion !== callerMinimum ? SCODE_DARWIN_FLOOR_REASON : ""));
+      (minimumVersion !== callerMinimum ? scodeDarwinFloorReason(minimumVersion) : ""));
   }
   return actual;
 }

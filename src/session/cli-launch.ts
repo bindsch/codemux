@@ -114,7 +114,7 @@ export async function prepareSessionLaunch({
   let callerHome: CallerHarnessHome | null = null;
   const baseEnvironment = prepareSessionEnvironment({
     adapter, runLike, passthroughEnv, sandboxed: Boolean(options.sandbox), sandboxOptions, override,
-    callerHomeAgent: options.harnessHome === undefined ? undefined : agentId,
+    callerHomeAgent: options.harnessHome === undefined ? undefined : agentId, harnessHome: options.harnessHome, printOnly: options.printSandbox,
   });
   const { needsKeepEnvPreflight } = baseEnvironment;
   const buildSessionEnvironment: import("./cli-environment.js").SessionEnvironmentBuilder = (context) => {
@@ -352,7 +352,7 @@ export async function prepareSessionLaunch({
     const sourceHome = agentId === "codex" ? codexHome()
       : agentId === "claude" || agentId === "zai" ? claudeLoginDirectory(process.env)
       : process.env.HOME || homedir();
-    const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, process.env, override !== null);
+    const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, { ...process.env, ...baseEnvironment.auth }, override !== null);
     if (sandboxOptions !== undefined) applyHarnessHomeSandboxBlocks(sandboxOptions, options.harnessHome, blockedPaths,
       callerHarnessHomeSharedLogins(agentId, sourceHome, process.env, workdir, apiKeyAuth));
     callerHome = openCallerHarnessHome({

@@ -19,7 +19,7 @@ test("only agy keeps the native login under a provider override or a key", () =>
 
 test("the session launch judges the login with that one function", () => {
   const launch = readFileSync(join(import.meta.dir, "../src/session/cli-launch.ts"), "utf8");
-  expect(launch).toContain("const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, process.env, override !== null);");
+  expect(launch).toContain("const apiKeyAuth = callerHarnessHomeWithoutLogin(agentId, { ...process.env, ...baseEnvironment.auth }, override !== null);");
 });
 
 // Review of the 2.3.1 merge, finding 1: openCallerHarnessHome judged the

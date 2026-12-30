@@ -298,6 +298,7 @@ export function resolveSessionRequest(
     adapter, config, option: options.model, selectable: caps.supportsModel,
     cwd: options.cwd, passthroughEnv, ignoreProject: hermetic, harnessHome: options.harnessHome,
     privateConfig: usesPrivateConfig(agentId, { hermetic, session: true, projectSettings: experimentProjectSettings }),
+    projectSettings: experimentProjectSettings,
     recorded: options.resume === undefined ? undefined : recordedSessionModel(sessionRegistryPath(), options.resume),
   }));
   const model = selection.model ?? override?.model;
