@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { accountHome, parseDsclHomeAsScode } from "../src/account-home.js";
+import { accountHome, lookupAccountHome, parseDsclHomeAsScode, passwdHome } from "../src/account-home.js";
+import * as darwinSystem from "../src/darwin-system.js";
 import { applyHarnessHomeSandboxBlocks } from "../src/launch/harness-home-sandbox.js";
 import { buildScodeCommand, scodeAccountHomeBlock, type SandboxOptions } from "../src/sandbox.js";
 
@@ -64,4 +65,22 @@ describe("parseDsclHomeAsScode", () => {
     expect(parseDsclHomeAsScode("NFSHomeDirectory:\n /Users/alex smith\n").startsWith("/")).toBe(false);
     expect(parseDsclHomeAsScode("").startsWith("/")).toBe(false);
   });
+});
+
+test("the home in a password file is the one of the user id", () => {
+  const passwd = "root:x:0:0:root:/root:/bin/sh\nbroken:x:501\nalex:x:501:20:Alex:/home/alex:/bin/bash\n";
+  expect(passwdHome(passwd, 501)).toBe("/home/alex");
+  expect(passwdHome(passwd, 502)).toBeUndefined();
+});
+
+test.skipIf(process.platform !== "darwin")("id and dscl give the same home when the C library gives none", () => {
+  const direct = lookupAccountHome();
+  const unavailable = spyOn(darwinSystem, "readDarwinAccountHome").mockReturnValue(null);
+  try {
+    expect(lookupAccountHome()).toBe(direct);
+    expect(lookupAccountHome(true)).toBe(direct?.includes(" ") ? null : direct);
+    expect(unavailable).toHaveBeenCalledTimes(2);
+  } finally {
+    unavailable.mockRestore();
+  }
 });

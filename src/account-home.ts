@@ -26,7 +26,17 @@ export function parseDsclHomeAsScode(output: string): string {
   return output.replace(/^NFSHomeDirectory: /, "").replace(/\n$/, "");
 }
 
-function lookup(scodeParse = false): string | null {
+/** The home of a user in the text of /etc/passwd. */
+export function passwdHome(passwd: string, uid: number): string | undefined {
+  for (const entry of passwd.split("\n")) {
+    const fields = entry.split(":");
+    if (fields.length >= 7 && Number(fields[2]) === uid) return fields[5];
+  }
+  return undefined;
+}
+
+/** The lookup behind both functions below, which keep its answer. */
+export function lookupAccountHome(scodeParse = false): string | null {
   const uid = process.getuid?.();
   if (uid === undefined) return null;
   let home: string | undefined;
@@ -40,10 +50,7 @@ function lookup(scodeParse = false): string | null {
     const line = spawnSync("/usr/bin/dscl", [".", "-read", `/Users/${user}`, "NFSHomeDirectory"], { encoding: "utf8" }).stdout ?? "";
     home = scodeParse ? parseDsclHomeAsScode(line) : parseDsclHome(line) ?? undefined;
   } else if (process.platform === "linux") {
-    for (const entry of readFileSync("/etc/passwd", "utf8").split("\n")) {
-      const fields = entry.split(":");
-      if (fields.length >= 7 && Number(fields[2]) === uid) { home = fields[5]; break; }
-    }
+    home = passwdHome(readFileSync("/etc/passwd", "utf8"), uid);
   }
   return ownedDirectory(home, uid);
 }
@@ -59,7 +66,7 @@ function ownedDirectory(home: string | undefined, uid: number): string | null {
 /** The canonical account home, or null when it cannot be established. */
 export function accountHome(): string | null {
   if (cached === undefined) {
-    try { cached = lookup(); } catch { cached = null; }
+    try { cached = lookupAccountHome(); } catch { cached = null; }
   }
   return cached;
 }
@@ -71,7 +78,7 @@ export function accountHome(): string | null {
  * find an account of a network directory: then only codemux blocks its home. */
 export function scodeAccountHome(): string | null {
   if (cachedForScode === undefined) {
-    try { cachedForScode = lookup(true); } catch { cachedForScode = null; }
+    try { cachedForScode = lookupAccountHome(true); } catch { cachedForScode = null; }
   }
   return cachedForScode;
 }

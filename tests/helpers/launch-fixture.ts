@@ -4,7 +4,7 @@
 // and by the release gate (scripts/check-launch.ts).
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { getAdapter } from "../../src/adapters/index.js";
 import { HARNESS_CONTRACTS } from "../../src/harness-contracts.js";
 import type { AgentId } from "../../src/types.js";
@@ -41,6 +41,10 @@ export interface LaunchFixtureOptions {
   slowScode?: "--version" | "--help";
   /** Seconds the agent works after it has read its prompt. */
   agentSeconds?: number;
+  /** The agent works, after it has read its prompt, until this file exists.
+   * It also ends when the file's directory is gone, and after 15 minutes, so
+   * that a check that was stopped leaves no agent behind. */
+  agentUntil?: string;
 }
 
 export function launchFixture(agent: AgentId, options: LaunchFixtureOptions = {}): LaunchFixture {
@@ -77,6 +81,8 @@ read -r _ || :
 : > "${join(cwd, "started")}"
 echo "agent" >> "${log}"
 ${options.agentSeconds === undefined ? "" : `exec /bin/sleep ${options.agentSeconds}`}
+${options.agentUntil === undefined ? "" : `n=0
+while [ ! -e "${options.agentUntil}" ] && [ -d "${dirname(options.agentUntil)}" ] && [ "$n" -lt 900 ]; do /bin/sleep 1; n=$((n + 1)); done`}
 echo OK
 `);
   if (USAGEMUX[usagemux] !== null) program("usagemux", `#!/bin/sh\necho usagemux >> "${log}"\n${USAGEMUX[usagemux]}\n`);

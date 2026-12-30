@@ -1,5 +1,6 @@
 import { ptr, toArrayBuffer, type Pointer } from "bun:ffi";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as darwinSystem from "../src/darwin-system.js";
 import { KINFO_PROC_SIZE, parseKinfoProcs, psStartToken, readDarwinAccountHome, readDarwinProcesses, type SystemLibrary } from "../src/darwin-system.js";
 import { parsePsOutput, readProcessGroupStates, readProcessTable } from "../src/process-table.js";
 import { parseDsclHome } from "../src/account-home.js";
@@ -90,8 +91,14 @@ describe("the calls into the C library", () => {
   });
 });
 
+/** A sandbox can allow the kernel read and refuse to start ps. */
+function psStarts(): boolean {
+  try { return Bun.spawnSync(["/bin/ps", "-p", String(process.pid)]).exitCode === 0; } catch { return false; }
+}
+const canCompareWithPs = process.platform === "darwin" && readDarwinProcesses() !== null && psStarts();
+
 describe.skipIf(process.platform !== "darwin" || readDarwinProcesses() === null)("on this Mac", () => {
-  test("the table agrees with /bin/ps on every process both list", () => {
+  test.skipIf(!canCompareWithPs)("the table agrees with /bin/ps on every process both list", () => {
     const table = readProcessTable();
     const ps = Bun.spawnSync(["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,lstart="], { env: { TZ: "UTC", LC_ALL: "C" } });
     const listed = parsePsOutput(ps.stdout.toString());
@@ -119,4 +126,17 @@ describe.skipIf(process.platform !== "darwin" || readDarwinProcesses() === null)
     const printed = Bun.spawnSync(["/usr/bin/dscl", ".", "-read", `/Users/${user}`, "NFSHomeDirectory"]).stdout.toString();
     expect(readDarwinAccountHome(process.getuid!())).toBe(parseDsclHome(printed));
   }, 60_000);
+});
+
+test.skipIf(!canCompareWithPs)("ps describes this process as the kernel does when the kernel cannot be asked", async () => {
+  const direct = readProcessTable().get(process.pid)!;
+  const unavailable = spyOn(darwinSystem, "readDarwinProcesses").mockReturnValue(null);
+  try {
+    expect(readProcessTable().get(process.pid)).toEqual(direct);
+    const states = await readProcessGroupStates(direct.pgid);
+    expect(states!.length).toBeGreaterThan(0);
+    expect(unavailable).toHaveBeenCalledTimes(2);
+  } finally {
+    unavailable.mockRestore();
+  }
 });
